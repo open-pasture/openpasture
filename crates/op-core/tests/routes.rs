@@ -169,3 +169,67 @@ async fn settings_and_secrets() {
     let (s, _) = app.call("PUT", "/api/secrets/BAD", Some(json!({"value": "x"}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn grazing_order_round_trip() {
+    let app = App::new().await;
+    app.call("POST", "/api/farm", Some(json!({"name": "Home", "center": [-92.4, 38.12]}))).await;
+    let mut pads = Vec::new();
+    for (i, name) in ["A", "B", "C"].iter().enumerate() {
+        let lon = -92.41 + 0.02 * i as f64;
+        let g = json!({"type": "Polygon", "coordinates": [[[lon, 38.12], [lon + 0.01, 38.12], [lon + 0.01, 38.13], [lon, 38.13], [lon, 38.12]]]});
+        let (s, p) = app.call("POST", "/api/paddocks", Some(json!({"name": name, "geometry": g}))).await;
+        assert_eq!(s, StatusCode::CREATED, "{p}");
+        pads.push(p["id"].as_str().unwrap().to_owned());
+    }
+    let (_, herd) = app.call("POST", "/api/herds", Some(json!({"name": "Cows", "species": "cattle", "count": 10}))).await;
+    let h = herd["id"].as_str().unwrap().to_owned();
+    let path = format!("/api/herds/{h}/grazing-order");
+
+    // Never set: empty, no updated_at.
+    let (s, o) = app.call("GET", &path, None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(o, json!({"paddock_ids": [], "updated_at": null}));
+
+    // Set, in the order given.
+    let (s, o) = app.call("PUT", &path, Some(json!({"paddock_ids": [pads[2], pads[0]]}))).await;
+    assert_eq!(s, StatusCode::OK, "{o}");
+    assert_eq!(o["paddock_ids"], json!([pads[2], pads[0]]));
+    let first = o["updated_at"].as_str().unwrap().to_owned();
+    let (_, got) = app.call("GET", &path, None).await;
+    assert_eq!(got, o);
+
+    // Replace: the whole list, not a merge.
+    let (_, o) = app.call("PUT", &path, Some(json!({"paddock_ids": [pads[1]]}))).await;
+    assert_eq!(o["paddock_ids"], json!([pads[1]]));
+    assert!(o["updated_at"].as_str().unwrap() >= first.as_str());
+
+    // Set empty on purpose: still has updated_at.
+    let (_, o) = app.call("PUT", &path, Some(json!({"paddock_ids": []}))).await;
+    assert_eq!(o["paddock_ids"], json!([]));
+    assert!(o["updated_at"].is_string());
+
+    // Validation: unknown, duplicate, wrong shape; a failed PUT changes nothing.
+    app.call("PUT", &path, Some(json!({"paddock_ids": [pads[0], pads[1]]}))).await;
+    let (s, e) = app.call("PUT", &path, Some(json!({"paddock_ids": [pads[0], "pad_nope"]}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(e["error"], "No such paddock: pad_nope.");
+    let (s, e) = app.call("PUT", &path, Some(json!({"paddock_ids": [pads[0], pads[0]]}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{e}");
+    // A body of the wrong shape is axum's 422, as on every other JSON route.
+    let (s, _) = app.call("PUT", &path, Some(json!({"paddocks": [pads[0]]}))).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let (_, o) = app.call("GET", &path, None).await;
+    assert_eq!(o["paddock_ids"], json!([pads[0], pads[1]]));
+
+    // Missing herd.
+    assert_eq!(app.call("GET", "/api/herds/herd_nope/grazing-order", None).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(app.call("PUT", "/api/herds/herd_nope/grazing-order", Some(json!({"paddock_ids": []}))).await.0, StatusCode::NOT_FOUND);
+
+    // A deleted paddock drops out; a deleted herd takes its order with it.
+    assert_eq!(app.call("DELETE", &format!("/api/paddocks/{}", pads[0]), None).await.0, StatusCode::NO_CONTENT);
+    let (_, o) = app.call("GET", &path, None).await;
+    assert_eq!(o["paddock_ids"], json!([pads[1]]));
+    assert_eq!(app.call("DELETE", &format!("/api/herds/{h}"), None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(app.call("GET", &path, None).await.0, StatusCode::NOT_FOUND);
+}

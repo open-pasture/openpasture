@@ -36,6 +36,7 @@ hosted keys (`oph_…`) and `/hooks/twilio/*` Twilio's signature, never the app 
 | GET PATCH DELETE | `/api/paddocks/:id` | partial | `Paddock` / 204 |
 | GET POST | `/api/herds` | `{ name, species, count, paddock_id? }` | `Herd[]` / `Herd` |
 | GET PATCH DELETE | `/api/herds/:id` | partial (incl. `autonomy`) | `Herd` / 204 |
+| GET PUT | `/api/herds/:id/grazing-order` | `{ paddock_ids: string[] }` (manager) | `{ paddock_ids: string[], updated_at: string \| null }` |
 | GET POST | `/api/animals` | `{ tag, name?, herd_id, collar_id? }` | `Animal[]` / `Animal` |
 | GET PATCH DELETE | `/api/animals/:id` | partial (not `removed_at`/`removed_reason`) | `Animal` / 204 |
 | GET PUT | `/api/settings` | partial `Settings` | `Settings` |
