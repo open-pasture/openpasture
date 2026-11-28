@@ -22,6 +22,7 @@ pub fn router() -> Router<Ctx> {
         .route("/api/paddocks/{id}", get(get_paddock).patch(update_paddock).delete(delete_paddock))
         .route("/api/herds", get(list_herds).post(create_herd))
         .route("/api/herds/{id}", get(get_herd).patch(update_herd).delete(delete_herd))
+        .route("/api/herds/{id}/grazing-order", get(get_grazing_order).put(put_grazing_order))
         .route("/api/animals", get(list_animals).post(create_animal))
         .route("/api/animals/{id}", get(get_animal).patch(update_animal).delete(delete_animal))
         .route("/api/settings", get(get_settings).put(put_settings))
@@ -289,6 +290,74 @@ async fn delete_herd(State(ctx): State<Ctx>, Path(id): Path<String>) -> ApiResul
         return Err(ApiError::not_found("No such herd."));
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+// Grazing order
+
+/// The paddocks a herd goes to next, in turn. `updated_at` is null until the
+/// order is first saved, so a client can tell "never set" from "set empty".
+/// Setting it never moves a fence: that goes through a decision or
+/// `POST /api/herds/:id/boundary`.
+#[derive(serde::Serialize)]
+struct GrazingOrder {
+    paddock_ids: Vec<String>,
+    updated_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewGrazingOrder {
+    paddock_ids: Vec<String>,
+}
+
+/// More paddocks than any farm has; a bound on the body, not a policy.
+const GRAZING_ORDER_MAX: usize = 1000;
+
+async fn read_grazing_order(ctx: &Ctx, herd_id: &str) -> ApiResult<GrazingOrder> {
+    let updated_at: Option<String> =
+        sqlx::query_scalar("SELECT updated_at FROM grazing_orders WHERE herd_id = ?").bind(herd_id).fetch_optional(ctx.db()).await?;
+    let paddock_ids: Vec<String> =
+        sqlx::query_scalar("SELECT paddock_id FROM grazing_order_paddocks WHERE herd_id = ? ORDER BY position").bind(herd_id).fetch_all(ctx.db()).await?;
+    Ok(GrazingOrder { paddock_ids, updated_at })
+}
+
+async fn get_grazing_order(State(ctx): State<Ctx>, Path(id): Path<String>) -> ApiResult<Json<GrazingOrder>> {
+    find_herd(&ctx, &id).await?;
+    Ok(Json(read_grazing_order(&ctx, &id).await?))
+}
+
+/// Replaces the whole order. Every id must be a paddock on this farm, once.
+async fn put_grazing_order(State(ctx): State<Ctx>, Path(id): Path<String>, ApiJson(body): ApiJson<NewGrazingOrder>) -> ApiResult<Json<GrazingOrder>> {
+    find_herd(&ctx, &id).await?;
+    if body.paddock_ids.len() > GRAZING_ORDER_MAX {
+        return Err(ApiError::bad_request(format!("A grazing order holds at most {GRAZING_ORDER_MAX} paddocks.")));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for pid in &body.paddock_ids {
+        if !seen.insert(pid.as_str()) {
+            return Err(ApiError::bad_request(format!("Paddock {pid} is in the grazing order twice.")));
+        }
+        if ctx.store().get_paddock(pid).await?.is_none() {
+            return Err(ApiError::bad_request(format!("No such paddock: {pid}.")));
+        }
+    }
+    let mut tx = ctx.db().begin().await?;
+    sqlx::query("INSERT INTO grazing_orders (herd_id, updated_at) VALUES (?1, ?2) ON CONFLICT(herd_id) DO UPDATE SET updated_at = ?2")
+        .bind(&id)
+        .bind(time::to_db(&time::now()))
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM grazing_order_paddocks WHERE herd_id = ?").bind(&id).execute(&mut *tx).await?;
+    for (i, pid) in body.paddock_ids.iter().enumerate() {
+        sqlx::query("INSERT INTO grazing_order_paddocks (herd_id, position, paddock_id) VALUES (?, ?, ?)")
+            .bind(&id)
+            .bind(i as i64)
+            .bind(pid)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(Json(read_grazing_order(&ctx, &id).await?))
 }
 
 // Animals
