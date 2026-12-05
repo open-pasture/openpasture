@@ -260,7 +260,7 @@ async fn fix_prerelease_0890(pool: &SqlitePool) -> anyhow::Result<()> {
     }
     let Some(now) = MIGRATOR.iter().find(|m| m.version == 890 && !m.migration_type.is_down_migration()) else { return Ok(()) };
     tracing::info!("bringing a pre-release report-idempotency migration (0890) up to date");
-    let mut tx = pool.begin().await?;
+    let mut tx = begin_immediate(pool).await?;
     for stmt in [
         "ALTER TABLE health ADD COLUMN conflicts INTEGER",
         "CREATE TABLE collar_records (collar_id TEXT NOT NULL, seq INTEGER NOT NULL, type TEXT NOT NULL, t INTEGER NOT NULL, PRIMARY KEY (collar_id, seq)) WITHOUT ROWID",
@@ -530,7 +530,7 @@ impl Store {
 
     /// Also points the collar (if any) at the animal.
     pub async fn insert_animal(&self, a: &Animal) -> anyhow::Result<()> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = begin_immediate(&self.pool).await?;
         sqlx::query(
             "INSERT INTO animals (id, tag, name, herd_id, collar_id, created_at, eid, breed, sex, born, notes, removed_at, removed_reason)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -557,7 +557,7 @@ impl Store {
 
     /// Also keeps `collars.animal_id` in step with `collar_id`.
     pub async fn update_animal(&self, a: &Animal) -> anyhow::Result<()> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = begin_immediate(&self.pool).await?;
         sqlx::query(
             "UPDATE animals SET tag = ?, name = ?, herd_id = ?, collar_id = ?, eid = ?, breed = ?, sex = ?, born = ?, notes = ?, removed_at = ?, removed_reason = ?
              WHERE id = ?",
@@ -582,7 +582,7 @@ impl Store {
     }
 
     pub async fn delete_animal(&self, id: &str) -> anyhow::Result<bool> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = begin_immediate(&self.pool).await?;
         sqlx::query("UPDATE collars SET animal_id = NULL WHERE animal_id = ?").bind(id).execute(&mut *tx).await?;
         let n = sqlx::query("DELETE FROM animals WHERE id = ?").bind(id).execute(&mut *tx).await?.rows_affected();
         tx.commit().await?;
@@ -626,7 +626,7 @@ impl Store {
     // Activity log
 
     pub async fn record_event(&self, e: &ActivityEvent) -> anyhow::Result<()> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = begin_immediate(&self.pool).await?;
         sqlx::query("INSERT INTO events (id, kind, source, occurred_at, recorded_at, title, body, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(&e.id)
             .bind(&e.kind)
@@ -864,4 +864,38 @@ pub async fn begin_immediate(pool: &SqlitePool) -> anyhow::Result<sqlx::Transact
 /// SQLITE_BUSY / SQLITE_LOCKED (and their extended codes).
 pub fn is_busy(e: &sqlx::Error) -> bool {
     e.as_database_error().and_then(|d| d.code()).and_then(|c| c.parse::<i32>().ok()).is_some_and(|c| matches!(c & 0xff, 5 | 6))
+}
+
+/// A read-only deferred snapshot transaction (`BEGIN DEFERRED`).
+///
+/// Intentionally exposes no `commit()` method — only [`ReadTransaction::rollback`]
+/// (and rollback on drop). Any transaction that writes must start with
+/// [`begin_immediate`] instead.
+pub struct ReadTransaction(sqlx::Transaction<'static, sqlx::Sqlite>);
+
+impl ReadTransaction {
+    pub async fn rollback(self) -> anyhow::Result<()> {
+        Ok(self.0.rollback().await?)
+    }
+}
+
+impl std::ops::Deref for ReadTransaction {
+    type Target = sqlx::SqliteConnection;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for ReadTransaction {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+/// Start a read-only deferred transaction for a consistent multi-query
+/// snapshot. SQLite takes the snapshot on the first `SELECT`; the returned
+/// [`ReadTransaction`] cannot be committed.
+pub async fn begin_read(pool: &SqlitePool) -> anyhow::Result<ReadTransaction> {
+    Ok(ReadTransaction(pool.begin().await?))
 }
