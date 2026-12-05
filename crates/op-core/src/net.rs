@@ -93,6 +93,13 @@ pub async fn check_public(url: &str) -> Result<(), String> {
     check_parsed(&parse(url)?).await
 }
 
+/// Hostnames that never belong to the public internet (loopback, mDNS,
+/// cloud metadata).
+pub fn is_private_hostname(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    host.is_empty() || host == "localhost" || host.ends_with(".localhost") || host.ends_with(".internal") || host.ends_with(".local")
+}
+
 /// [`check_public`] for a parsed URL.
 pub async fn check_parsed(u: &reqwest::Url) -> Result<(), String> {
     let port = u.port_or_known_default().ok_or_else(|| format!("{u} has no port."))?;
@@ -105,7 +112,7 @@ pub async fn check_parsed(u: &reqwest::Url) -> Result<(), String> {
         return public_or(IpAddr::V4(v4));
     }
     let host = host.trim_end_matches('.').to_ascii_lowercase();
-    if host.is_empty() || host == "localhost" || host.ends_with(".localhost") || host.ends_with(".internal") || host.ends_with(".local") {
+    if is_private_hostname(&host) {
         return Err(format!("{host} isn't on the public internet."));
     }
     let addrs: Vec<IpAddr> =
