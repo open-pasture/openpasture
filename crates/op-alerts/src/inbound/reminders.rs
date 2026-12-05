@@ -72,12 +72,14 @@ async fn may_remind(ctx: &Ctx, user_id: &str, address: &str) -> anyhow::Result<b
 
 /// Check every 15 s.
 pub fn spawn(ctx: Ctx) {
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(15));
+    let every = Duration::from_secs(15);
+    ctx.supervise("alerts.reminders", Some(every), move |ctx| async move {
+        let mut tick = tokio::time::interval(every);
         loop {
             tokio::select! {
                 _ = ctx.on_shutdown() => break,
                 _ = tick.tick() => {
+                    ctx.beat("alerts.reminders");
                     if let Err(e) = run_due(&ctx, now()).await {
                         tracing::warn!("text reminders: {e:#}");
                     }
