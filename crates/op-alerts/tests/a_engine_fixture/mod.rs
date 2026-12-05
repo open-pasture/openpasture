@@ -219,15 +219,30 @@ impl Farm {
 
     /// A herd boundary (P1's shape) of `version`.
     pub async fn boundary(&self, version: u32, created: DateTime<Utc>, effective: Option<DateTime<Utc>>) {
+        let n = self.next();
+        let bid = format!("bnd_{n:04}");
+        let gid = format!("gat_{n:04}");
+        let created_s = to_db(&created);
+        let geom = rect(-93.625, 42.03, -93.62, 42.0336).to_string();
+        sqlx::query("INSERT INTO gate_log (id, at, herd_id, sender, allowed, stage, revision, geometry) VALUES (?, ?, ?, 'system', 1, 'send', 1, ?)")
+            .bind(&gid)
+            .bind(&created_s)
+            .bind(&self.herd)
+            .bind(&geom)
+            .execute(self.ctx.db())
+            .await
+            .unwrap();
         sqlx::query(
-            "INSERT INTO boundaries (id, herd_id, version, geometry, warn_m, hysteresis_m, effective_at, decision_id, created_at) VALUES (?, ?, ?, ?, 5, 1, ?, 'dec_x', ?)",
+            "INSERT INTO boundaries (id, herd_id, version, geometry, warn_m, hysteresis_m, effective_at, decision_id, created_at, gate_id, policy_revision)
+             VALUES (?, ?, ?, ?, 5, 1, ?, 'dec_x', ?, ?, 1)",
         )
-        .bind(format!("bnd_{:04}", self.next()))
+        .bind(&bid)
         .bind(&self.herd)
         .bind(version as i64)
-        .bind(rect(-93.625, 42.03, -93.62, 42.0336).to_string())
+        .bind(&geom)
         .bind(effective.as_ref().map(to_db))
-        .bind(to_db(&created))
+        .bind(&created_s)
+        .bind(&gid)
         .execute(self.ctx.db())
         .await
         .unwrap();

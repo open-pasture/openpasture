@@ -292,8 +292,9 @@ pub struct Check<'a> {
     pub inherited: bool,
 }
 
-/// A shape the gate let through, for [`insert`] alone. Only this module makes one.
-#[derive(Debug, Clone)]
+/// A single-use authorization the gate gave for one shape, consumed by
+/// [`insert`]. Non-`Clone` so one gate decision can never store two boundaries.
+#[derive(Debug)]
 pub struct Authorized {
     gate_id: String,
     revision: i64,

@@ -331,3 +331,223 @@ async fn the_app_token_cant_confirm_a_road() {
     assert_eq!(s, StatusCode::CONFLICT);
     assert!(app.log().await.iter().all(|e| e["allowed"] == false));
 }
+
+/// Migration 0990: SQLite itself refuses any INSERT INTO boundaries that lacks
+/// a unique, allowed `gate_log` row for the same herd and a `policy_revision`.
+#[tokio::test]
+async fn sqlite_rejects_ungated_boundary_inserts() {
+    let app = App::new().await;
+    let now = ts(Utc::now());
+    let geom = json!(poly(0.0, 0.0, 300.0, 200.0)).to_string();
+
+    // 1. Exact pre-136098e (d9eabc1) un-gated INSERT: no gate_id, no policy_revision.
+    let err = sqlx::query(
+        "INSERT INTO boundaries (id, herd_id, version, geometry, warn_m, hysteresis_m, decision_id, created_at)
+         VALUES ('bnd_null', ?, 1, ?, 5.0, 1.0, 'dec_1', ?)",
+    )
+    .bind(&app.herd)
+    .bind(&geom)
+    .bind(&now)
+    .execute(app.ctx.db())
+    .await
+    .expect_err("NULL gate_id must abort");
+    assert!(err.to_string().contains("op_ingest::gate::insert"), "{err}");
+
+    // 2. Nonexistent gate_id.
+    let err = sqlx::query(
+        "INSERT INTO boundaries (id, herd_id, version, geometry, warn_m, hysteresis_m, decision_id, created_at, gate_id, policy_revision)
+         VALUES ('bnd_fake', ?, 1, ?, 5.0, 1.0, 'dec_1', ?, 'gat_does_not_exist', 1)",
+    )
+    .bind(&app.herd)
+    .bind(&geom)
+    .bind(&now)
+    .execute(app.ctx.db())
+    .await
+    .expect_err("missing gate_log row must abort");
+    assert!(err.to_string().contains("op_ingest::gate::insert"), "{err}");
+
+    // 3. Refused (allowed = 0) gate_log row.
+    sqlx::query("INSERT INTO gate_log (id, at, herd_id, sender, allowed) VALUES ('gat_refused', ?, ?, 'auto', 0)")
+        .bind(&now)
+        .bind(&app.herd)
+        .execute(app.ctx.db())
+        .await
+        .unwrap();
+    let err = sqlx::query(
+        "INSERT INTO boundaries (id, herd_id, version, geometry, warn_m, hysteresis_m, decision_id, created_at, gate_id, policy_revision)
+         VALUES ('bnd_refused', ?, 1, ?, 5.0, 1.0, 'dec_1', ?, 'gat_refused', 1)",
+    )
+    .bind(&app.herd)
+    .bind(&geom)
+    .bind(&now)
+    .execute(app.ctx.db())
+    .await
+    .expect_err("refused gate_log row must abort");
+    assert!(err.to_string().contains("op_ingest::gate::insert"), "{err}");
+
+    // 4. Allowed gate_log row, but for a different herd.
+    let other_herd = app.ok("POST", "/api/herds", json!({"name": "Sheep", "species": "sheep", "count": 0})).await;
+    sqlx::query("INSERT INTO gate_log (id, at, herd_id, sender, allowed) VALUES ('gat_other_herd', ?, ?, 'auto', 1)")
+        .bind(&now)
+        .bind(other_herd["id"].as_str().unwrap())
+        .execute(app.ctx.db())
+        .await
+        .unwrap();
+    let err = sqlx::query(
+        "INSERT INTO boundaries (id, herd_id, version, geometry, warn_m, hysteresis_m, decision_id, created_at, gate_id, policy_revision)
+         VALUES ('bnd_wrong_herd', ?, 1, ?, 5.0, 1.0, 'dec_1', ?, 'gat_other_herd', 1)",
+    )
+    .bind(&app.herd)
+    .bind(&geom)
+    .bind(&now)
+    .execute(app.ctx.db())
+    .await
+    .expect_err("another herd's gate_log row must abort");
+    assert!(err.to_string().contains("op_ingest::gate::insert"), "{err}");
+
+    // 5. Allowed gate_log row with NULL policy_revision.
+    sqlx::query("INSERT INTO gate_log (id, at, herd_id, sender, allowed) VALUES ('gat_ok', ?, ?, 'auto', 1)")
+        .bind(&now)
+        .bind(&app.herd)
+        .execute(app.ctx.db())
+        .await
+        .unwrap();
+    let err = sqlx::query(
+        "INSERT INTO boundaries (id, herd_id, version, geometry, warn_m, hysteresis_m, decision_id, created_at, gate_id, policy_revision)
+         VALUES ('bnd_no_rev', ?, 1, ?, 5.0, 1.0, 'dec_1', ?, 'gat_ok', NULL)",
+    )
+    .bind(&app.herd)
+    .bind(&geom)
+    .bind(&now)
+    .execute(app.ctx.db())
+    .await
+    .expect_err("NULL policy_revision must abort");
+    assert!(err.to_string().contains("op_ingest::gate::insert"), "{err}");
+
+    // 6. Reusing an already-consumed allowed gate_id for a second boundary fails the unique index.
+    assert_eq!(app.send(&poly(0.0, 0.0, 300.0, 200.0), &[]).await.0, StatusCode::CREATED);
+    let (used_gate_id,): (String,) = sqlx::query_as("SELECT gate_id FROM boundaries LIMIT 1").fetch_one(app.ctx.db()).await.unwrap();
+    let err = sqlx::query(
+        "INSERT INTO boundaries (id, herd_id, version, geometry, warn_m, hysteresis_m, decision_id, created_at, gate_id, policy_revision)
+         VALUES ('bnd_reused', ?, 99, ?, 5.0, 1.0, 'dec_2', ?, ?, 1)",
+    )
+    .bind(&app.herd)
+    .bind(&geom)
+    .bind(&now)
+    .bind(&used_gate_id)
+    .execute(app.ctx.db())
+    .await
+    .expect_err("reusing a gate_id must violate unique index");
+    assert!(err.to_string().contains("UNIQUE"), "{err}");
+}
+
+fn collect_rs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_rs(&path, out);
+        } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+            out.push(path);
+        }
+    }
+}
+
+fn non_test_code_lines(src: &str) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    let mut pending_cfg_test = false;
+    let mut skip_depth: Option<i32> = None;
+
+    for (idx, raw) in src.lines().enumerate() {
+        let line_no = idx + 1;
+        let code = raw.split("//").next().unwrap_or("");
+        let trimmed = code.trim();
+
+        if let Some(mut depth) = skip_depth {
+            for ch in code.chars() {
+                if ch == '{' {
+                    depth += 1;
+                } else if ch == '}' {
+                    depth -= 1;
+                }
+            }
+            skip_depth = if depth <= 0 { None } else { Some(depth) };
+            continue;
+        }
+        if trimmed.starts_with("#[cfg(test)]") {
+            pending_cfg_test = true;
+            continue;
+        }
+        if pending_cfg_test {
+            let opens = code.chars().filter(|&c| c == '{').count() as i32;
+            let closes = code.chars().filter(|&c| c == '}').count() as i32;
+            if opens > 0 {
+                pending_cfg_test = false;
+                let depth = opens - closes;
+                if depth > 0 {
+                    skip_depth = Some(depth);
+                }
+                continue;
+            }
+            if trimmed.ends_with(';') {
+                pending_cfg_test = false;
+                continue;
+            }
+            continue;
+        }
+        out.push((line_no, code.to_owned()));
+    }
+    out
+}
+
+fn check_boundary_inserts(rel: &str, src: &str) -> Vec<String> {
+    if rel == "crates/op-ingest/src/gate.rs" {
+        return Vec::new();
+    }
+    let mut hits = Vec::new();
+    for (line_no, line) in non_test_code_lines(src) {
+        let norm: String = line.to_ascii_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
+        let writes_boundaries = (norm.contains("insert ") || norm.contains("replace ")) && norm.contains("into boundaries");
+        if writes_boundaries {
+            hits.push(format!("{rel}:{line_no}: writes directly to boundaries — use op_ingest::gate::insert\n    {line}"));
+        }
+    }
+    hits
+}
+
+/// Workspace invariant: only `crates/op-ingest/src/gate.rs` may INSERT into `boundaries`.
+#[test]
+fn only_gate_rs_inserts_into_boundaries() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(root.join("crates")).unwrap().flatten() {
+        let src_dir = entry.path().join("src");
+        if src_dir.is_dir() {
+            collect_rs(&src_dir, &mut files);
+        }
+    }
+    files.sort();
+    assert!(!files.is_empty());
+
+    let mut violations = Vec::new();
+    for file in files {
+        let rel = file.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+        let src = std::fs::read_to_string(&file).unwrap();
+        violations.extend(check_boundary_inserts(&rel, &src));
+    }
+    assert!(violations.is_empty(), "Every boundary insert must go through op_ingest::gate::insert:\n\n{}", violations.join("\n\n"));
+}
+
+#[test]
+fn static_rule_catches_d9eabc1_boundary_insert() {
+    // Exact pattern from d9eabc1:crates/op-ingest/src/boundary.rs:94 before 136098e.
+    let old_boundary_rs = r#"
+        let (version,): (i64,) = sqlx::query_as(
+            "INSERT INTO boundaries (id, herd_id, version, geometry, warn_m, hysteresis_m, effective_at, decision_id, created_at, collar_id, copy_of)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING version",
+        )
+    "#;
+    let hits = check_boundary_inserts("crates/op-ingest/src/boundary.rs", old_boundary_rs);
+    assert_eq!(hits.len(), 1, "expected hit on un-gated boundary insert, got: {hits:?}");
+    assert!(check_boundary_inserts("crates/op-ingest/src/gate.rs", old_boundary_rs).is_empty());
+}
