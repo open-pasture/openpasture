@@ -220,7 +220,7 @@ fn build(dir: &Path, fingerprint: &str, entries: Vec<Entry>) -> anyhow::Result<B
         Some(i) => i,
         None => {
             let _ = std::fs::remove_dir_all(dir);
-            std::fs::create_dir_all(dir)?;
+            op_core::perms::private_dir(dir)?;
             let index = Index::create_in_dir(dir, schema)?;
             let mut w: tantivy::IndexWriter = index.writer_with_num_threads(1, 15_000_000)?;
             for e in &entries {
@@ -229,7 +229,7 @@ fn build(dir: &Path, fingerprint: &str, entries: Vec<Entry>) -> anyhow::Result<B
                 )?;
             }
             w.commit()?;
-            std::fs::write(&fp_path, fingerprint)?;
+            op_core::perms::write_private(&fp_path, fingerprint.as_bytes())?;
             index
         }
     };
