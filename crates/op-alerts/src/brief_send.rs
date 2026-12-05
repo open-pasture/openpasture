@@ -155,12 +155,14 @@ async fn asks_about(ctx: &Ctx, herd: &Herd, at: DateTime<Utc>) -> anyhow::Result
 
 /// Check every 20 s.
 pub fn start(ctx: Ctx) {
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(20));
+    let every = Duration::from_secs(20);
+    ctx.supervise("alerts.brief", Some(every), move |ctx| async move {
+        let mut tick = tokio::time::interval(every);
         loop {
             tokio::select! {
                 _ = ctx.on_shutdown() => break,
                 _ = tick.tick() => {
+                    ctx.beat("alerts.brief");
                     if let Err(e) = run_once(&ctx, now()).await {
                         tracing::warn!("morning brief: {e:#}");
                     }

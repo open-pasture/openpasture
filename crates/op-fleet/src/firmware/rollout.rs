@@ -356,9 +356,9 @@ pub(crate) async fn stop_for_signer(ctx: &Ctx, kid: &str) -> anyhow::Result<()> 
 /// Every minute (sooner on [`wake`]): auto rollouts, each collar's place,
 /// waves, and units turning `in_service`.
 pub fn spawn(ctx: &Ctx) {
-    let ctx = ctx.clone();
-    tokio::spawn(async move {
+    ctx.supervise("fleet.rollouts", Some(TICK), |ctx| async move {
         loop {
+            ctx.beat("fleet.rollouts");
             if let Err(e) = tick(&ctx).await {
                 tracing::warn!("firmware rollout tick: {e:#}");
             }
