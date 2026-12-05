@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Context;
-use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use chrono_tz::Tz;
 use op_core::time::{from_db, now};
 use op_core::units::Fmt;
@@ -178,15 +178,7 @@ impl Farm {
 
     /// Farm-local midnight starting `day`, in UTC.
     pub fn midnight(&self, day: NaiveDate) -> DateTime<Utc> {
-        let naive = day.and_hms_opt(0, 0, 0).expect("midnight");
-        match self.tz.from_local_datetime(&naive) {
-            chrono::LocalResult::Single(t) => t.with_timezone(&Utc),
-            chrono::LocalResult::Ambiguous(t, _) => t.with_timezone(&Utc),
-            // Midnight skipped by a clock change: the day starts an hour later.
-            chrono::LocalResult::None => {
-                self.tz.from_local_datetime(&(naive + Duration::hours(1))).earliest().map(|t| t.with_timezone(&Utc)).unwrap_or(naive.and_utc())
-            }
-        }
+        op_core::time::local_midnight(&self.tz, day)
     }
 
     /// The report's window: farm-local `from` 00:00 to the end of `to`, and

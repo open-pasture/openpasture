@@ -27,7 +27,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use geo::{Area, BooleanOps, Coord, LineString, MultiPolygon};
 use op_core::features::{FeatureGeometry, FeatureKind, MapFeature, NewFeature};
 use op_core::time::{from_db, now, to_db};
@@ -570,7 +570,7 @@ fn today(world: &World) -> Day {
 /// The farm-time midnight that starts `day` in `year`, in UTC.
 fn midnight(world: &World, year: i32, (m, d): Day) -> Option<DateTime<Utc>> {
     let date = NaiveDate::from_ymd_opt(year, m, d).or_else(|| NaiveDate::from_ymd_opt(year, m, 28))?;
-    world.tz.from_local_datetime(&date.and_hms_opt(0, 0, 0)?).earliest().map(|t| t.with_timezone(&Utc))
+    Some(op_core::time::local_midnight(&world.tz, date))
 }
 
 /// The window a dated rule keeps the ground out for, as concrete times: the
@@ -1017,6 +1017,7 @@ async fn convert_route(State(ctx): State<Ctx>, identity: Identity, Path(rule_id)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
 
     const O: LonLat = [-93.6225, 42.0318];
 
@@ -1098,6 +1099,20 @@ mod tests {
         // Words without ground: the reviewer's.
         assert!(check_on_map(&read("Move them early on hot days", &w), &w, "herd_c", None).is_none());
         assert!(suggest(&read("Move them early on hot days", &w), &w).is_none());
+    }
+
+    /// Chile's clocks skip from Saturday 24:00 to Sunday 01:00 in September, so
+    /// 6 September 2026 has no midnight. The rule still ends that day, at 01:00.
+    #[test]
+    fn a_dated_keep_out_ends_on_a_day_whose_midnight_the_clocks_skip() {
+        let mut w = world(5, 10);
+        w.tz = chrono_tz::America::Santiago;
+        let r = read("Keep everything out of North until 6 September", &w);
+        assert_eq!(r.until, Some((9, 6)));
+        let s = suggest(&r, &w).unwrap();
+        let until = s.active_until.expect("an exclusion that ends");
+        assert_eq!(until.with_timezone(&w.tz).format("%Y-%m-%d %H:%M").to_string(), "2026-09-06 01:00");
+        assert_eq!(s.text, "Keep North out until Sep 6 2026");
     }
 
     /// Astra 02 F07: every named ground counts, and a point's mapped reach.

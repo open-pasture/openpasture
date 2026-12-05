@@ -360,6 +360,7 @@ pub struct Near {
 /// pass, as an hourly tracker writes 01:00 twice), else the nearer of the
 /// two, and when they are as near (a fix every 30 minutes), the one the
 /// track is heading to. With no point before it, the earlier.
+#[allow(clippy::disallowed_methods)] // An imported track needs both instants of a repeated hour, and refuses a skipped one.
 pub fn resolve(w: When, zone: Tz, near: Option<Near>) -> Result<DateTime<Utc>, String> {
     match w {
         When::Utc(t) => Ok(t),
