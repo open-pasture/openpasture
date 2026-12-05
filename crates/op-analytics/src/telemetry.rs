@@ -68,10 +68,10 @@ pub fn writer_props() -> WriterProperties {
 /// Write atomically: a temp file, fsync, then rename over `path`.
 pub fn write_parquet(path: &Path, schema: &SchemaRef, batches: &[RecordBatch]) -> anyhow::Result<()> {
     let dir = path.parent().context("parquet path has no parent")?;
-    std::fs::create_dir_all(dir)?;
+    op_core::perms::private_dir(dir)?;
     let tmp = dir.join(format!(".part.{}.tmp", std::process::id()));
     {
-        let file = File::create(&tmp)?;
+        let file = op_core::perms::create_private(&tmp)?;
         let mut w = ArrowWriter::try_new(file, schema.clone(), Some(writer_props()))?;
         for b in batches {
             w.write(b)?;

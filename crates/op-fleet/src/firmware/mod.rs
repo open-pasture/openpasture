@@ -445,10 +445,8 @@ async fn upload(State(ctx): State<Ctx>, Path(fw_id): Path<String>, body: Bytes) 
     let dir = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
     let bytes = body.to_vec();
     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-        std::fs::create_dir_all(&dir)?;
-        let tmp = dir.join(format!(".{}.part", ulid::Ulid::new()));
-        std::fs::write(&tmp, &bytes)?;
-        std::fs::rename(&tmp, &path)?;
+        op_core::perms::private_dir(&dir)?;
+        op_core::perms::write_private(&path, &bytes)?;
         Ok(())
     })
     .await

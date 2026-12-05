@@ -422,11 +422,11 @@ fn write_day(
     dedupe: Dedupe,
 ) -> anyhow::Result<Option<HashMap<DwellKey, DwellAgg>>> {
     let dir = path.parent().context("parquet path has no parent")?;
-    std::fs::create_dir_all(dir)?;
+    op_core::perms::private_dir(dir)?;
     let tmp: PathBuf = dir.join(format!(".part.{}.tmp", std::process::id()));
     let mut dwell = paddocks.as_ref().map(|_| Dwell::default());
     let written = (|| -> anyhow::Result<()> {
-        let mut out = ArrowWriter::try_new(File::create(&tmp)?, arrow.clone(), Some(writer_props()))?;
+        let mut out = ArrowWriter::try_new(op_core::perms::create_private(&tmp)?, arrow.clone(), Some(writer_props()))?;
         {
             let mut emit = |chunk: RecordBatch| -> anyhow::Result<()> {
                 if let (Some(d), Some(p)) = (dwell.as_mut(), paddocks.as_ref()) {
