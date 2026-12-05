@@ -30,6 +30,7 @@ geo.workspace = true
 reqwest.workspace = true
 
 [dev-dependencies]
+chrono-tz.workspace = true
 tempfile.workspace = true
 tower.workspace = true
 http-body-util.workspace = true

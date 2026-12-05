@@ -1045,7 +1045,7 @@ Every shape goes through `prepare` when it is staged (exclusions active at its t
 
 **Times.** Occurrence 0 is `starts_at`; occurrence n is `cadence.at` on the farm-local date
 n × `every_days` days later, so "daily 07:00" opens at 07:00 local on both sides of a DST change
-(a time the clocks skip opens just after the gap; in a repeated hour, the first).
+(a time the clocks skip opens an hour later, as the brief and quiet hours do; in a repeated hour, the first).
 
 **Staging.** Staged versions must rise with their times, so the staged moves are always a prefix
 of the queue in time order. How far ahead: what the smallest `free` and `free_bytes` among the
