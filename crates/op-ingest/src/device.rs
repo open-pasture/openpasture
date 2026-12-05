@@ -58,14 +58,7 @@ impl FromRequestParts<Ctx> for Device {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, ctx: &Ctx) -> Result<Self, Self::Rejection> {
-        let key = parts
-            .headers
-            .get(axum::http::header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")))
-            .map(str::trim)
-            .filter(|k| !k.is_empty())
-            .ok_or_else(|| ApiError::unauthorized("Missing collar key."))?;
+        let key = keys::bearer_token(&parts.headers).ok_or_else(|| ApiError::unauthorized("Missing collar key."))?;
         let row = sqlx::query("SELECT * FROM collars WHERE key_hash = ?").bind(keys::hash_key(key)).fetch_optional(ctx.db()).await?;
         let row = row.ok_or_else(|| ApiError::unauthorized("Unknown collar key."))?;
         Ok(Device { collar: op_core::store::collar_from_row(&row)?, limits: row.try_get("limits")? })
