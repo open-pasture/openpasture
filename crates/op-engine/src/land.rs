@@ -77,8 +77,15 @@ fn unavailable(reason: impl Into<String>) -> Value {
     json!({ "status": "unavailable", "reason": reason.into() })
 }
 
-fn http() -> reqwest::Client {
-    reqwest::Client::builder().timeout(Duration::from_secs(60)).build().unwrap_or_default()
+fn http() -> &'static reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        op_core::net::client_builder()
+            .timeout(Duration::from_secs(60))
+            .user_agent(concat!("openpasture/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .expect("HTTP client")
+    })
 }
 
 /// Latest cached report for the paddock, any age.
