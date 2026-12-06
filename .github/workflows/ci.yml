@@ -102,6 +102,46 @@ jobs:
       - run: cargo build --workspace --locked
       - run: cargo test --workspace --locked
 
+  # The suite again with the wall clock at fixed hours (scripts/at-hour.sh), so
+  # a test that passes only at some hours of the day fails on every run. The
+  # hours: both sides of UTC midnight, the default decision time (06:00
+  # America/Chicago), and the window a5d9475's grazing test failed in.
+  hours:
+    name: tests at fixed hours
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install --no-self-update
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - name: Linux packages for the desktop crate, and libfaketime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev faketime
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build UI
+        run: bun install --frozen-lockfile && bun run build
+        working-directory: ui
+      - run: cargo test --workspace --locked --no-run
+      - name: cargo test at each hour (UTC)
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/scripts/at-hour.sh
+        run: |
+          failed=""
+          for h in 00:10 11:30 12:30 16:30 23:50; do
+            echo "::group::cargo test at $h UTC"
+            AT_HOUR=$h cargo test --workspace --locked --no-fail-fast || failed="$failed $h"
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::Tests failed at$failed UTC. Build fixtures back from now (now - Duration::hours(n)), not from a calendar day, or pin the time the test needs. Rerun locally: AT_HOUR=HH:MM CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=\$PWD/scripts/at-hour.sh cargo test --workspace"
+            exit 1
+          fi
+
   # The server and the Apache crates build on Windows; the desktop app is macOS-only for now.
   windows:
     name: windows (server)
