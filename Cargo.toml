@@ -164,8 +164,10 @@ linker_messages = "allow"
 
 # CI runs clippy with -D warnings. These lints fired on the tree when CI first
 # ran clippy (2026-10-26) and are allowed workspace-wide until the code is
-# fixed; remove a line once its lint is clean. All are style lints;
-# await_holding_lock fires only on a test-serialising lock in op-brain's tests.
+# fixed. scripts/clippy-allowed.py holds each to its count of hits in
+# scripts/clippy-allowed.json: new code may not add one, and a lint that
+# reaches 0 must lose its line here. All are style lints; await_holding_lock
+# fires only on a test-serialising lock in op-brain's tests.
 [workspace.lints.clippy]
 await_holding_lock = "allow"
 bool_assert_comparison = "allow"
@@ -187,7 +189,6 @@ needless_lifetimes = "allow"
 needless_question_mark = "allow"
 neg_cmp_op_on_partial_ord = "allow"
 op_ref = "allow"
-redundant_closure = "allow"
 result_large_err = "allow"
 too_many_arguments = "allow"
 type_complexity = "allow"
