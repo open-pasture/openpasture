@@ -49,7 +49,7 @@ pub const STAGED_AFTER_S: u64 = 600;
 /// The digest a lease names: the first 8 bytes of SHA-256 of the zones'
 /// key-16 value, as encoded.
 pub fn zones_digest(zones: &[Ring]) -> [u8; 8] {
-    let v = Value::Array(zones.iter().map(|r| ring_value(r)).collect());
+    let v = Value::Array(zones.iter().map(ring_value).collect());
     sha256(&[&cbor::encode(&v)])[..8].try_into().unwrap()
 }
 
