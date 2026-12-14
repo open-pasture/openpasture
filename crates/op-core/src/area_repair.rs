@@ -43,7 +43,7 @@ pub async fn repair_paddock_areas(pool: &SqlitePool) -> anyhow::Result<Repaired>
         if wrong.is_empty() {
             continue;
         }
-        let mut tx = pool.begin().await?;
+        let mut tx = crate::store::begin_immediate(pool).await?;
         for (rowid, fresh) in &wrong {
             sqlx::query(&format!("UPDATE {table} SET area_ha = ? WHERE rowid = ?")).bind(fresh).bind(rowid).execute(&mut *tx).await?;
         }
