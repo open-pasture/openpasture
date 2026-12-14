@@ -27,7 +27,7 @@
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::routing::get;
-use chrono::{DateTime, Duration, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, Duration, NaiveTime, Utc};
 use op_core::store::decision_from_row;
 use op_core::tools::{ToolCall, ToolSpec};
 use op_core::units::Fmt;
@@ -153,11 +153,8 @@ pub fn window_start(now: DateTime<Utc>, tz: chrono_tz::Tz, decision_time: &str) 
     for back in 0..3 {
         let day = local.date_naive() - Duration::days(back);
         let naive = day.and_time(at);
-        // A time the clocks skip (DST) starts the window an hour later.
-        let start = tz.from_local_datetime(&naive).earliest().or_else(|| tz.from_local_datetime(&(naive + Duration::hours(1))).earliest());
-        if let Some(s) = start.map(|s| s.with_timezone(&Utc))
-            && s <= now
-        {
+        let s = op_core::time::local_to_utc(&tz, naive);
+        if s <= now {
             return s;
         }
     }

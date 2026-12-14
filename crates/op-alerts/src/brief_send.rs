@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use chrono::{DateTime, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use chrono_tz::Tz;
 use op_core::alert::MessageLog;
 use op_core::messages::{Outbound, enqueue};
@@ -27,11 +27,7 @@ pub const LATE_MAX: chrono::Duration = chrono::Duration::hours(2);
 
 /// When the brief of farm day `day` is due at `hhmm` in `tz`.
 pub fn due_at(day: NaiveDate, hhmm: chrono::NaiveTime, tz: Tz) -> Option<DateTime<Utc>> {
-    let local = day.and_time(hhmm);
-    tz.from_local_datetime(&local)
-        .earliest()
-        .or_else(|| tz.from_local_datetime(&(local + chrono::Duration::hours(1))).earliest())
-        .map(|t| t.with_timezone(&Utc))
+    Some(op_core::time::local_to_utc(&tz, day.and_time(hhmm)))
 }
 
 /// Whether someone gets the brief by text.
