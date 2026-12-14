@@ -250,10 +250,10 @@ async fn pasture_is_as_of_the_end_of_the_range() {
     let app = app().await;
     let now = time::now();
     let today = midnight(now);
-    // Ten days ago a whole day in A (rolled), two days ago a whole day in B (still in SQLite).
+    // Ten days ago a whole day in A (rolled), yesterday a whole day in B (still in SQLite).
     app.fixes(1, today - 10 * DAY_MS, 10 * MIN, 144, at(50.0, 50.0)).await;
     op_analytics::rollup::rollup(&app.ctx, 3, now).await.unwrap();
-    app.fixes(1, today - 2 * DAY_MS, 10 * MIN, 144, at(150.0, 50.0)).await;
+    app.fixes(1, today - DAY_MS, 10 * MIN, 144, at(150.0, 50.0)).await;
 
     let pad = |v: &Value, id: &str| v.as_array().unwrap().iter().find(|p| p["paddock_id"] == id).unwrap().clone();
     let now_view = app.get("/api/analytics/pasture?herd_id=herd_1").await;

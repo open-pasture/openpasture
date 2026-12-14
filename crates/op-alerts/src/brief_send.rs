@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use chrono::{DateTime, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use chrono_tz::Tz;
 use op_core::alert::MessageLog;
 use op_core::messages::{Outbound, enqueue};
@@ -27,11 +27,7 @@ pub const LATE_MAX: chrono::Duration = chrono::Duration::hours(2);
 
 /// When the brief of farm day `day` is due at `hhmm` in `tz`.
 pub fn due_at(day: NaiveDate, hhmm: chrono::NaiveTime, tz: Tz) -> Option<DateTime<Utc>> {
-    let local = day.and_time(hhmm);
-    tz.from_local_datetime(&local)
-        .earliest()
-        .or_else(|| tz.from_local_datetime(&(local + chrono::Duration::hours(1))).earliest())
-        .map(|t| t.with_timezone(&Utc))
+    Some(op_core::time::local_to_utc(&tz, day.and_time(hhmm)))
 }
 
 /// Whether someone gets the brief by text.
@@ -155,12 +151,14 @@ async fn asks_about(ctx: &Ctx, herd: &Herd, at: DateTime<Utc>) -> anyhow::Result
 
 /// Check every 20 s.
 pub fn start(ctx: Ctx) {
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(20));
+    let every = Duration::from_secs(20);
+    ctx.supervise("alerts.brief", Some(every), move |ctx| async move {
+        let mut tick = tokio::time::interval(every);
         loop {
             tokio::select! {
                 _ = ctx.on_shutdown() => break,
                 _ = tick.tick() => {
+                    ctx.beat("alerts.brief");
                     if let Err(e) = run_once(&ctx, now()).await {
                         tracing::warn!("morning brief: {e:#}");
                     }
