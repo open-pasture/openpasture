@@ -30,7 +30,7 @@ pub mod prefs;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use chrono::{DateTime, Duration, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, Duration, NaiveTime, Utc};
 use chrono_tz::Tz;
 use op_core::alert::Alert;
 use op_core::messages::{Outbound, enqueue};
@@ -194,9 +194,7 @@ pub fn quiet_until(p: &Person, policy: &Policy, tz: Tz, now: DateTime<Utc>) -> O
     // Today's end, or tomorrow's when the quiet hours began this evening.
     let day = if t < b { local.date_naive() } else { local.date_naive().succ_opt()? };
     let end = day.and_time(b);
-    // Clocks going forward can skip the end; an hour later is past the gap.
-    let at = tz.from_local_datetime(&end).earliest().or_else(|| tz.from_local_datetime(&(end + Duration::hours(1))).earliest())?;
-    Some(at.with_timezone(&Utc))
+    Some(op_core::time::local_to_utc(&tz, end))
 }
 
 /// A send to this person waits: quiet hours, unless critical and they let critical through.

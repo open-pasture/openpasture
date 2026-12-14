@@ -58,13 +58,14 @@ const EVERY: StdDuration = StdDuration::from_secs(30);
 
 /// The background task that rebuilds firmware 0.1 episodes, every 30 s.
 pub fn spawn(ctx: Ctx) {
-    tokio::spawn(async move {
+    ctx.supervise("analytics.welfare", Some(EVERY), |ctx| async move {
         let mut wait = FIRST_AFTER;
         loop {
             tokio::select! {
                 _ = ctx.on_shutdown() => break,
                 _ = tokio::time::sleep(wait) => {}
             }
+            ctx.beat("analytics.welfare");
             match derive(&ctx, op_core::time::now().timestamp_millis()).await {
                 Ok(p) if p.episodes > 0 => tracing::debug!(collars = p.collars, episodes = p.episodes, waiting = p.waiting, "welfare: episodes rebuilt"),
                 Ok(_) => {}

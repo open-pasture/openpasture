@@ -359,7 +359,7 @@ pub async fn compute(ctx: &Ctx, i: SignalInputs<'_>) -> anyhow::Result<Value> {
         let report = i.reports.get(&p.id);
         let (ndvi, hist) = ndvi_inputs(report);
         let mut estimate = paddock_forage(ndvi, measured.get(&p.id), report.and_then(land::forage_withheld));
-        if std::env::var("OP_SIM").as_deref() == Ok("1") && estimate["source"].is_null() && estimate.get("reason").is_none() {
+        if op_core::sim::hosted_mobile() && estimate["source"].is_null() && estimate.get("reason").is_none() {
             estimate = calc::forage_estimate(None, Some(6.0), calc::DEFAULT_RESIDUAL_INCHES);
             estimate["source"] = json!("model");
             estimate["confidence"] = json!("low");

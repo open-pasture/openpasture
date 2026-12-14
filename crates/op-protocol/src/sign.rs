@@ -6,7 +6,9 @@ use serde_json::Value;
 use crate::{BoundaryCommand, ProtocolError, canonical_json};
 
 pub fn generate_signing_key() -> SigningKey {
-    SigningKey::generate(&mut rand::rngs::OsRng)
+    let mut seed = [0u8; 32];
+    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut seed);
+    SigningKey::from_bytes(&seed)
 }
 
 /// Base64 of the 32-byte public key. Given to a collar at link time.

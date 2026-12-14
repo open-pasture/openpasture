@@ -214,7 +214,7 @@ pub async fn serve(opts: ServeOptions) -> anyhow::Result<ServerHandle> {
     op_import::start(ctx.clone()).await.context("starting op-import")?;
     op_reports::start(ctx.clone()).await.context("starting op-reports")?;
     op_fleet::start(ctx.clone()).await.context("starting op-fleet")?;
-    if std::env::var("OP_SIM").as_deref() == Ok("1") {
+    if op_core::sim::hosted_mobile() {
         hosted_sim::spawn(&ctx);
     }
     // @HUB-UI

@@ -24,7 +24,7 @@ RUN apt-get update \
     && chown openpasture:openpasture /data
 COPY --from=build /usr/local/bin/openpasture /usr/local/bin/openpasture
 COPY LICENSE NOTICE THIRD-PARTY-NOTICES* /usr/share/doc/openpasture/
-ENV OPENPASTURE_DATA_DIR=/data
+ENV OPENPASTURE_DATA_DIR=/data OP_MOBILE_STAGING=1
 EXPOSE 7878
 USER openpasture
 HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 CMD ["openpasture", "health"]

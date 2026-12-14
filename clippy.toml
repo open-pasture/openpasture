@@ -1,0 +1,6 @@
+# A farm-local wall-clock time is turned into an instant in one place, so every
+# clock change (a skipped or repeated hour) is read one way everywhere.
+disallowed-methods = [
+    { path = "chrono::TimeZone::from_local_datetime", reason = "use op_core::time::local_to_utc (or local_midnight): the one rule for skipped and repeated hours" },
+    { path = "chrono::NaiveDateTime::and_local_timezone", reason = "use op_core::time::local_to_utc (or local_midnight): the one rule for skipped and repeated hours" },
+]

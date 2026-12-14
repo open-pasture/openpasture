@@ -29,7 +29,7 @@ const MAX_POLLS: usize = 4;
 
 pub fn spawn(ctx: &Ctx) {
     ctx.supervise(TASK, Some(Duration::from_secs(30)), |ctx| async move {
-        let client = reqwest::Client::builder().timeout(Duration::from_secs(10)).build().expect("HTTP client");
+        let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(10)).build().expect("HTTP client");
         let mut tick = tokio::time::interval(Duration::from_secs(30));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut events = ctx.subscribe();
@@ -68,15 +68,9 @@ pub fn spawn(ctx: &Ctx) {
 
 async fn refresh_decisions(ctx: &Ctx) -> anyhow::Result<()> {
     let cutoff = op_core::time::to_db(&(chrono::Utc::now() - chrono::Duration::hours(2)));
+    let simulated: std::collections::HashSet<_> = claimed(ctx).await?.into_iter().map(|(_, _, _, herd_id)| herd_id).collect();
     for herd in ctx.store().list_herds().await? {
-        let claimed: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM collars c JOIN fleet_units u ON u.collar_id = c.id
-             WHERE c.herd_id = ? AND (u.serial LIKE 'OPR-ROOK-%' OR u.serial LIKE 'OPS-STARLING-%'))",
-        )
-        .bind(&herd.id)
-        .fetch_one(ctx.db())
-        .await?;
-        if !claimed {
+        if !simulated.contains(&herd.id) {
             continue;
         }
         let recent: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM decisions WHERE herd_id = ? AND created_at >= ?)")
@@ -261,7 +255,7 @@ async fn claimed(ctx: &Ctx) -> anyhow::Result<Vec<(String, String, String, Strin
     for (serial, bearer) in op_fleet::hosted::bearers(ctx)? {
         let row: Option<(String, String)> = sqlx::query_as(
             "SELECT c.id, c.herd_id FROM fleet_units u JOIN collars c ON c.id = u.collar_id
-             WHERE u.serial = ? AND u.state IN ('claimed', 'in_service')",
+             WHERE u.serial = ? AND u.hw_rev = 'demo-pod-1' AND u.state IN ('claimed', 'in_service')",
         )
         .bind(&serial)
         .fetch_optional(ctx.db())
@@ -494,6 +488,10 @@ mod tests {
         let mut sim_collars = Vec::new();
         for card in [&cards[0], &cards[8]] {
             let c = api.ok(reqwest::Method::POST, "/api/fleet/claim", json!({"card": card.card, "herd_id": sim_herd})).await;
+            // The normal server never retains a bearer. This test explicitly
+            // enrolls the claimed cards without enabling the background loop.
+            assert!(!op_fleet::hosted::bearers(&ctx).unwrap().contains_key(&card.serial));
+            op_fleet::hosted::remember_bearer(&ctx, &card.serial, c["v1"]["key"].as_str().unwrap()).unwrap();
             sim_collars.push(c["collar"]["id"].as_str().unwrap().to_owned());
         }
         let real = api.ok(reqwest::Method::POST, "/api/collars", json!({"herd_id": real_herd})).await;

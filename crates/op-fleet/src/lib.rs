@@ -51,7 +51,7 @@ pub async fn start(ctx: Ctx) -> anyhow::Result<()> {
     // The maker key exists before the first request can ask for it.
     keys::maker_key(ctx.data_dir())?;
     plans::ensure_shipped(&ctx).await?;
-    if std::env::var("OP_SIM").as_deref() == Ok("1") {
+    if op_core::sim::hosted_mobile() {
         hosted::seed_inventory(&ctx).await?;
     }
     units::spawn_in_service_watch(&ctx);

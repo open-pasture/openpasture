@@ -4,6 +4,8 @@ Base URL: `https://op-server-mobile-staging.up.railway.app`
 
 This is the real openpasture server. Except for collar sensor readings explicitly marked simulated, mobile clients must not substitute seeded/demo data.
 
+The Railway staging image sets `OP_MOBILE_STAGING=1`. Set `OP_SIM=1` as well to enable staging sign-in, demo provisioning and the simulator. Use a dedicated staging data volume with no real farm records. The standard server leaves these features disabled.
+
 ## Authentication
 
 Sign in with Google through Clerk issuer `https://moved-sparrow-494.clerk.accounts.dev`, then exchange the short-lived Clerk session JWT:
@@ -15,7 +17,7 @@ Content-Type: application/json
 {"token":"<Clerk session JWT>","name":"Cody","email":"…","label":"Android"}
 ```
 
-The response is `{"token":"opu_…","user":User,"farm_ready":boolean}`. Store the `opu_` token securely and send `Authorization: Bearer <token>` on every `/api` request. A known Clerk `sub` maps back to the same person. The first Clerk user on an empty server becomes owner; subsequent new users default to manager.
+The response is `{"token":"opu_…","user":User,"farm_ready":boolean}`. Store the `opu_` token securely and send `Authorization: Bearer <token>` on every `/api` request. A known Clerk `sub` maps back to the same person. New Clerk users default to manager. Only the separate bootstrap exchange can provision a staging owner.
 
 For coordinator-only end-to-end tests, `POST /api/auth/bootstrap` accepts `{"secret":"<OP_BOOTSTRAP_SECRET>","name":"Mobile test","label":"Android test"}` and returns the same shape. Never put this secret in the app or logs.
 

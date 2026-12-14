@@ -10,6 +10,8 @@ use op_protocol::SigningKey;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+// Claims and simulator ticks can update different fields of the same file.
+static STATE_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub const KEY_FILE: &str = "mobile-sim-device-keys.json";
 
 #[derive(Debug, Clone, Serialize)]
@@ -160,10 +162,14 @@ pub async fn seed_inventory(ctx: &Ctx) -> anyhow::Result<()> {
 }
 
 pub fn remember_bearer(ctx: &Ctx, serial: &str, bearer: &str) -> anyhow::Result<()> {
-    if !is_demo(serial) {
+    if !is_demo(serial) || !ctx.data_dir().join(KEY_FILE).is_file() {
         return Ok(());
     }
+    let _guard = STATE_WRITE.lock().unwrap_or_else(|e| e.into_inner());
     let mut state = read_state(ctx)?;
+    if !state.seeds.contains_key(serial) {
+        return Ok(());
+    }
     state.bearers.insert(serial.to_owned(), bearer.to_owned());
     write_state(ctx, &state)
 }
@@ -177,6 +183,7 @@ pub fn welfare(ctx: &Ctx, serial: &str) -> anyhow::Result<WelfareState> {
 }
 
 pub fn save_welfare(ctx: &Ctx, serial: &str, welfare: WelfareState) -> anyhow::Result<()> {
+    let _guard = STATE_WRITE.lock().unwrap_or_else(|e| e.into_inner());
     let mut state = read_state(ctx)?;
     state.welfare.insert(serial.to_owned(), welfare);
     write_state(ctx, &state)
@@ -184,13 +191,14 @@ pub fn save_welfare(ctx: &Ctx, serial: &str, welfare: WelfareState) -> anyhow::R
 
 /// Explicit caretaker/server clear for a hosted simulated collar.
 pub fn clear_welfare(ctx: &Ctx, serial: &str) -> anyhow::Result<()> {
+    let _guard = STATE_WRITE.lock().unwrap_or_else(|e| e.into_inner());
     let mut state = read_state(ctx)?;
     state.welfare.entry(serial.to_owned()).or_default().clear_shutoff();
     write_state(ctx, &state)
 }
 
 pub fn is_demo(serial: &str) -> bool {
-    serial.starts_with("OPR-ROOK-") || serial.starts_with("OPS-STARLING-")
+    (1..=8).any(|n| serial == format!("OPR-ROOK-{n:04}") || serial == format!("OPS-STARLING-{n:04}"))
 }
 
 fn seed(serial: &str) -> [u8; 32] {
@@ -223,11 +231,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_demo_serials_are_eligible() {
+        assert!(is_demo("OPR-ROOK-0001"));
+        assert!(is_demo("OPS-STARLING-0008"));
+        assert!(!is_demo("OPR-ROOK-0009"));
+        assert!(!is_demo("OPS-STARLING-real"));
+    }
+
+    #[test]
     fn cards_are_stable_and_parse() {
         let cards = cards();
-        for card in &cards {
-            println!("{}|{}|{}|{}", card.serial, card.model, card.claim_code, card.card);
-        }
         assert_eq!(cards.len(), 16);
         assert_eq!(cards[0].serial, "OPR-ROOK-0001");
         assert!(cards.iter().all(|c| op_protocol::v2::identity::Card::parse(&c.card).is_some()));

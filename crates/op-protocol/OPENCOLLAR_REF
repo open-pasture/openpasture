@@ -1,0 +1,3 @@
+# The opencollar commit whose protocol/vectors/ crates/op-protocol/vectors/ copies.
+# Written by scripts/sync-vectors.sh; checked by scripts/compare-vectors.sh in CI.
+12375fca1336c0c5098cfe9d0e9b8eab820e330d
