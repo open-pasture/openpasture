@@ -54,9 +54,10 @@ pub async fn run_once(ctx: &Ctx, wait_s: u64) -> anyhow::Result<usize> {
 
 /// Long-poll while the relay is on; back off 5 s, 30 s, 60 s after failures.
 pub fn spawn(ctx: Ctx) {
-    tokio::spawn(async move {
+    ctx.supervise("alerts.relay_inbox", Some(Duration::from_secs(60)), |ctx| async move {
         let mut fails = 0u32;
         loop {
+            ctx.beat("alerts.relay_inbox");
             let started = std::time::Instant::now();
             let pause = match on(&ctx).await {
                 Ok(true) => match tokio::select! {

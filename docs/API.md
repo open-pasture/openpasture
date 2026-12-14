@@ -1,5 +1,13 @@
 # API
 
+## Clerk mobile sign-in on staging
+
+These routes are available only with both `OP_MOBILE_STAGING=1` and `OP_SIM=1`. The Railway staging image sets the former.
+
+`POST /api/auth/clerk` needs no bearer token and accepts `{ token, name?, email?, label? }`. It verifies an RS256 Clerk session JWT against `OP_CLERK_ISSUER` and the cached JWKS at `OP_CLERK_JWKS_URL` (or the issuer's standard JWKS URL), then returns `{ token, user, farm_ready }`. The returned `opu_…` person token is used for subsequent API calls. The JWT `sub` is the identity; name and email are display profile data only. New subjects use `OP_CLERK_NEW_USER_ROLE` (default `manager`, also accepts `hand` or `viewer`). Clerk sign-in cannot create an owner.
+
+`POST /api/auth/bootstrap` is an optional deployment-test exchange configured by `OP_BOOTSTRAP_SECRET`; see `MOBILE-BACKEND.md`. It must not be embedded in clients.
+
 The contract between the UI, the crates, and collars. JSON everywhere. Geometry is
 GeoJSON, `[longitude, latitude]`, WGS 84. Times are RFC 3339 UTC. IDs are prefixed
 ULIDs (`farm_…`, `pad_…`, `herd_…`, `ani_…`, `col_…`, `bnd_…`, `dec_…`; newer types name
@@ -1045,7 +1053,7 @@ Every shape goes through `prepare` when it is staged (exclusions active at its t
 
 **Times.** Occurrence 0 is `starts_at`; occurrence n is `cadence.at` on the farm-local date
 n × `every_days` days later, so "daily 07:00" opens at 07:00 local on both sides of a DST change
-(a time the clocks skip opens just after the gap; in a repeated hour, the first).
+(a time the clocks skip opens an hour later, as the brief and quiet hours do; in a repeated hour, the first).
 
 **Staging.** Staged versions must rise with their times, so the staged moves are always a prefix
 of the queue in time order. How far ahead: what the smallest `free` and `free_bytes` among the

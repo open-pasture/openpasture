@@ -19,6 +19,11 @@ use std::collections::BTreeSet;
 
 use sqlx::SqlitePool;
 
+/// The hosted demo is opt-in even on the Railway staging image.
+pub fn hosted_mobile() -> bool {
+    std::env::var("OP_MOBILE_STAGING").as_deref() == Ok("1") && std::env::var("OP_SIM").as_deref() == Ok("1")
+}
+
 /// The cap a simulated collar reports in `device.caps`. Never trusted.
 pub const CAP: &str = op_protocol::caps::SIM;
 

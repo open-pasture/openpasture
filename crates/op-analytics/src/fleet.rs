@@ -305,7 +305,7 @@ pub async fn record_checks(ctx: &Ctx, collar_ids: &[String], at: DateTime<Utc>, 
     }
     let by_json = serde_json::to_string(by).map_err(anyhow::Error::from)?;
     let mut out = Vec::with_capacity(ids.len());
-    let mut tx = ctx.db().begin().await?;
+    let mut tx = op_core::store::begin_immediate(ctx.db()).await?;
     for id in &ids {
         let c = FitCheck { id: id::new_id(FIT_CHECK), collar_id: (*id).clone(), checked_at: at, by: Some(by.clone()), notes: notes.clone() };
         sqlx::query("INSERT INTO collar_fit_checks (id, collar_id, checked_at, \"by\", notes) VALUES (?, ?, ?, ?, ?)")

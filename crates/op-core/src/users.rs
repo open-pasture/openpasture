@@ -181,6 +181,56 @@ pub async fn create_user(ctx: &Ctx, u: NewUser) -> ApiResult<User> {
     }
 }
 
+/// Resolve the staging identity and its profile in one write transaction. A
+/// concurrent exchange cannot leave an unattached account or change a role.
+pub async fn external_user(ctx: &Ctx, issuer: &str, subject: &str, name: &str, email: Option<&str>, role: Role) -> ApiResult<User> {
+    let mut tx = crate::store::begin_immediate(ctx.db()).await?;
+    if let Some(row) = sqlx::query("SELECT u.* FROM users u JOIN user_external_ids e ON u.id=e.user_id WHERE e.issuer=? AND e.subject=?")
+        .bind(issuer)
+        .bind(subject)
+        .fetch_optional(&mut *tx)
+        .await?
+    {
+        tx.rollback().await?;
+        return Ok(user_from_row(&row)?);
+    }
+    let mut user = User {
+        id: id::new_id(USER),
+        name: clean_name(name)?,
+        role,
+        phone: None,
+        phone_verified_at: None,
+        email: clean_email(email).unwrap_or(None),
+        created_at: now(),
+        disabled_at: None,
+    };
+    // Email is an optional display field, never evidence of account ownership.
+    if let Some(address) = &user.email {
+        let taken: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE lower(email)=lower(?))").bind(address).fetch_one(&mut *tx).await?;
+        if taken {
+            user.email = None;
+        }
+    }
+    sqlx::query("INSERT INTO users (id, name, role, email, created_at) VALUES (?, ?, ?, ?, ?)")
+        .bind(&user.id)
+        .bind(&user.name)
+        .bind(user.role.as_db())
+        .bind(&user.email)
+        .bind(to_db(&user.created_at))
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO user_external_ids (issuer, subject, user_id, created_at) VALUES (?, ?, ?, ?)")
+        .bind(issuer)
+        .bind(subject)
+        .bind(&user.id)
+        .bind(to_db(&user.created_at))
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    crate::people::people_changed(ctx);
+    Ok(user)
+}
+
 /// Changing the phone clears `phone_verified_at`. `disabled: true` sets
 /// `disabled_at` (kept if already set); `false` clears it. 404 when missing.
 pub async fn update_user(ctx: &Ctx, id: &str, p: UserPatch) -> ApiResult<User> {
