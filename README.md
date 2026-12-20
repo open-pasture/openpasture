@@ -68,8 +68,11 @@ For a farm: an https address for collars and phones, systemd, backups and upgrad
 
 ## Try it with simulated collars
 
-Until you have a collar, `collar-sim`, the simulator (in the server tarball, or
-`simulation/collar-sim`), speaks the real collar protocol on a farm of its own:
+If you downloaded v0.2.2, follow the [v0.2.2 simulator instructions](https://github.com/open-pasture/openpasture/blob/v0.2.2/README.md#try-it-with-simulated-collars)
+on a separate test server. That version takes `--server` and has no `farm` command.
+
+To start a farm of its own, run this from the directory containing both `openpasture` and
+`collar-sim` (`target/release` if you [built from source](#build-from-source)):
 
 ```
 ./collar-sim farm
