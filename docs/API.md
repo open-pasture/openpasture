@@ -238,7 +238,7 @@ through MCP `propose_boundary` keeps its caller as `inputs.by`.
 Collar   { id, name, herd_id, animal_id?, last_seen?, battery? /* 0-1 */,
            boundary_version?, state: "inside"|"warning"|"outside"|"unknown", last_fix?: Fix,
            fw?, caps?: string[], outside_since?, parked_at?, parked_reason?: "charging"|"shelf"|"repair",
-           simulated?: true /* run by the simulator: linked so, or reported the `sim` cap; never cleared */ }
+           simulated?: true /* set at link time for collars on simulated herds and never changed */ }
 Fix      { at, point: [lon, lat], accuracy_m, sats, cn0?, ttf_s? }
 Position { collar_id, animal_id?, fix: Fix, state }
 Boundary { id, herd_id, version, geometry: Polygon, warn_m, hysteresis_m, effective_at?,
@@ -526,9 +526,10 @@ them. The server-side fence starts from `unknown` when the herd's boundary took 
 collar's last report, as the collar rearms on a new boundary.
 
 **Reports** may carry `device { fw, caps, limits, config_version, config_reject, device_class }` (stored
-on the collar: `fw` and `caps` show on `Collar`, limits in `CollarSlots`; `sim` in `caps` marks the
-collar `simulated` for good; `device_class` (`node`, `anchor`, `direct`) is its role in the herd
-network view, sent by the simulator until protocol v2), `slots` (the complete
+on the collar: `fw` and `caps` show on `Collar`, limits in `CollarSlots`). The `sim` capability is
+informational only. It never changes the collar's `simulated` flag. Until protocol v2,
+the simulator sends `device_class` (`node`, `anchor`, `direct`) for the herd network view.
+Reports may also carry `slots` (the complete
 list; replaces the collar's applied/received rows), `episodes` (stored once per collar and start),
 cue `kind`/`ring`/`dur_ms`/`boundary_version`, fix `hdop`/`boundary_version`, and health
 `fix_attempts`, `fix_ok`, `cell { rsrp_dbm, rsrq_db, snr_db, mode, band, cell_id, tac }`,
