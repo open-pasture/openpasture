@@ -2,7 +2,7 @@
 // grab, below); tools fold into Draw + Boundary (MapView); tap an animal to pick it and walk to it
 // ("you" dot, one mono line); drawing takes a long press to finish; the last known farm shows
 // when the server is out of reach. The app installs (manifest, service worker) and takes alerts as
-// Web Push notifications when served over https (Settings > You).
+// Web Push notifications when served over https (Settings > Alerts and texting).
 
 import { createElement, lazy, Suspense, type ComponentType } from "react";
 import { overlays, type OverlayHandle } from "../../map/overlays";
@@ -20,7 +20,7 @@ herdPanel.register({ id: "m-sheet", order: 0, Section: later(SheetGrab) });
 topbar.register({ id: "m-age", order: 90, at: "status", Item: OfflineAge });
 
 const PushHere = lazy(() => import("./Push").then((m) => ({ default: m.PushHere })));
-settingsSections.register({ id: "m-push", group: "You", label: "Alerts on this phone", order: 47, Section: later(PushHere) });
+settingsSections.register({ id: "m-push", group: "Alerts and texting", label: "On this device", order: 30, about: "Alerts as notifications here, free and without a texting account.", Section: later(PushHere) });
 
 overlays.register({
   id: "m-you",

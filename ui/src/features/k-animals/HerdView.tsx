@@ -1,18 +1,21 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { SIMULATED } from "../../sim";
 import { api, type Herd, type ParkReason } from "../../api";
 import { kAnimals, type ImportPreview, type ImportResult, type Mapping, type RowError } from "../../api/k-animals";
 import { guarded, herdBulk, herdColumns, type HerdBulk, type HerdRow } from "../../registry";
 import { store, useStore } from "../../store";
 import { useCan } from "../../store/me";
-import { kAnimalsSlice, keepBatch, type Pending } from "../../store/k-animals";
+import { LOW_BATTERY } from "../../store/live";
+import { herdFilter, kAnimalsSlice, keepBatch, type Pending } from "../../store/k-animals";
 import { Button, Input, Menu, Segmented } from "../../ui";
 import { FilePick } from "../../ui/FilePick";
 import { MappingRow } from "../../ui/MappingRow";
 import { Table, type Column } from "../../ui/Table";
 import { age, useNow } from "../../util";
+import { usePhone } from "../m/phone";
 import { Edit } from "./Edit";
-import { battery, by, cardsPossible, day, each, FIELDS, herdOfMost, herdRows, keysCsv, mappedRows, pageHash, pageKeys, pickedFirst, pickRows, reasonWord, rowText, selectionOf, sexWord, type Shown } from "./herd";
+import { battery, by, cardsPossible, day, each, FIELDS, filled, herdOfMost, herdRows, keysCsv, mappedRows, pageHash, pageKeys, pickedFirst, pickRows, reasonWord, rowText, selectionOf, sexWord, standing, statusOrder, statusWord, type Shown } from "./herd";
+import "./animal.css";
 
 const AnimalPage = lazy(() => import("./AnimalPage").then((m) => ({ default: m.AnimalPage })));
 
@@ -27,6 +30,8 @@ const PARK: { value: ParkReason; label: string }[] = [{ value: "charging", label
 
 type Flow = { k: "import"; file: File } | { k: "link"; file: File };
 
+type Col = Column<HerdRow> & { order: number; has?: (rows: HerdRow[]) => boolean };
+
 function HerdTable({ select }: { select: string[] }) {
   const state = useStore((s) => s.state)!;
   const herdId = useStore((s) => s.herdId);
@@ -39,7 +44,14 @@ function HerdTable({ select }: { select: string[] }) {
   const bulk = herdBulk.use();
   const pending = kAnimalsSlice.use((s) => s.pending);
   const [shown, setShown] = useState<Shown>("active");
-  const [q, setQ] = useState("");
+  // The text is ours, shared as it is typed (the sidebar's list narrows with the table).
+  const [q, setQText] = useState(herdFilter.get());
+  const setQ = (t: string) => {
+    setQText(t);
+    herdFilter.set(t);
+  };
+  const phone = usePhone();
+  const [every, setEvery] = useState(false);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [flow, setFlow] = useState<Flow>();
   const [msg, setMsg] = useState<string>();
@@ -71,38 +83,51 @@ function HerdTable({ select }: { select: string[] }) {
   }, [rows, collars, herdId]);
   const listed = useMemo(() => (first?.size ? pickedFirst(rows, first) : rows), [rows, first]);
 
+  useEffect(() => {
+    if (herdId) extra.forEach((c) => c.load?.(herdId));
+  }, [herdId, extra]);
   // A tag another herd (or a removed animal) shares links by the animal's id.
   const pageKey = useMemo(() => pageKeys(animals), [animals]);
   const edit = (r: HerdRow, field: Parameters<typeof Edit>[0]["field"], placeholder?: string) =>
     r.animal ? <Edit a={r.animal} field={field} can={canEdit} onError={setMsg} placeholder={placeholder} /> : null;
-  const columns: Column<HerdRow>[] = useMemo(() => {
-    const core: (Column<HerdRow> & { order: number })[] = [
-      { id: "tag", order: 10, label: "tag", width: 96, sort: by((r) => r.animal?.tag ?? ""), cell: (r) => (
+  // What the herd is doing first, then what is written down about each animal.
+  const all = useMemo(() => {
+    const written = (f: (r: HerdRow) => unknown) => (rs: HerdRow[]) => rs.some((r) => !!f(r));
+    const core: Col[] = [
+      { id: "tag", order: 10, label: "tag", width: phone ? 62 : 88, sort: by((r) => r.animal?.tag ?? ""), cell: (r) => (
         <a className="tagl" href={`#${pageHash(pageKey(r.animal, r.collar))}`}>{r.animal?.tag ?? <span className="dim">–</span>}</a>
       ) },
-      { id: "name", order: 20, label: "name", width: 150, sort: by((r) => r.animal?.name), cell: (r) => edit(r, "name") },
-      { id: "eid", order: 30, label: "EID", width: 160, sort: by((r) => r.animal?.eid), cell: (r) => edit(r, "eid") },
-      { id: "breed", order: 40, label: "breed", width: 140, sort: by((r) => r.animal?.breed), cell: (r) => edit(r, "breed") },
-      { id: "sex", order: 50, label: "sex", width: 110, sort: by((r) => sexWord(r.animal?.sex)), cell: (r) => edit(r, "sex") },
-      { id: "born", order: 60, label: "born", width: 130, sort: by((r) => r.animal?.born), cell: (r) => edit(r, "born") },
+      { id: "name", order: phone ? 60 : 20, label: "name", width: 140, has: written((r) => r.animal?.name), sort: by((r) => r.animal?.name), cell: (r) => edit(r, "name") },
+      { id: "eid", order: 110, label: "EID", width: 160, has: written((r) => r.animal?.eid), sort: by((r) => r.animal?.eid), cell: (r) => edit(r, "eid") },
+      { id: "breed", order: 120, label: "breed", width: 140, has: written((r) => r.animal?.breed), sort: by((r) => r.animal?.breed), cell: (r) => edit(r, "breed") },
+      { id: "sex", order: 130, label: "sex", width: 110, has: written((r) => r.animal?.sex), sort: by((r) => sexWord(r.animal?.sex)), cell: (r) => edit(r, "sex") },
+      { id: "born", order: 140, label: "born", width: 130, has: written((r) => r.animal?.born), sort: by((r) => r.animal?.born), cell: (r) => edit(r, "born") },
     ];
     if (shown === "removed") {
-      core.push({ id: "removed", order: 70, label: "removed", sort: by((r) => r.animal?.removed_at), cell: (r) => `${reasonWord(r.animal?.removed_reason)}  ${day(r.animal?.removed_at)}` });
-      return core;
+      core.push({ id: "removed", order: 30, label: "removed", width: 200, sort: by((r) => r.animal?.removed_at), cell: (r) => `${reasonWord(r.animal?.removed_reason)}  ${day(r.animal?.removed_at)}` });
+      return core.sort((a, b) => a.order - b.order);
     }
     core.push(
-      { id: "collar", order: 70, label: "collar", width: 150, sort: by((r) => r.collar?.name), cell: (r) => r.collar && (
-        <span className={r.collar.parked_at ? "dim" : undefined}>{r.collar.name}{r.collar.simulated && <i className="sim">{SIMULATED}</i>}{r.collar.parked_reason && <span className="dim">  {r.collar.parked_reason}</span>}</span>
+      { id: "status", order: 30, label: "status", width: phone ? 130 : 200, sort: by((r) => statusOrder(r.collar, now)), cell: (r) => {
+        const { is, old } = standing(r.collar, now);
+        return <span className="hstat" data-is={is} data-old={old || undefined}>{statusWord(r.collar, now)}{r.collar?.simulated && <i className="sim">{SIMULATED}</i>}</span>;
+      } },
+      { id: "seen", order: 40, label: "last heard", width: phone ? 92 : 100, sort: by((r) => (r.collar?.last_seen ? -Date.parse(r.collar.last_seen) : undefined)), cell: (r) => (r.collar?.last_seen ? `${age(r.collar.last_seen, now)} ago` : r.collar && <span className="dim">not yet</span>) },
+      { id: "battery", order: 50, label: "battery", width: phone ? 66 : 80, sort: by((r) => r.collar?.battery), cell: (r) => (
+        <span className={r.collar?.battery !== undefined && r.collar.battery < LOW_BATTERY ? "low" : undefined}>{battery(r.collar?.battery)}</span>
       ) },
-      { id: "battery", order: 80, label: "battery", width: 80, sort: by((r) => r.collar?.battery), cell: (r) => (
-        <span className={r.collar?.battery !== undefined && r.collar.battery < 0.2 ? "low" : undefined}>{battery(r.collar?.battery)}</span>
-      ) },
-      { id: "seen", order: 90, label: "seen", width: 70, sort: by((r) => (r.collar?.last_seen ? -Date.parse(r.collar.last_seen) : undefined)), cell: (r) => r.collar?.last_seen ? age(r.collar.last_seen, now) : "" },
+      { id: "collar", order: 100, label: "collar", width: 130, has: (rs) => rs.some((r) => r.collar && r.collar.name !== r.animal?.tag), sort: by((r) => r.collar?.name), cell: (r) => r.collar?.name },
     );
-    const added = extra.map((c) => ({ id: c.id, order: c.order, label: c.label, width: c.width, sort: c.sort, cell: (r: HerdRow) => guarded(c.id, <c.Cell row={r} />) }));
-    return [...core, ...added].sort((a, b) => a.order - b.order).map((c, i, all) => (i === all.length - 1 ? { ...c, width: undefined } : c));
+    const added = extra.map((c): Col => ({ id: c.id, order: c.order, label: c.label, width: c.width, has: c.has, sort: c.sort, cell: (r: HerdRow) => guarded(c.id, <c.Cell row={r} />) }));
+    return [...core, ...added].sort((a, b) => a.order - b.order);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shown, extra, canEdit, now, pageKey]);
+  }, [shown, extra, canEdit, now, pageKey, phone]);
+  // A column with nothing in it stays out until asked for, to fill in here.
+  const withData = all.filter((c) => filled(c, rows));
+  const cols = every ? all : withData;
+  const columns: Column<HerdRow>[] = cols.map((c, i) => (i === cols.length - 1 ? { ...c, width: undefined } : c));
+  // The table keeps its columns' widths and scrolls sideways when the view is narrower.
+  const tableWidth = cols.reduce((n, c) => n + (c.width ?? 0), canSelect && shown === "active" ? 40 : 0);
 
   const picked = rows.filter((r) => sel.has(r.id));
   const others = state.herds.filter((h) => h.id !== herdId);
@@ -189,12 +214,15 @@ function HerdTable({ select }: { select: string[] }) {
         <Segmented label="Animals" value={shown} onChange={setShown} options={[{ value: "active", label: "Active" }, { value: "removed", label: "Removed" }]} />
         <Input className="sm hfilter" placeholder="Filter" aria-label="Filter" value={q} onChange={(e) => setQ(e.target.value)} />
         <span className="mono dim hcount">{count}</span>
+        {canEdit && (every || withData.length < all.length) && rows.length > 0 && (
+          <Button small kind="plain" aria-pressed={every} title={every ? undefined : "Also the columns with nothing in them yet, to fill in here"} onClick={() => setEvery(!every)}>{every ? "Hide empty columns" : "All columns"}</Button>
+        )}
         <div className="hacts">{right}</div>
       </div>
       {flow?.k === "import" && <ImportFlow key={flow.file.name + flow.file.lastModified} file={flow.file} herd={herd} onDone={() => setFlow(undefined)} />}
       {flow?.k === "link" && <LinkFlow key={flow.file.name + flow.file.lastModified} file={flow.file} herd={herd} onDone={() => setFlow(undefined)} />}
       {msg && <p className="mono err hmsg">{msg}</p>}
-      <div className="htable">
+      <div className="htable" style={{ "--tw": `${tableWidth}px` } as CSSProperties}>
         <Table rows={listed} columns={columns} rowKey={(r) => r.id} text={rowText} query={q}
           selected={canSelect && shown === "active" ? sel : undefined} onSelect={canSelect && shown === "active" ? setSel : undefined}
           initialSort={handoff.current ? undefined : { col: "tag", dir: "asc" }} height="100%" />

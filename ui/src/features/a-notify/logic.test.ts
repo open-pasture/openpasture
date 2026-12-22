@@ -72,16 +72,16 @@ describe("the form", () => {
     const d = { ...initialDraft("email", c), host: "smtp.farm.example", port: "465", tls: "tls" };
     expect(patchFor("email", d, c)).toEqual({ email: { host: "smtp.farm.example", port: 465, tls: "tls" } });
   });
-  test("a stored secret says so under its name; an empty one shows its hint", () => {
+  test("a stored secret says so under its label; an empty one shows its hint", () => {
     const c = channels();
     const [sid] = FIELDS.twilio;
-    expect(placeholder(sid, c)).toBe("Account SID  saved");
+    expect(placeholder(sid, c)).toBe("••••••••  saved");
     const [url, key] = FIELDS.relay;
     expect(placeholder(url, c)).toBe("https://api.openpasture.dev");
     expect(placeholder(key, c)).toBe("oph_ key");
     const withKey = channels({ secrets: [...c.secrets.filter((s) => s.name !== "hosted_api_key"), { name: "hosted_api_key", set: true }] });
-    expect(placeholder(key, withKey)).toBe("Relay key  saved");
-    expect(placeholder(FIELDS.twilio[2], c)).toBe("SMS number");
+    expect(placeholder(key, withKey)).toBe("••••••••  saved");
+    expect(placeholder(FIELDS.email[0], c)).toBe("");
   });
   test("the relay's URL and key are secrets", () => {
     const c = channels();

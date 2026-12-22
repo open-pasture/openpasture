@@ -23,7 +23,7 @@ Two places touch openpasture: the fixture at step 1 and provisioning at step 4.
 1. **A server.** Any openpasture server works: the desktop app for a few units, a headless
    `openpasture serve` on an always-on machine for a production line. Ours is the maker's
    server; a DIY builder's is usually their farm's.
-2. **Settings > Advanced > Fleet** turns the Fleet view on (owners and managers).
+2. **Settings > Advanced > Builder tools** turns the Fleet view on (owners and managers).
 3. **Fleet > Stations** (owner): add a station per fixture PC. Its token is shown once; put it in
    the station's config. A station token can register units, fetch test plans, post test runs,
    provision and print labels, nothing else. Revoke it when the PC is retired or lost.
@@ -140,7 +140,7 @@ animal, and it gets a new key (the old one stops working).
 
 ## Firmware
 
-Updates are automatic for farmers (Settings > Collars > Firmware updates: automatic or paused).
+Updates are automatic for farmers (Settings > Collars > Software updates: automatic or paused).
 A release is a manifest signed by the OpenCollar release key or by an image key the owner enrolled
 under **Fleet > Firmware**; builders who run their own firmware enrol theirs. Releases go out in
 stages: one collar of the first herd, the rest of that herd a day after it confirms, every herd

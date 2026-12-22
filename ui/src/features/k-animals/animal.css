@@ -1,0 +1,70 @@
+/* The animal page: what matters now, the map, then the rest. Beside the map when there is room
+   for both, one column with the map after the first part when there isn't. */
+.apagew{container:apage/inline-size;height:100%;min-height:0}
+.apagew .apage{display:grid;grid-template-columns:minmax(320px,420px) minmax(0,1fr);height:100%;overflow:hidden}
+.apagew .aside{overflow:auto}
+.alead,.arest{display:grid;align-content:start;gap:16px;min-width:0}
+.arest{gap:20px}
+.alead>*,.arest>*{min-width:0}
+.apagew .atag{font-size:28px}
+.apagew .atag .aname{font-size:16px;flex:0 1 auto}
+.awhere{font-size:17px;line-height:24px;color:var(--fg);text-wrap:balance}
+.awhere[data-is]::before{content:"";display:inline-block;width:8px;height:8px;margin-right:9px;border-radius:2px;background:var(--line2);vertical-align:1px}
+.awhere[data-is=inside]::before{background:var(--grass)}
+.awhere[data-is=near]::before{background:var(--warn)}
+.awhere[data-is=outside]::before{background:var(--red)}
+.awhere[data-old]::before{background:none;box-shadow:inset 0 0 0 1.5px var(--fg3)}
+.asim{font-size:12.5px}
+.apagew .kv li{font-size:14px;align-items:baseline}
+.apagew .kv span{font-size:13.5px;color:var(--fg2);flex:none}
+.apagew .kv b{font-size:13px;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;text-align:right}
+.adetails,.asec{display:grid;gap:6px}
+.adetails h2,.asec>h2,.adiag>summary{font-size:14px;font-weight:600;color:var(--fg)}
+.asec:not(:has(>h2~*)){display:none}
+.apagew .aacts>.acts{flex-wrap:wrap}
+.apagew .back{font-size:13px;color:var(--fg2)}
+.aadd{justify-self:start;margin-left:-10px}
+
+/* collar diagnostics: closed until opened */
+.adiag{border-top:1px solid var(--line);padding-top:8px}
+.adiag>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;gap:10px;list-style:none;color:var(--fg2)}
+.adiag>summary::-webkit-details-marker{display:none}
+.adiag>summary::before{content:"";width:6px;height:6px;border-right:1.5px solid var(--fg3);border-bottom:1.5px solid var(--fg3);transform:rotate(-45deg);transition:transform .15s}
+.adiag[open]>summary::before{transform:rotate(45deg)}
+.adiag>summary:hover{color:var(--fg)}
+.adiagb{display:grid;gap:8px;min-width:0}
+.adiagb>*{min-width:0}
+.adiagb .tbl{display:block;overflow-x:auto}
+.adiagb .fwire{max-width:100%;overflow:auto}
+.esrv-slots{overflow-wrap:anywhere}
+
+@container apage (max-width:699px){
+  .apagew .apage{display:flex;flex-direction:column;overflow:auto}
+  .apagew .aside{display:contents}
+  .alead{order:1;padding:12px 16px 16px}
+  .amap{order:2;flex:none;height:min(44vh,380px)}
+  .arest{order:3;padding:20px 16px 40px}
+}
+@media (prefers-reduced-motion:reduce){.adiag>summary::before{transition:none}}
+
+/* the Herd table: its bar wraps when the view is narrow */
+.herdv .hbar{flex-wrap:wrap;row-gap:8px}
+.herdv .hbar .hname{white-space:nowrap}
+.herdv .hfilter{flex:1 1 120px;max-width:220px;min-width:0}
+.herdv .hacts{flex-wrap:wrap}
+.htable .tbl{min-width:var(--tw)}
+.htable .sorth{white-space:nowrap}
+.hstat{display:inline-flex;align-items:center;gap:8px;font-family:var(--sans);font-size:13px;white-space:nowrap}
+.hstat::before{content:"";flex:none;width:7px;height:7px;border-radius:2px;background:var(--line2)}
+.hstat[data-is=inside]::before{background:var(--grass)}
+.hstat[data-is=near]{color:var(--warn)}
+.hstat[data-is=near]::before{background:var(--warn)}
+.hstat[data-is=outside]{color:var(--red)}
+.hstat[data-is=outside]::before{background:var(--red)}
+.hstat[data-old]::before{background:none;box-shadow:inset 0 0 0 1.5px var(--fg3)}
+/* Tag, status, last heard and battery fit a phone's width. */
+@media (max-width:759px){
+  .htable .tbl th,.htable .tbl td{padding-left:8px;padding-right:4px}
+  .htable .hstat{flex-wrap:wrap;gap:0 7px;line-height:17px}
+  .htable .hstat .sim{flex-basis:100%;margin-left:14px;line-height:13px}
+}

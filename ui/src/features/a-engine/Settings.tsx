@@ -69,7 +69,7 @@ function Rule({ r, notify, onSave }: { r: RuleView; notify: boolean; onSave: (c:
       <Check checked={r.enabled} onChange={(enabled) => onSave({ enabled })} label={`${r.sentence.replace("{n}", "n")}: on`} />
       <span className="asent">{parts ? <>{parts[0]}<Number_ r={r} onSave={onSave} />{parts[1]}</> : r.sentence}</span>
       {notify && r.severity !== "info" && (
-        <Check checked={r.notify} disabled={!r.enabled} onChange={(n) => onSave({ notify: n })}>Notify</Check>
+        <Check checked={r.notify} disabled={!r.enabled} onChange={(n) => onSave({ notify: n })}>Send it</Check>
       )}
     </div>
   );
@@ -97,17 +97,18 @@ export function AlertSettings() {
       {notify && (
         <>
           <div className="line aquiet">
-            <span>Quiet from</span>
+            <span>Only critical alerts from</span>
             <TimeField value={v.policy.quiet_start} label="Quiet from" onChange={(t) => save({ policy: { quiet_start: t, quiet_end: t === null ? null : v.policy.quiet_end ?? "06:00" } })} />
             <span>to</span>
             <TimeField value={v.policy.quiet_end} label="Quiet to" onChange={(t) => save({ policy: { quiet_end: t, quiet_start: t === null ? null : v.policy.quiet_start ?? "22:00" } })} />
           </div>
           <div className="line">
-            <span>Escalate after</span>
-            <IntField value={v.policy.escalate_after_min} unit="min" min={1} max={1440} label="Escalate after" onChange={(m) => save({ policy: { escalate_after_min: m } })} />
+            <span>If nobody answers a critical alert, tell the next person up after</span>
+            <IntField value={v.policy.escalate_after_min} unit="min" min={1} max={1440} label="Minutes before the next person up is told" onChange={(m) => save({ policy: { escalate_after_min: m } })} />
           </div>
         </>
       )}
+      {!notify && <p className="shint">Alerts show in the app only, until texting, email or notifications on a device are set up.</p>}
       {err && <span className="mono err">{err}</span>}
     </div>
   );

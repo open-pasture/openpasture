@@ -160,19 +160,28 @@ export const herdMenu = createRegistry<HerdMenuItem>("herdMenu");
 export const PADDOCK_SHEET = { name: 0, facts: 10, notes: 40, actions: 90 } as const;
 export const paddockSheet = createRegistry<Section<{ paddock: Paddock; herdId?: string }>>("paddockSheet");
 
-// The animal page (#/herd/<tag>), rendered by the Herd view.
-export const animalPage = createRegistry<Section<{ animal?: Animal; collar?: Collar }>>("animalPage");
+// The animal page (#/herd/<tag>), rendered by the Herd view. Built-in parts sit at ANIMAL_PAGE
+// orders: before `details` is what matters now (on a phone the map comes right after it), and
+// `diagnostics` sections go under Collar diagnostics at the foot, closed until opened. A `label`
+// heads the section while it has something to show.
+export const ANIMAL_PAGE = { status: 10, details: 50, actions: 80 } as const;
+export type AnimalSection = Section<{ animal?: Animal; collar?: Collar }> & { label?: string; diagnostics?: boolean };
+export const animalPage = createRegistry<AnimalSection>("animalPage");
 
-// Data view blocks, each under its label. Built-in blocks sit at DATA orders.
-export const DATA = { health: 10, replay: 20, pasture: 30, sql: 90 } as const;
+// Data view blocks, each under its label with a line about it when it needs one. Built-in blocks
+// sit at DATA orders: the ground and the herd first, then the collars, SQL last.
+export const DATA = { pasture: 10, replay: 20, health: 60, sql: 90 } as const;
 export interface DataSectionProps { herdId?: string; from: string; to: string }
-export interface DataSection { id: string; label: string; order: number; minRole?: Role; Section: ComponentType<DataSectionProps> }
+export interface DataSection { id: string; label: string; about?: string; order: number; minRole?: Role; Section: ComponentType<DataSectionProps> }
 export const dataSections = createRegistry<DataSection>("dataSections");
 
-// Settings rows. Sections sharing a group render under one label, in order; a group named
-// like a built-in row (SETTINGS) joins that row after its own content.
-export const SETTINGS = { Brain: 10, Daily: 20, Hosting: 30, Land: 40, Server: 90 } as const;
-export interface SettingsSection { id: string; group: string; label: string; order: number; minRole?: Role; Section: ComponentType }
+// Settings, in a few plain groups, everyday ones first. Each section is a row in its group: its
+// label, a line saying what it is for, and its controls; one with nothing to show hides its row,
+// and a group with no rows hides too. Built-in rows sit at SETTINGS orders in their group.
+export const SETTINGS_GROUPS = ["Farm", "Alerts and texting", "You", "People", "Collars", "Advanced"] as const;
+export type SettingsGroup = (typeof SETTINGS_GROUPS)[number];
+export const SETTINGS = { daily: 20, land: 40, engine: 10, server: 20, keys: 30 } as const;
+export interface SettingsSection { id: string; group: SettingsGroup; label: string; about?: string; order: number; minRole?: Role; Section: ComponentType }
 export const settingsSections = createRegistry<SettingsSection>("settingsSections");
 
 // Inside each person's row in Settings > People.
@@ -183,6 +192,11 @@ export interface HerdRow { id: string; animal?: Animal; collar?: Collar }
 export interface HerdColumn {
   id: string; label: string; order: number; width: number; minRole?: Role;
   sort?: (a: HerdRow, b: HerdRow) => number;
+  // Whether these rows have anything to put in it: a column with nothing stays out of the table
+  // until all columns are asked for. Always shown without it.
+  has?: (rows: HerdRow[]) => boolean;
+  // Reads what `has` looks at, when the table opens on a herd.
+  load?: (herdId: string) => void;
   Cell: ComponentType<{ row: HerdRow }>;
 }
 export const herdColumns = createRegistry<HerdColumn>("herdColumns");

@@ -40,7 +40,7 @@ export function repliesLine(t: Texting, configured: readonly string[]): RepliesL
 export const briefChannels = (c: { configured: readonly string[]; whatsapp: { template_sid?: string } }) =>
   c.configured.filter((k) => k !== "whatsapp" || !!c.whatsapp.template_sid);
 
-// The brief time beside Daily shows once something can carry it.
+// The brief time in Settings shows once something can carry it.
 export const canBrief = (configured: readonly string[]) => configured.some((c) => OUTBOUND.includes(c));
 
 // A person can get the brief: a verified phone over a text channel, an email over the farm's own

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Decision } from "../../api";
-import { detail, outcome, responder, sentence, since, source } from "./timeline";
+import { detail, outcome, responder, sentence, since, source, statusWord } from "./timeline";
 
 const names: Record<string, string> = { p1: "P1", p2: "P2" };
 const name = (id?: string) => (id ? names[id] : undefined);
@@ -23,11 +23,25 @@ describe("sentence", () => {
   });
 });
 
+describe("how it ended", () => {
+  test("a question is answered or skipped, never approved or rejected", () => {
+    expect(statusWord(d({ action: "NEEDS_INFO", status: "approved" }))).toBe("answered");
+    expect(statusWord(d({ action: "NEEDS_INFO", status: "rejected" }))).toBe("skipped");
+    expect(statusWord(d({ action: "NEEDS_INFO", status: "proposed" }))).toBe("waiting for you");
+  });
+  test("a call is approved, sent, rejected or replaced", () => {
+    expect(statusWord(d({ action: "STAY", status: "approved" }))).toBe("approved");
+    expect(statusWord(d({ action: "MOVE", status: "applied" }))).toBe("sent");
+    expect(statusWord(d({ action: "MOVE", status: "rejected" }))).toBe("rejected");
+    expect(statusWord(d({ action: "MOVE", status: "superseded" }))).toBe("replaced");
+  });
+});
+
 describe("source", () => {
-  test("brain and model, heuristic, farmer", () => {
+  test("engine and model, built-in rules, farmer", () => {
     expect(source(d({ brain: "claude", model: "sonnet" }))).toBe("claude sonnet");
     expect(source(d({ brain: "codex" }))).toBe("codex");
-    expect(source(d({ source: "heuristic", brain: "heuristic" }))).toBe("heuristic");
+    expect(source(d({ source: "heuristic", brain: "heuristic" }))).toBe("built-in rules");
     expect(source(d({ source: "farmer" }))).toBe("farmer");
   });
 });

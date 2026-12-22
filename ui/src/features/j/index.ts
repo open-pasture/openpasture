@@ -11,8 +11,9 @@ const later = (load: () => Promise<ComponentType>): ComponentType => {
   return () => createElement(Suspense, { fallback: null }, createElement(C));
 };
 
-settingsSections.register({ id: "you", group: "You", label: "You", order: 45, Section: later(() => import("./You").then((m) => m.You)) });
+settingsSections.register({ id: "you", group: "You", label: "You", order: 10, about: "Your name, and the phone and email the farm uses for you.", Section: later(() => import("./You").then((m) => m.You)) });
 settingsSections.register({
-  id: "people", group: "People", label: "People", order: 50, minRole: "owner",
+  id: "people", group: "People", label: "People", order: 10, minRole: "owner",
+  about: "Everyone who may use this farm or gets its texts. Open a name to change what they may do, send them a sign-in link, or remove them.",
   Section: later(() => import("./People").then((m) => m.People)),
 });

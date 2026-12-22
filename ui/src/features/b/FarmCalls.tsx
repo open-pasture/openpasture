@@ -8,7 +8,7 @@ import { useStore } from "../../store";
 import { showGhost } from "../../store/b";
 import { age, useNow } from "../../util";
 import { inWords, minutesToCall } from "../../shell/asks";
-import { sentence } from "./timeline";
+import { sentence, statusWord } from "./timeline";
 
 const SHOWN = 5;
 
@@ -59,7 +59,7 @@ export function FarmCalls({ herdId }: { herdId?: string }) {
           <>
             <i aria-hidden="true" />
             <span className="fcw">{sentence(d, name)}</span>
-            <span className="fcm mono"><span data-status={d.status}>{d.status}</span><span>{age(d.created_at, now)} ago</span></span>
+            <span className="fcm mono"><span data-status={d.status}>{statusWord(d)}</span><span>{age(d.created_at, now)} ago</span></span>
           </>
         );
         return (

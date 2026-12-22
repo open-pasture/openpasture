@@ -3,7 +3,7 @@
 
 import type { Animal, Collar, RemovedReason, Sex } from "../../api";
 import type { ImportField, ImportPreview, LinkedCollar, Mapping } from "../../api/k-animals";
-import type { HerdRow } from "../../registry";
+import type { HerdColumn, HerdRow } from "../../registry";
 import { compareValues } from "../../ui/rows";
 
 export type Shown = "active" | "removed";
@@ -44,6 +44,47 @@ export const REASONS: { value: RemovedReason; label: string }[] = [
 export const reasonWord = (r?: RemovedReason) => REASONS.find((x) => x.value === r)?.label.toLowerCase() ?? "";
 
 export const battery = (b?: number) => (b === undefined ? "" : `${Math.round(b * 100)}%`);
+
+// Where a collar stands. `old`: its newest position is over an hour old, so this is where it was.
+export type Standing = "outside" | "near" | "silent" | "unchecked" | "inside" | "parked" | "none";
+export const OLD_MS = 3600_000;
+export function standing(c: Collar | undefined, now: number): { is: Standing; old: boolean } {
+  if (!c) return { is: "none", old: false };
+  if (c.parked_at) return { is: "parked", old: false };
+  if (!c.last_fix) return { is: "silent", old: false };
+  const is = c.state === "outside" ? "outside" : c.state === "warning" ? "near" : c.state === "inside" ? "inside" : "unchecked";
+  return { is, old: now - Date.parse(c.last_fix.at) > OLD_MS };
+}
+
+// The Herd table's status: the ones that need a look sort first.
+const STATUS: Record<Standing, string> = {
+  outside: "outside", near: "near the edge", silent: "no position yet", unchecked: "no boundary", inside: "inside", parked: "parked", none: "no collar",
+};
+export const statusOrder = (c: Collar | undefined, now: number) => Object.keys(STATUS).indexOf(standing(c, now).is);
+export function statusWord(c: Collar | undefined, now: number): string {
+  const { is, old } = standing(c, now);
+  if (is === "parked" && c!.parked_reason) return `parked, ${c!.parked_reason}`;
+  return old && is !== "unchecked" ? `was ${STATUS[is]}` : STATUS[is];
+}
+
+// The animal page's first line: "Inside the boundary, in Sim 1". `paddock` is the one its newest
+// position is in; `bounded` whether its herd has a boundary now.
+export function whereWords(c: Collar | undefined, now: number, at: { paddock?: string; bounded: boolean }): string {
+  const { is, old } = standing(c, now);
+  if (is === "none") return "Not wearing a collar";
+  if (is === "parked") return `Collar parked${c!.parked_reason ? `: ${c!.parked_reason}` : ""}`;
+  if (is === "silent") return c!.last_seen ? "Heard from, but no position yet" : "Not heard from yet";
+  const place = at.paddock ? `in ${at.paddock}` : "";
+  if (is === "unchecked") {
+    const words = `${place || "not in a paddock"}${at.bounded ? "" : ", no boundary set"}`;
+    return old ? `Was ${words}` : words[0].toUpperCase() + words.slice(1);
+  }
+  const line = { outside: "outside the boundary", near: "near the edge of the boundary", inside: "inside the boundary" }[is];
+  return (old ? `Was ${line}` : line[0].toUpperCase() + line.slice(1)) + (place && `, ${place}`);
+}
+
+// Whether a table column has anything to show for these rows; one that doesn't say always does.
+export const filled = (c: { has?: HerdColumn["has"] }, rows: HerdRow[]) => !c.has || c.has(rows);
 
 // "Sep 20, 2026" for a date or a time, read in UTC for plain dates so they don't shift.
 export function day(iso?: string) {

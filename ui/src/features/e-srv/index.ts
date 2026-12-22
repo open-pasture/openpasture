@@ -6,5 +6,5 @@ import { CollarSlotsLine } from "./CollarSlots";
 import { Reporting } from "./Reporting";
 import "../../styles/e-srv.css";
 
-animalPage.register({ id: "e-srv.slots", order: 30, when: (p) => !!p.collar, Section: CollarSlotsLine });
-settingsSections.register({ id: "e-srv.reporting", group: "Collars", label: "Reporting", order: 80, minRole: "manager", Section: Reporting });
+animalPage.register({ id: "e-srv.slots", order: 30, diagnostics: true, when: (p) => !!p.collar, Section: CollarSlotsLine });
+settingsSections.register({ id: "e-srv.reporting", group: "Collars", label: "Reporting", order: 10, minRole: "manager", about: "How often a collar sends where it is. Shorter times use its battery faster.", Section: Reporting });

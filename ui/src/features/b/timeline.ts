@@ -17,10 +17,25 @@ export function sentence(d: Decision, name: Named): string {
   return d.error ? "No decision." : "Decision.";
 }
 
-// Who made the call: the brain and its model, the heuristic, or the farmer.
+// How a decision ended, in a word or two. A question is answered or skipped, never "approved" or
+// "rejected"; "sent" is a boundary given to the collars, which says nothing of whether they hold it.
+export function statusWord(d: Pick<Decision, "status" | "action">): string {
+  const asked = d.action === "NEEDS_INFO";
+  switch (d.status) {
+    case "running": return "deciding";
+    case "proposed": return "waiting for you";
+    case "approved": return asked ? "answered" : "approved";
+    case "applied": return "sent";
+    case "rejected": return asked ? "skipped" : "rejected";
+    case "failed": return "failed";
+    case "superseded": return "replaced";
+  }
+}
+
+// Who made the call: the engine and its model, the built-in rules, or the farmer.
 export function source(d: Decision): string {
   if (d.source === "farmer") return "farmer";
-  if (d.source === "heuristic") return "heuristic";
+  if (d.source === "heuristic") return "built-in rules";
   return [d.brain ?? "brain", d.model].filter(Boolean).join(" ");
 }
 

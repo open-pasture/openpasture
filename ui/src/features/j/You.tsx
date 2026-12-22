@@ -8,7 +8,7 @@ import { current } from "../m/subscribe";
 import { loadMe, useMe } from "../../store/me";
 import { Button } from "../../ui";
 import { Field } from "./Field";
-import { fieldChange, formatPhone, showYou } from "./signin";
+import { fieldChange, formatPhone, ROLE_ABOUT, ROLE_LABEL, showYou } from "./signin";
 
 export function You() {
   const me = useMe();
@@ -38,8 +38,9 @@ export function You() {
         <>
           <div className="line">
             <Field value={user.name} label="Name" onSave={save("name")} className="pname" />
-            <span className="mono dim">{me.role}</span>
+            <span className="yrole">{ROLE_LABEL[me.role]}</span>
           </div>
+          <p className="shint">{ROLE_ABOUT[me.role]}</p>
           <div className="line">
             <Field value={formatPhone(user.phone)} label="Phone" mono inputMode="tel" onSave={save("phone")} />
             <Field value={user.email ?? ""} label="Email" type="email" onSave={save("email")} />

@@ -25,7 +25,7 @@ shortcuts.register({
 });
 herdPanel.register({ id: "alerts", order: 10, Section: HerdAlerts });
 overlays.register(alertOverlay);
-settingsSections.register({ id: "alerts", group: "Alerts", label: "Alerts", order: 60, minRole: "manager", Section: AlertSettings });
+settingsSections.register({ id: "alerts", group: "Alerts and texting", label: "Alerts", order: 10, minRole: "manager", about: "What openpasture watches for. Turn each one on or off, and set how long or how low before it tells you.", Section: AlertSettings });
 peopleRow.register({ id: "alerts", order: 20, minRole: "owner", Section: PersonAlerts });
-settingsSections.register({ id: "alerts-mine", group: "You", label: "Alerts", order: 46, minRole: "hand", Section: MyAlerts });
+settingsSections.register({ id: "alerts-mine", group: "Alerts and texting", label: "Your alerts", order: 20, minRole: "hand", about: "How alerts reach you, and when.", Section: MyAlerts });
 dataSections.register({ id: "alerts", label: "Alerts", order: 35, Section: AlertHistory });

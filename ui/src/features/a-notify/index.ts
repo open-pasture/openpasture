@@ -1,5 +1,5 @@
 // A-notify: Settings > Texting, Verify in each person's row, Data > Messages, and relaying
-// texts in Settings > Hosting. The parts load with the view that shows them, so the first
+// texts in Settings > Advanced. The parts load with the view that shows them, so the first
 // bundle doesn't carry them.
 
 import { createElement, lazy, Suspense, type ComponentType } from "react";
@@ -16,11 +16,13 @@ function later<P extends object>(load: () => Promise<ComponentType<P>>): Compone
 
 // Channels and secrets are the owner's (/api/notify/* is owner-only).
 settingsSections.register({
-  id: "a-notify-texting", group: "Texting", label: "Texting", order: 70, minRole: "owner",
+  id: "a-notify-texting", group: "Alerts and texting", label: "Texting", order: 40, minRole: "owner",
+  about: "How alerts and the morning brief leave the farm: texts, email, or your own software. One is enough.",
   Section: later(() => import("./Texting").then((m) => m.Texting)),
 });
 settingsSections.register({
-  id: "a-notify-hosting", group: "Hosting", label: "Relay", order: 31, minRole: "owner",
+  id: "a-notify-hosting", group: "Advanced", label: "Texting for other farms", order: 31, minRole: "owner",
+  about: "Farms with a key from this server can send their texts and email through it, from your numbers and at your cost.",
   Section: later(() => import("./Hosting").then((m) => m.RelayHosting)),
 });
 peopleRow.register({ id: "a-notify-verify", order: 60, minRole: "owner", Section: later(() => import("./Verify").then((m) => m.Verify)) });

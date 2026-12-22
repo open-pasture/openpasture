@@ -342,7 +342,7 @@ function AddCollar({ herdId }: { herdId: string }) {
   if (made)
     return (
       <div className="addcollar">
-        {made.endpoint ? <Copy label="endpoint" value={made.endpoint} /> : <p className="dim nocollar">{made.no_endpoint} <a href="#/settings">Settings</a></p>}
+        {made.endpoint ? <Copy label="endpoint" value={made.endpoint} /> : <p className="dim nocollar">{made.no_endpoint} <a href="#/settings/server">Settings</a></p>}
         <Copy label="key" value={made.key} />
         <Copy label="public key" value={made.public_key} />
         <Button small kind="plain" onClick={() => setMade(undefined)}>Done</Button>

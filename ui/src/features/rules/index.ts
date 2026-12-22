@@ -1,4 +1,4 @@
-// Farm rules for the farm agent (Settings > Farm rules), the safety gate's hold in the send
+// Farm rules for the farm agent (Settings > Farm > Farm rules), the safety gate's hold in the send
 // tools (useGate), and the owner's app token on request. The parts load with the view that
 // shows them.
 
@@ -13,4 +13,4 @@ const later = (load: () => Promise<ComponentType>): ComponentType => {
   return () => createElement(Suspense, { fallback: null }, createElement(C));
 };
 
-settingsSections.register({ id: "rules", group: "Farm rules", label: "Farm rules", order: 25, Section: later(() => import("./Rules").then((m) => m.Rules)) });
+settingsSections.register({ id: "rules", group: "Farm", label: "Farm rules", order: 30, about: "In your own words. Every move openpasture decides is checked against them, and one it isn't sure follows them waits for you.", Section: later(() => import("./Rules").then((m) => m.Rules)) });

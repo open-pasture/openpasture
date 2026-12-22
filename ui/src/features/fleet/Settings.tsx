@@ -6,7 +6,8 @@ import { advanced } from "./advanced";
 import { FW_WORDS } from "./model";
 import { showFleet } from "./view";
 
-// Settings > Advanced: the Fleet view in the rail. Turning it off reloads, which takes it out.
+// Settings > Advanced: the Fleet view in the rail and the SQL console in Data. Turning it off
+// reloads, which takes Fleet out.
 export function AdvancedToggle() {
   const on = advanced.use((v) => v);
   return (
@@ -15,7 +16,7 @@ export function AdvancedToggle() {
         advanced.set(next);
         if (next) showFleet();
         else location.reload();
-      }}>Fleet: units, factory tests, firmware and the herd network</Check>
+      }}>Show them in this browser: the Fleet view (units, factory tests, firmware, the herd network) and SQL at the foot of Data</Check>
     </div>
   );
 }
@@ -42,7 +43,7 @@ export function FirmwareUpdates() {
   return (
     <div className="fwset">
       <div className="line">
-        <Segmented label="Firmware updates" value={p.mode} onChange={(mode) => void save({ ...p, mode })}
+        <Segmented label="Collar software updates" value={p.mode} onChange={(mode) => void save({ ...p, mode })}
           options={[{ value: "auto", label: "Automatic" }, { value: "paused", label: "Paused" }]} />
       </div>
       {units && units.length > 0 && <p className="dim">{versionsLine(units)}</p>}
