@@ -3,15 +3,17 @@
 // the sheet drops to its peek so the map shows. A mouse keeps hover names and click-to-open.
 
 import { picked, sheet } from "../../store/m";
+import { closeDrawer } from "../../shell/panes";
 import { touchUI } from "./phone";
 
-// Let the map show: the herd panel back to its peek (a no-op off the phone layout).
+// Let the map show: the herd panel back to its peek on a phone, the pane over the map away in a
+// narrow window (a no-op in a wide one).
 export function showMap() {
+  closeDrawer();
   if (sheet.get().state !== "peek") sheet.patch({ state: "peek" });
 }
 
 export function pickAnimal(collarId: string | null) {
-  if (!touchUI()) return;
-  picked.set(collarId);
   if (collarId) showMap();
+  if (touchUI()) picked.set(collarId);
 }

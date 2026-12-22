@@ -82,7 +82,9 @@ pub fn run() {
             let window = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
                 .title("openpasture")
                 .inner_size(1440.0, 900.0)
-                .min_inner_size(1024.0, 680.0)
+                // The narrowest the desktop shell lays out (ui/src/shell/panes.ts); under it the
+                // page is the phone's.
+                .min_inner_size(760.0, 560.0)
                 .center()
                 .theme(Some(tauri::Theme::Dark))
                 .background_color(BG)

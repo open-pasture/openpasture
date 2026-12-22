@@ -5,6 +5,7 @@ import { guarded, HERD_PANEL, herdMenu, herdPanel, interleave, sectionNodes, use
 import { behindOf, collarLabels, outOf, store, useStore } from "../store";
 import { useCan } from "../store/me";
 import { ackLine } from "../store/boundary";
+import { ackWords } from "./ack";
 import { summarize, undrawn } from "../store/live";
 import { Button, Copy, Input, Menu, Segmented } from "../ui";
 import { useUnits } from "../units";
@@ -12,11 +13,11 @@ import { age, clock, useNow } from "../util";
 import { collarCount, SIMULATED } from "../sim";
 import { Held, useGate } from "../features/rules";
 
-// Clicking Timer again steps through these.
+// Tapping the wait again steps through these.
 const TIMER_STEPS = [15, 30, 60, 120, 240, 480];
 // Above this many collars the panel shows one summary line; the Herd view has every row.
 export const LIST_UP_TO = 30;
-const mins = (m: number) => (m >= 60 && m % 60 === 0 ? `${m / 60}h` : `${m}m`);
+const mins = (m: number) => (m >= 60 && m % 60 === 0 ? `${m / 60} h` : `${m} min`);
 
 // `desk`: the desktop shell's top (shell/Desk.tsx: what openpasture is doing, what it needs) in
 // place of the decision, the escapes and the alert rows, and the herd's name, which the sidebar
@@ -100,7 +101,7 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
   };
 
   const setAutonomy = (autonomy: Autonomy) => act(async () => {
-    // Timer again: the next length.
+    // The wait again: the next length.
     const patch: Partial<Herd> = autonomy === "timer" && herd.autonomy === "timer"
       ? { timer_minutes: TIMER_STEPS.find((m) => m > herd.timer_minutes) ?? TIMER_STEPS[0] }
       : { autonomy };
@@ -114,11 +115,12 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
 
   const decision = collars.length > 0 && <>
       {manage && <div className="auto">
-        <Segmented label="Autonomy" value={herd.autonomy} onChange={setAutonomy} options={[
-          { value: "propose", label: "Propose" },
-          { value: "timer", label: herd.autonomy === "timer" ? <>Timer <span className="mono">{mins(herd.timer_minutes)}</span></> : "Timer",
-            title: herd.autonomy === "timer" ? "Click to change the timer" : undefined },
-          { value: "auto", label: "Auto" },
+        {/* The desktop's words for the same three (shell/Desk.tsx). */}
+        <Segmented label="How openpasture moves the herd" value={herd.autonomy} onChange={setAutonomy} options={[
+          { value: "propose", label: "Ask first", title: "Asks before it moves" },
+          { value: "timer", label: herd.autonomy === "timer" ? `After ${mins(herd.timer_minutes)}` : "After a wait",
+            title: herd.autonomy === "timer" ? `Moves ${mins(herd.timer_minutes)} after asking. Tap to change the wait` : "Moves a while after asking" },
+          { value: "auto", label: "On its own", title: "Moves on its own" },
         ]} />
       </div>}
 
@@ -140,7 +142,7 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
         {!sweeping && <>
         {live?.status === "running" && (
           <>
-            <p className="call dim">Thinking</p>
+            <p className="call dim">Deciding where {herd.name} goes next</p>
             <ul className="log mono">{(logs[live.id] ?? []).map((l, i) => <li key={i}>{l}</li>)}</ul>
           </>
         )}
@@ -192,7 +194,7 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
         {err && <p className="why err">{err}</p>}
         {!live && (manage || behind.length > 0) && (
           <div className="acts">
-            {manage && <Button small disabled={busy} onClick={() => act(() => api.decide(herd.id))}>Decide</Button>}
+            {manage && <Button small disabled={busy} onClick={() => act(() => api.decide(herd.id))}>Ask now</Button>}
             {behind.length > 0 && (
               <button type="button" className="behind mono end" onClick={() => onFocusCollars(behind)}>{behind.length} behind</button>
             )}
@@ -221,9 +223,7 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
   const list = (
       <ul className="collars" onMouseLeave={() => onHoverCollar(undefined)}>
         {line && (
-          <li className="acks mono" title={`Boundary v${line.version}: ${line.n} of ${line.of} collars ${line.held ? "hold it" : "applied"}`}>
-            <span>v{line.version}</span><b className={line.n >= line.of ? "ok" : undefined}>{line.n}/{line.of}</b>
-          </li>
+          <li className={"acks" + (line.n >= line.of ? " ok" : "")} title={`Boundary version ${line.version}, as the collars confirmed it`}>{ackWords(line)}</li>
         )}
         {summary && (
           <li className="sum mono">
@@ -345,7 +345,11 @@ function AddCollar({ herdId }: { herdId: string }) {
     return (
       <form className="addcollar row" onSubmit={(e) => { e.preventDefault(); void create(); }}>
         <Input autoFocus className="sm" placeholder="Name" aria-label="Collar name" value={name} onChange={(e) => setName(e.target.value)}
-          onKeyDown={(e) => e.key === "Escape" && setStep("idle")} />
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            e.stopPropagation();
+            setStep("idle");
+          }} />
         <Button small kind="primary" type="submit">Add</Button>
         {err && <span className="mono err">{err}</span>}
       </form>

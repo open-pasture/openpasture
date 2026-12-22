@@ -3,6 +3,7 @@
 // being read is marked as the view scrolls.
 
 import { useEffect, useState } from "react";
+import { closeDrawer } from "./panes";
 
 interface Entry { label: string; el: HTMLElement }
 
@@ -57,7 +58,10 @@ export function OutlineSidebar() {
       {list.map((e) => (
         <li key={e.label}>
           <button type="button" aria-current={cur === e.label ? "true" : undefined}
-            onClick={() => e.el.scrollIntoView({ behavior: "smooth", block: "start" })}>
+            onClick={() => {
+              closeDrawer();
+              e.el.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}>
             {e.label}
           </button>
         </li>

@@ -3,6 +3,7 @@
 // loads, and says here what it is doing.
 
 import { createSlice } from "../store/slice";
+import { closeDrawer } from "./panes";
 
 export type MapAsk =
   | { k: "paddock"; id: string }
@@ -15,7 +16,11 @@ export type MapAsk =
 // The newest ask, numbered so the same one twice is two asks. The map clears it once done.
 export const mapAsk = createSlice<{ n: number; ask: MapAsk } | null>(null);
 let n = 0;
-export const ask = (a: MapAsk) => mapAsk.set({ n: ++n, ask: a });
+export const ask = (a: MapAsk) => {
+  mapAsk.set({ n: ++n, ask: a });
+  // What was asked for shows on the map, so a pane over it goes. Hovering only lights things.
+  if (a.k !== "hover" && a.k !== "hoverPaddock") closeDrawer();
+};
 
 // What the map tells the shell: whether it is mounted, whether a proposal is being changed, the
 // paddock whose sheet is open and the one under the pointer.

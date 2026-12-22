@@ -29,6 +29,10 @@ export const typing = (e: KeyboardEvent) => {
   return t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName);
 };
 
+// Ctrl+K, or Cmd+K on a Mac: search, from anywhere, as "/" does outside a text field.
+export const searchKey = (e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">) =>
+  (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k";
+
 export function useKey(handler: (e: KeyboardEvent) => void, deps: unknown[]) {
   useEffect(() => {
     const f = (e: KeyboardEvent) => {

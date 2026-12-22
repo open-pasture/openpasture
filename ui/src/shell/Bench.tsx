@@ -1,39 +1,39 @@
 // The desktop app: a rail of views down the left, the view's sidebar beside it (the farm's
 // paddocks unless the view brings its own), the open views as tabs over the one showing, the herd
-// panel on the right and a status line along the foot. Phones keep the one-column shell in App.
+// panel on the right and a status line along the foot. A window too narrow for all of it keeps the
+// view full width, with the sidebar and the herd panel sliding over it (panes.ts). Phones keep the
+// one-column shell in App.
 
-import { Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
-import { guarded, shortcuts, sidebars, topbar, type ViewItem } from "../registry";
+import { Suspense, useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
+import { guarded, keyOwner, shortcuts, sidebars, topbar, type ViewItem } from "../registry";
 import { store, useStore } from "../store";
 import { ackLine } from "../store/boundary";
 import { summarize } from "../store/live";
 import { useMe } from "../store/me";
-import { createSlice } from "../store/slice";
 import { pageHash, pageKeys } from "../features/k-animals/herd";
 import { isPhone } from "../features/m/phone";
-import { age, useNow } from "../util";
+import { age, typing, useNow } from "../util";
 import { Icon, Mark } from "../ui";
+import { ackWords } from "../views/ack";
 import { HerdPanel } from "../views/HerdPanel";
 import { ask, mapState } from "./bus";
 import { alerts, loadAlerts } from "../store/a-engine";
 import { asksOf } from "./asks";
-import { asksPing, Desk } from "./Desk";
+import { asksPing, Desk, Pilot } from "./Desk";
 import { FarmHead, FarmSidebar, HerdSwitch } from "./Farm";
+import { closeDrawer, openPane, panes, showing, togglePane, type Pane } from "./panes";
 import { close, hashOf, prune, tabs, visit, type Tab } from "./tabs";
 import { UpdateButton } from "./UpdateButton";
 import { allSimulated, collarCount } from "../sim";
 import "../styles/bench.css";
 
-// Either side shown or put away, kept across reloads: [ the sidebar, ] the herd panel.
-function shown(key: string) {
-  const s = createSlice(localStorage.getItem(key) !== "off");
-  s.subscribe(() => localStorage.setItem(key, s.get() ? "on" : "off"));
-  return s;
-}
-const leftOpen = shown("op.nav");
-const side = shown("op.side");
-shortcuts.register({ id: "bench-nav", key: "[", when: () => !isPhone(), run: () => leftOpen.set(!leftOpen.get()) });
-shortcuts.register({ id: "bench-side", key: "]", when: () => !isPhone(), run: () => side.set(!side.get()) });
+// Either side shown or put away: [ the sidebar, ] the herd panel (on a view that has one).
+const hasPanel = () => !!document.getElementById(PANE_ID.side) || !panes.get().narrow;
+shortcuts.register({ id: "bench-nav", key: "[", when: () => !isPhone(), run: () => togglePane("nav") });
+shortcuts.register({ id: "bench-side", key: "]", when: () => !isPhone() && hasPanel(), run: () => togglePane("side") });
+
+const PANE_ID: Record<Pane, string> = { nav: "pane-nav", side: "pane-side" };
+const TOGGLE_ID: Record<Pane, string> = { nav: "toggle-nav", side: "toggle-side" };
 
 export function Bench({ nav, cur, view, rest }: { nav: ViewItem[]; cur: ViewItem | undefined; view: string; rest: string }) {
   const shownRest = cur?.id === view ? rest : "";
@@ -50,36 +50,76 @@ export function Bench({ nav, cur, view, rest }: { nav: ViewItem[]; cur: ViewItem
     const idle = (f: () => void) => ("requestIdleCallback" in window ? requestIdleCallback(f, { timeout: 4000 }) : setTimeout(f, 1500));
     idle(() => [...nav, ...sidebars.list()].forEach((x) => void x.preload?.().catch(() => {})));
   }, [navKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const open = side.use((v) => v);
-  const navOpen = leftOpen.use((v) => v);
+  const open = panes.use((s) => showing(s, "side"));
+  const navOpen = panes.use((s) => showing(s, "nav"));
+  const narrow = panes.use((s) => s.narrow);
+  const drawer = panes.use((s) => s.drawer);
   const panel = !!cur && cur.side !== false;
+  useDrawer(drawer);
+  // Going anywhere, from a drawer or past it, shows the place (or the asks someone came for).
+  useEffect(() => {
+    if (asksNext) openPane("side");
+    else closeDrawer();
+    asksNext = false;
+  }, [cur?.id, shownRest]);
 
+  // In a narrow window both panes stay mounted, out of sight and out of reach, so they can slide.
   return (
     <div className="bench">
       <Rail nav={nav} cur={cur} />
-      {navOpen && cur && <Sidebar view={cur} rest={shownRest} />}
+      {(navOpen || narrow) && cur && <Sidebar view={cur} rest={shownRest} away={!navOpen} />}
       <div className="bmain">
         <Tabs nav={nav} cur={cur} panel={panel} />
-        <main>
+        {narrow && panel && <NowBar covered={!!drawer} />}
+        <main inert={!!drawer}>
           <Suspense fallback={null}>
             {cur && <div key={cur.id} className="bview">{guarded(cur.id, <cur.View rest={shownRest} />)}</div>}
           </Suspense>
         </main>
       </div>
-      {panel && open && <Side />}
+      {narrow && <div className="bscrim" data-on={drawer ? "" : undefined} onClick={closeDrawer} aria-hidden="true" />}
+      {panel && (open || narrow) && <Side away={!open} />}
       <Status />
     </div>
   );
+}
+
+// A drawer takes the focus when it opens and gives it back when it goes. Esc leaves a text field
+// first, then closes the drawer, before anything under it hears the key; a map tool's key starts
+// the tool, so the drawer gets out of its way.
+function useDrawer(drawer: Pane | undefined) {
+  useEffect(() => {
+    if (!drawer) return;
+    const pane = document.getElementById(PANE_ID[drawer]);
+    const from = document.activeElement;
+    pane?.focus({ preventScroll: true });
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        if (typing(e)) pane?.focus({ preventScroll: true });
+        else closeDrawer();
+      } else if (!typing(e) && !e.ctrlKey && !e.metaKey && !e.altKey && keyOwner(e.key)?.startsWith("tools ")) closeDrawer();
+    };
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("keydown", key);
+      const at = document.activeElement;
+      // Focus has already gone somewhere on purpose (search, the view's link in the rail).
+      if (at && at !== document.body && !pane?.contains(at)) return;
+      const to = from instanceof HTMLElement && from !== document.body && from.isConnected && !from.closest("[inert]") ? from : document.getElementById(TOGGLE_ID[drawer]);
+      to?.focus({ preventScroll: true });
+    };
+  }, [drawer]);
 }
 
 // ---- sidebar ----------------------------------------------------------------------------
 
 // The view's own sidebar, else the farm's, under the herd it is about (or the farm's name, over a
 // view that isn't about one herd).
-function Sidebar({ view, rest }: { view: ViewItem; rest: string }) {
+function Sidebar({ view, rest, away }: { view: ViewItem; rest: string; away: boolean }) {
   const own = sidebars.use().find((s) => s.id === view.id);
   return (
-    <aside className="bside" aria-label={`${view.label} sidebar`}>
+    <aside className="bside" id={PANE_ID.nav} tabIndex={-1} inert={away} data-away={away || undefined} aria-label={`${view.label} sidebar`}>
       {view.side === false ? <FarmHead /> : <HerdSwitch />}
       <div key={view.id} className="bsbody">
         <Suspense fallback={null}>
@@ -103,66 +143,97 @@ function Rail({ nav, cur }: { nav: ViewItem[]; cur: ViewItem | undefined }) {
   const at = nav.findIndex((v) => v.id === cur?.id);
   return (
     <nav className="rail" aria-label="Views">
-      <a className="rmark" href="#/map" title="openpasture"><Mark size={16} /></a>
+      <a className="rmark" href="#/map" title="openpasture" aria-label="openpasture"><Mark size={18} /></a>
       {/* The marker glides to the view showing. */}
-      {at >= 0 && <i className="rind" style={{ transform: `translateY(${at * 40}px)` }} aria-hidden="true" />}
+      {at >= 0 && <i className="rind" style={{ "--at": at } as CSSProperties} aria-hidden="true" />}
       {nav.map((v) => (
         <a key={v.id} href={href(v)} className="ritem" aria-current={cur?.id === v.id ? "page" : undefined}
-          title={`${v.label} (${v.key.toUpperCase()})`} aria-label={v.label}>
-          {v.icon ? <Icon name={v.icon} size={16} accent="currentColor" /> : <span className="rletter">{v.label.slice(0, 1)}</span>}
+          title={`${v.label} (${v.key.toUpperCase()})`}>
+          {v.icon ? <Icon name={v.icon} size={20} accent="currentColor" /> : <span className="rletter" aria-hidden="true">{v.label.slice(0, 1)}</span>}
+          <span className="rlabel">{v.label}</span>
         </a>
       ))}
       <div className="rtools">
         {items.map((t) => guarded(t.id, <t.Item />))}
-        <AsksButton />
+        <AsksButton here={!!cur && cur.side !== false} />
         <You />
       </div>
     </nav>
   );
 }
 
-// What openpasture needs from the farmer: how many asks, and a click brings them into view in the
-// herd panel (opening it if it was put away). A new ask makes it beat once.
-function AsksButton() {
+// What openpasture needs from the farmer: how many asks, and whether one is pressing.
+function useAsks() {
   const decisions = useStore((s) => s.decisions);
   const herdId = useStore((s) => s.herdId);
   const list = alerts.use((s) => s.list);
+  const asks = asksOf(decisions, list, herdId);
+  const n = asks.length;
+  return { n, high: asks.some((a) => a.rank >= 4), title: `${n} ${n === 1 ? "thing needs" : "things need"} you` };
+}
+
+// The herd panel, opened if it was put away, at its asks. From a view without one, on the map.
+let asksNext = false;
+function showAsks(here: boolean) {
+  if (here) openPane("side");
+  else {
+    asksNext = true;
+    location.hash = "#/map";
+  }
+  asksPing.set((n) => n + 1);
+}
+
+// The count in the rail; a click brings the asks into view. A new ask makes it beat once.
+function AsksButton({ here }: { here: boolean }) {
+  const { n, high, title } = useAsks();
   const up = useStore((s) => s.up);
   // Alerts load when the app shows and again whenever the live feed comes back (events were
   // missed), as the phone's alert list does.
   useEffect(() => {
     void loadAlerts();
   }, [up]);
-  const asks = asksOf(decisions, list, herdId);
-  const high = asks.some((a) => a.rank >= 4);
   const [beat, setBeat] = useState(0);
-  const seen = useRef(asks.length);
+  const seen = useRef(n);
   useEffect(() => {
-    if (asks.length > seen.current) setBeat((b) => b + 1);
-    seen.current = asks.length;
-  }, [asks.length]);
-  if (!asks.length) return null;
-  const title = `${asks.length} ${asks.length === 1 ? "thing needs" : "things need"} you`;
+    if (n > seen.current) setBeat((b) => b + 1);
+    seen.current = n;
+  }, [n]);
+  if (!n) return null;
   return (
-    <button type="button" key={beat} className={"rasks" + (beat ? " beat" : "")} data-high={high || undefined} title={title} aria-label={title}
-      onClick={() => {
-        side.set(true);
-        asksPing.set((n) => n + 1);
-      }}>
-      <i aria-hidden="true" /><span className="mono">{asks.length}</span>
+    <button type="button" key={beat} className={"rasks" + (beat ? " beat" : "")} data-high={high || undefined} title={title} aria-label={title} onClick={() => showAsks(here)}>
+      <i aria-hidden="true" /><span className="mono">{n}</span><span className="rlabel">Needs you</span>
     </button>
   );
 }
 
-// Who is reading: their initial, opening Settings.
-function You() {
+// In a narrow window, over the view: the herd panel's own first line, so what openpasture is doing
+// shows without opening the panel, and how much needs the farmer. Anywhere on it opens the panel.
+function NowBar({ covered }: { covered: boolean }) {
+  const herdId = useStore((s) => s.herdId);
+  const { n, high, title } = useAsks();
+  if (!herdId) return null;
+  return (
+    <div className="bnow" inert={covered}>
+      <Pilot herdId={herdId} changing={false} onChange={nothing} onFocusCollar={nothing} onFocusCollars={nothing} />
+      {n > 0 && <span className="bneeds" data-high={high || undefined} aria-hidden="true">{n === 1 ? "1 needs you" : `${n} need you`}</span>}
+      <Icon name="chev" size={7} accent="currentColor" />
+      <button type="button" className="bnowopen" aria-expanded={false} aria-controls={PANE_ID.side}
+        aria-label={n > 0 ? `Open the herd panel, ${title}` : "Open the herd panel"} title="Open the herd panel (])"
+        onClick={() => (n > 0 ? showAsks(true) : openPane("side"))} />
+    </div>
+  );
+}
+const nothing = () => {};
+
+// Who is reading: their initial, opening Settings. The phone's top bar has it too.
+export function You() {
   const m = useMe();
   if (!m) return null;
   const role = m.role.slice(0, 1).toUpperCase() + m.role.slice(1);
   const name = m.user?.name ?? role;
   return (
-    <a className="ryou" href="#/settings" title={m.user ? `${name}, ${role.toLowerCase()}` : name} aria-label={name}>
-      {name.slice(0, 1).toUpperCase()}
+    <a className="ryou" href="#/settings" title={m.user ? `${name}, ${role.toLowerCase()}` : name} aria-label={`${name}, settings`}>
+      <span aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>
     </a>
   );
 }
@@ -171,8 +242,8 @@ function You() {
 
 function Tabs({ nav, cur, panel }: { nav: ViewItem[]; cur: ViewItem | undefined; panel: boolean }) {
   const list = tabs.use((v) => v);
-  const open = side.use((v) => v);
-  const left = leftOpen.use((v) => v);
+  const open = panes.use((s) => showing(s, "side"));
+  const left = panes.use((s) => showing(s, "nav"));
   const label = useTabLabel(nav);
   const shut = (e: MouseEvent, t: Tab) => {
     e.preventDefault();
@@ -181,9 +252,9 @@ function Tabs({ nav, cur, panel }: { nav: ViewItem[]; cur: ViewItem | undefined;
   };
   return (
     <div className="btabs">
-      <button type="button" className="tnav" aria-pressed={left} title={left ? "Hide the sidebar ([)" : "Show the sidebar ([)"}
-        aria-label="Sidebar" onClick={() => leftOpen.set(!left)}>
-        <Icon name="navside" size={14} accent="currentColor" style={{ transform: "scaleX(-1)" }} />
+      <button type="button" className="tnav" id={TOGGLE_ID.nav} aria-expanded={left} aria-controls={PANE_ID.nav} title={left ? "Hide the sidebar ([)" : "Show the sidebar ([)"}
+        aria-label="Sidebar" onClick={() => togglePane("nav")}>
+        <Icon name="navside" size={16} accent="currentColor" style={{ transform: "scaleX(-1)" }} />
       </button>
       <div className="tlist" role="tablist" aria-label="Open views">
         {list.map((t) => {
@@ -193,11 +264,11 @@ function Tabs({ nav, cur, panel }: { nav: ViewItem[]; cur: ViewItem | undefined;
           return (
             <a key={t.view} href={hashOf(t)} role="tab" aria-selected={on} className="tab"
               onAuxClick={(e) => e.button === 1 && shut(e, t)}>
-              {v.icon && <Icon name={v.icon} size={11} accent="currentColor" />}
+              {v.icon && <Icon name={v.icon} size={13} accent="currentColor" />}
               <span className="tl">{label(t, v)}</span>
               {list.length > 1 && (
                 <button type="button" className="tx" aria-label={`Close ${v.label}`} title="Close" onClick={(e) => shut(e, t)}>
-                  <Icon name="none" size={7} accent="currentColor" />
+                  <Icon name="none" size={8} accent="currentColor" />
                 </button>
               )}
             </a>
@@ -205,9 +276,9 @@ function Tabs({ nav, cur, panel }: { nav: ViewItem[]; cur: ViewItem | undefined;
         })}
       </div>
       {panel && (
-        <button type="button" className="tside" aria-pressed={open} title={open ? "Hide the herd panel (])" : "Show the herd panel (])"}
-          aria-label="Herd panel" onClick={() => side.set(!open)}>
-          <Icon name="navside" size={14} accent="currentColor" />
+        <button type="button" className="tside" id={TOGGLE_ID.side} aria-expanded={open} aria-controls={PANE_ID.side} title={open ? "Hide the herd panel (])" : "Show the herd panel (])"}
+          aria-label="Herd panel" onClick={() => togglePane("side")}>
+          <Icon name="navside" size={16} accent="currentColor" />
         </button>
       )}
     </div>
@@ -231,7 +302,7 @@ function useTabLabel(nav: ViewItem[]) {
 
 // The herd panel beside the view. On the map it points the map; elsewhere an animal opens its
 // page and a group opens the Herd table with them selected.
-function Side() {
+function Side({ away }: { away: boolean }) {
   const changing = mapState.use((v) => v.changing);
   const herdId = useStore((s) => s.herdId);
   const change = () => {
@@ -239,7 +310,7 @@ function Side() {
     ask({ k: "change" });
   };
   return (
-    <div className="bright">
+    <div className="bright" id={PANE_ID.side} role="group" aria-label="Herd panel" tabIndex={-1} inert={away} data-away={away || undefined}>
       <HerdPanel
         desk={herdId && <Desk herdId={herdId} changing={changing} onChange={change} onFocusCollar={focusOne} onFocusCollars={focus} />}
         changing={changing}
@@ -297,7 +368,7 @@ function Status() {
     ? new Date(now).toLocaleTimeString(undefined, { timeZone: farm.timezone, hour: "2-digit", minute: "2-digit", timeZoneName: "short" })
     : undefined;
   return (
-    <footer className="bstatus mono">
+    <footer className="bstatus">
       <span className={"bconn" + (up ? " up" : "")}><i key={beat} className={beat ? "beat" : undefined} />{up ? (slow ? "slow" : "connected") : "offline"}</span>
       {allSimulated(collars) && <span className="bsim" title="Every collar on this farm is run by the simulator">Simulated collars</span>}
       {items.map((t) => guarded(t.id, <t.Item />))}
@@ -305,11 +376,9 @@ function Status() {
       {sum.outside.length > 0 && <button type="button" className="bwarn" onClick={() => focus(sum.outside)}>{sum.outside.length} out</button>}
       {sum.warning.length > 0 && <button type="button" className="bwarn" onClick={() => focus(sum.warning)}>{sum.warning.length} near</button>}
       {sum.low.length > 0 && <button type="button" className="bwarn" onClick={() => focus(sum.low)}>{sum.low.length} low battery</button>}
-      {line && <span title={`${line.n} of ${line.of} collars ${line.held ? "hold" : "applied"} boundary v${line.version}`}>
-        boundary v{line.version} <b className={line.n >= line.of ? "ok" : undefined}>{line.n}/{line.of}</b>
-      </span>}
+      {line && <span className={line.n >= line.of ? "ok" : undefined} title={`Boundary version ${line.version}, as the collars confirmed it`}>{ackWords(line)}</span>}
       <span className="bgap" />
-      {time && <span title={farm?.timezone}>{time}</span>}
+      {time && <span className="bclock" title={farm?.timezone}>{time}</span>}
       <UpdateButton />
     </footer>
   );

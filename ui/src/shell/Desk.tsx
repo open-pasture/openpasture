@@ -52,7 +52,7 @@ export function Desk(p: DeskProps) {
 
 // ---- the pilot ---------------------------------------------------------------------------
 
-function Pilot({ herdId, onFocusCollar, onFocusCollars }: DeskProps) {
+export function Pilot({ herdId, onFocusCollar, onFocusCollars }: DeskProps) {
   const state = useStore((s) => s.state)!;
   const decisions = useStore((s) => s.decisions);
   const bstat = useStore((s) => s.boundary[herdId]);

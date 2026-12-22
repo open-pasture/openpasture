@@ -9,13 +9,19 @@ export function Menu({ trigger, items, align = "left" }: {
   useEffect(() => {
     if (!open) return;
     const down = (e: MouseEvent) => ref.current?.contains(e.target as Node) || setOpen(false);
-    const key = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    // Esc is the menu's while it is open, not also the pane's or the drawing's under it.
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setOpen(false);
+      ref.current?.querySelector<HTMLButtonElement>(".menutrigger")?.focus();
+    };
     window.addEventListener("mousedown", down);
-    window.addEventListener("keydown", key);
+    window.addEventListener("keydown", key, true);
     ref.current?.querySelector<HTMLButtonElement>(".menu button")?.focus();
     return () => {
       window.removeEventListener("mousedown", down);
-      window.removeEventListener("keydown", key);
+      window.removeEventListener("keydown", key, true);
     };
   }, [open]);
   const onKey = (e: ReactKeyboardEvent) => {
