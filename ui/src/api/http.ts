@@ -113,17 +113,27 @@ function release(lane: Lane) {
   waiting[lane].shift()?.();
 }
 
-// Requests a farmer waits on (writes, the store's reads) unanswered past SLOW_MS.
+// Requests a farmer waits on (writes, the store's reads) unanswered past SLOW_MS. One that is given
+// up on leaves the connection slow, through the retry too, until the server is heard from again: a
+// request that stops waiting is not an answer.
 let slowCount = 0;
+let unanswered = false;
 const slowSubs = new Set<(slow: boolean) => void>();
 export function onSlow(f: (slow: boolean) => void) {
   slowSubs.add(f);
   return () => void slowSubs.delete(f);
 }
-function markSlow(delta: 1 | -1) {
-  const was = slowCount > 0;
-  slowCount += delta;
-  if (was !== slowCount > 0) slowSubs.forEach((f) => f(slowCount > 0));
+function mark(change: () => void) {
+  const was = slowCount > 0 || unanswered;
+  change();
+  const is = slowCount > 0 || unanswered;
+  if (was !== is) slowSubs.forEach((f) => f(is));
+}
+const markSlow = (delta: 1 | -1) => mark(() => void (slowCount += delta));
+
+// The server answered something, or its live feed spoke (api/live.ts).
+export function heardFromServer() {
+  if (unanswered) mark(() => void (unanswered = false));
 }
 
 // One fetch in its lane, with the lane's timeout and the caller's signal, and `read` of its
@@ -148,10 +158,12 @@ async function send<T>(lane: Lane, url: string, init: RequestInit, scope: Scope,
   scope.signal?.addEventListener("abort", cancel, { once: true });
   try {
     const res = await fetch(url, { ...init, signal: ac.signal });
+    heardFromServer();
     return await read(res);
   } catch (e) {
     if (timedOut) {
       ac.abort(); // a body still streaming stops here
+      if (slow) mark(() => void (unanswered = true));
       throw new ApiError(0, "The server took too long to answer.");
     }
     if (scope.signal?.aborted) throw new Aborted();

@@ -3,11 +3,12 @@
 // only what it needs from the farmer, each ask a question with the answer it expects first; and
 // what the farmer said they'd see to, watched quietly until it clears.
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { api, type Alert, type Autonomy, type Collar, type Decision, type Herd } from "../api";
+import { useEffect, useRef, useState } from "react";
+import { api, type Alert, type Autonomy, type Collar, type Decision, type Herd, type Move, type Paddock } from "../api";
 import { alertsApi } from "../api/a-engine";
 import { focus as focusAlert } from "../features/a-engine/focus";
 import { ageText, collarsOf, since } from "../features/a-engine/model";
+import { atLabel } from "../features/b/when";
 import { behindOf, collarLabels, outOf, store, useStore } from "../store";
 import { alerts, applyAlert } from "../store/a-engine";
 import { undrawn } from "../store/live";
@@ -21,16 +22,20 @@ import { targetPaddock, Why } from "../views/HerdPanel";
 import { alertWords, asksOf, decisionAnswers, decisionAsk, inWords, minutesToCall, scheduleNext, watched, type Ask } from "./asks";
 import { herdWord, SIMULATED, simulatedAlert } from "../sim";
 import { ActionError } from "./ActionError";
-import { Shape } from "./Farm";
+import { addCollar, ask, mapState } from "./bus";
+import { daysIn, Shape } from "./Farm";
+import { calmLine, pilotState, toneOf, vitalsOf, type PilotState } from "./pilot";
+import { placeWords, whereabouts } from "./where";
+import "./desk.css";
 
-// A collar that hasn't reported in this long reads as quiet in the herd's bar.
-const QUIET_MS = 60 * 60_000;
 // Clicking Timer steps through these (as the phone's panel).
 const TIMER_STEPS = [15, 30, 60, 120, 240, 480];
 const mins = (m: number) => (m >= 60 && m % 60 === 0 ? `${m / 60} h` : `${m} m`);
 
 // The rail's Asks button pings this to bring the asks into view.
 export const asksPing = createSlice(0);
+
+const useTz = () => useStore((s) => s.state?.farm?.timezone) ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 export interface DeskProps {
   herdId: string;
@@ -43,7 +48,7 @@ export interface DeskProps {
 export function Desk(p: DeskProps) {
   return (
     <>
-      <Pilot {...p} />
+      <Pilot key={p.herdId} {...p} />
       <Asks {...p} />
       <Watching herdId={p.herdId} />
     </>
@@ -57,53 +62,32 @@ export function Pilot({ herdId, onFocusCollar, onFocusCollars }: DeskProps) {
   const decisions = useStore((s) => s.decisions);
   const bstat = useStore((s) => s.boundary[herdId]);
   const logs = useStore((s) => s.logs);
-  const all = useStore((s) => s.collars);
   const animals = useStore((s) => s.animals);
-  const list = alerts.use((s) => s.list);
   const now = useNow(1000);
   const u = useUnits();
   const tend = useCan("hand");
+  const { collars, pilot } = usePilot(herdId, now);
   // Stop the move, Let go: busy while it goes, the reason in place if it doesn't.
   const act = useAction((f: () => Promise<unknown>) => f(), { after: () => store.refreshHerd() });
   const busy = act.busy;
   const herd = state.herds.find((h) => h.id === herdId);
   if (!herd) return null;
 
-  const off = undrawn(all, animals);
-  const collars = all.filter((c) => c.herd_id === herdId && !off.has(c.id));
-  const names = collarLabels(all, animals);
-  const pad = (id?: string) => state.paddocks.find((x) => x.id === id)?.name;
+  const names = collarLabels(store.get().collars, animals);
   const move = bstat?.move;
   const sweeping = move?.status === "sweeping";
   const behind = behindOf(move, collars);
   const out = outOf(bstat);
-  const running = decisions.find((d) => d.status === "running");
-  const silent = list.some((a) => a.kind === "herd_silent" && a.herd_id === herdId);
-  const moveTo = move && targetPaddock(move.target, state.paddocks);
-  const day = daysIn(decisions, herd, now);
-
-  // One sentence for what openpasture is doing with the herd now.
-  let line: ReactNode;
-  let tone: "live" | "warn" | "busy" = "live";
-  if (silent) {
-    line = <>Can't hear {herd.name}'s collars</>;
-    tone = "warn";
-  } else if (sweeping) {
-    line = <>Moving {herd.name} to {moveTo ?? "the new boundary"}{move.remaining_m >= 1 && <span className="prem mono">{u.len(move.remaining_m)}</span>}</>;
-    tone = "busy";
-  } else if (running) {
-    line = <>Deciding where {herd.name} goes next</>;
-    tone = "busy";
-  } else {
-    line = <>Holding {herd.name} in {pad(herd.paddock_id) ?? "its boundary"}{day !== undefined && <span className="prem mono">day {day}</span>}</>;
-  }
-
+  const mine = decisions.filter((d) => d.herd_id === herdId);
+  const running = mine.find((d) => d.status === "running");
+  const failed = mine[0]?.status === "failed" ? mine[0].error : undefined;
   const log = running ? (logs[running.id] ?? []).slice(-3) : [];
 
   return (
-    <section className="pilot" data-tone={tone} aria-label="openpasture">
-      <p className="pline"><i className="pdot" aria-hidden="true" /><span>{line}</span></p>
+    <section className="pilot" data-tone={toneOf(pilot)} aria-label="openpasture">
+      <p className="pline"><i className="pdot" aria-hidden="true" /><span><PilotLine pilot={pilot} herd={herd} move={move} now={now} /></span></p>
       <Vitals collars={collars} now={now} onFocus={onFocusCollars} />
+      <NextStep pilot={pilot} herd={herd} waiting={mine.some((d) => d.status === "proposed")} />
       {log.length > 0 && <ul className="plog mono">{log.map((l, i) => <li key={i}>{l}</li>)}</ul>}
       {(sweeping && behind.length > 0) || out.length > 0 ? (
         <ul className="pjobs">
@@ -127,37 +111,115 @@ export function Pilot({ herdId, onFocusCollar, onFocusCollars }: DeskProps) {
         <div className="pjobs solo"><Button small kind="plain" disabled={busy} onClick={() => act.run(() => api.stopMove(herdId))}>Stop the move</Button></div>
       )}
       <ActionError action={act} />
-      <Rules herd={herd} now={now} />
+      {failed && <p className="pnote" data-err>The last call didn't work. {failed}</p>}
+      <Rules herd={herd} now={now} canAsk={collars.length > 0 && !sweeping && !mine.some((d) => d.status === "running" || d.status === "proposed")} />
     </section>
   );
 }
 
-// Days the herd has been where it is, from the move that took it there.
-function daysIn(decisions: readonly Decision[], herd: Herd, now: number): number | undefined {
-  const d = decisions.find((x) => x.action === "MOVE" && (x.status === "applied" || x.status === "approved") && x.to_paddock_id === herd.paddock_id);
-  if (!d) return undefined;
-  return Math.max(1, Math.ceil((now - Date.parse(d.responded_at ?? d.created_at)) / 86400e3));
+// The herd's collars on duty (parked ones and removed animals' are not) and what can be said of
+// them, for the pilot and the line under it.
+function usePilot(herdId: string, now: number) {
+  const paddocks = useStore((s) => s.state?.paddocks ?? NONE);
+  const boundary = useStore((s) => s.boundary[herdId]);
+  const all = useStore((s) => s.collars);
+  const collarsRead = useStore((s) => !!s.collarsRead);
+  const animals = useStore((s) => s.animals);
+  const decisions = useStore((s) => s.decisions);
+  const list = alerts.use((s) => s.list);
+  const off = undrawn(all, animals);
+  const herd = all.filter((c) => c.herd_id === herdId);
+  const collars = herd.filter((c) => !off.has(c.id));
+  const parked = herd.filter((c) => c.parked_at).length;
+  const record = useStore((s) => s.state?.herds.find((h) => h.id === herdId));
+  const here = record ? whereabouts(record, paddocks, boundary, collars, decisions).here : [];
+  const pilot = pilotState({ herdId, boundary, collarsRead, collars, parked, decisions, alerts: list, paddocks, here, now });
+  return { collars, boundary, pilot };
+}
+const NONE: Paddock[] = [];
+
+// One sentence for what openpasture is doing with the herd now.
+function PilotLine({ pilot: s, herd, move, now }: { pilot: PilotState; herd: Herd; move?: Move; now: number }) {
+  const paddocks = useStore((x) => x.state?.paddocks ?? NONE);
+  const decisions = useStore((x) => x.decisions);
+  const tz = useTz();
+  const u = useUnits();
+  const to = (move && targetPaddock(move.target, paddocks)) ?? "the new boundary";
+  switch (s.k) {
+    case "checking": return <>Checking on {herd.name}</>;
+    case "no-collars": case "unfenced": return <>{herd.name} isn't fenced yet</>;
+    case "parked": return <>{herd.name}'s collars are parked</>;
+    case "silent": return <>Can't hear {herd.name}'s collars</>;
+    case "deciding": return <>Deciding where {herd.name} goes next</>;
+    case "outside": return <>{herd.name} is outside its boundary</>;
+    case "moving":
+      if (s.paused) return <>Waiting to hear from {herd.name}'s collars before moving on to {to}</>;
+      if (s.at) return <>Moving {herd.name} to {to} at {atLabel(Date.parse(s.at), tz, now)}</>;
+      if (!s.begun) return <>Getting ready to move {herd.name} to {to}</>;
+      return <>Moving {herd.name} to {to}{move && move.remaining_m >= 1 && <>{" "}<span className="prem mono">{u.len(move.remaining_m)}</span></>}</>;
+    case "staged": return <>{herd.name}'s boundary starts {s.at ? <>at {atLabel(Date.parse(s.at), tz, now)}</> : "soon"}{" "}<span className="prem mono">{s.n} of {s.of} collars have it</span></>;
+    case "sent": {
+      const where = placeWords(s.places, paddocks) ?? "its boundary";
+      if (s.late) return <>{s.n} of {s.of} collars are holding {herd.name} in {where}</>;
+      return <>Fencing {herd.name} in {where}{" "}<span className="prem mono">{s.n} of {s.of} collars have it</span></>;
+    }
+    case "holding": {
+      // The day count is the stay in the paddock on record, so it shows only when that is the one.
+      const day = s.places.length === 1 && s.places[0] === herd.paddock_id ? daysIn(decisions, herd, now) : undefined;
+      return <>Holding {herd.name} in {placeWords(s.places, paddocks) ?? "its boundary"}{day !== undefined && <>{" "}<span className="prem mono">day {day}</span></>}</>;
+    }
+  }
 }
 
-// The herd's collars as one bar: inside, near the edge, outside, and quiet (not heard from).
+// What gets a herd fenced when nothing holds it: a collar, then a boundary. The paddock the herd
+// is in opens on the map, where it can be fenced as it is.
+function NextStep({ pilot: s, herd, waiting }: { pilot: PilotState; herd: Herd; waiting: boolean }) {
+  const paddock = useStore((x) => x.state?.paddocks.find((p) => p.id === herd.paddock_id));
+  const onMap = mapState.use((v) => v.on);
+  const manage = useCan("manager");
+  const toMap = () => {
+    if (!mapState.get().on) location.hash = "#/map";
+  };
+  if (s.k === "no-collars")
+    return (
+      <>
+        <p className="pnote">It has no collars.</p>
+        {manage && <div className="pnext"><Button small onClick={() => addCollar.set((n) => n + 1)}>Add a collar</Button></div>}
+      </>
+    );
+  if (s.k === "parked")
+    return (
+      <>
+        <p className="pnote">{s.n === 1 ? "Its collar is" : `All ${s.n} are`} off duty, so openpasture isn't fencing the herd.</p>
+        <div className="pnext"><Button small onClick={() => (location.hash = "#/herd")}>See the collars</Button></div>
+      </>
+    );
+  if (s.k !== "unfenced") return null;
+  return (
+    <>
+      <p className="pnote">
+        It has {s.n} {s.n === 1 ? "collar" : "collars"}, but no boundary has been sent.{manage && !waiting && !paddock && " Draw one on the map."}
+      </p>
+      {/* A call waiting for an answer is the next step itself. */}
+      {manage && !waiting && (paddock ? (
+        <div className="pnext"><Button small onClick={() => { toMap(); ask({ k: "paddock", id: paddock.id }); }}>Fence it in {paddock.name}</Button></div>
+      ) : !onMap && <div className="pnext"><Button small onClick={toMap}>Open the map</Button></div>)}
+    </>
+  );
+}
+
+// The herd's collars as one bar.
 function Vitals({ collars, now, onFocus }: { collars: Collar[]; now: number; onFocus: (ids: string[]) => void }) {
   if (!collars.length) return null;
   const sim = herdWord(collars);
-  const quiet = collars.filter((c) => !c.last_seen || now - Date.parse(c.last_seen) > QUIET_MS);
-  const heard = collars.filter((c) => !quiet.includes(c));
-  const groups = [
-    { k: "in", ids: heard.filter((c) => c.state === "inside").map((c) => c.id), word: "in" },
-    { k: "near", ids: heard.filter((c) => c.state === "warning").map((c) => c.id), word: "near" },
-    { k: "out", ids: heard.filter((c) => c.state === "outside").map((c) => c.id), word: "out" },
-    { k: "quiet", ids: [...quiet, ...heard.filter((c) => c.state === "unknown")].map((c) => c.id), word: "quiet" },
-  ];
+  const groups = vitalsOf(collars, now);
   return (
     <div className="vitals">
       <div className="vbar" aria-hidden="true">
-        {groups.map((g) => g.ids.length > 0 && <i key={g.k} data-k={g.k} style={{ flexGrow: g.ids.length }} />)}
+        {groups.map((g) => <i key={g.k} data-k={g.k} style={{ flexGrow: g.ids.length }} />)}
       </div>
       <p className="vkey mono">
-        {groups.map((g) => g.ids.length > 0 && (
+        {groups.map((g) => (
           <button key={g.k} type="button" data-k={g.k} disabled={g.k === "in"} onClick={() => onFocus(g.ids)}>{g.ids.length} {g.word}</button>
         ))}
         {sim && <span className="sim">{sim}</span>}
@@ -166,8 +228,9 @@ function Vitals({ collars, now, onFocus }: { collars: Collar[]; now: number; onF
   );
 }
 
-// How far openpasture may go on its own, and when it next decides.
-function Rules({ herd, now }: { herd: Herd; now: number }) {
+// How far openpasture may go on its own, when it next decides, and asking it to decide now
+// (`canAsk`: no call is running or waiting, and there are collars to go by).
+function Rules({ herd, now, canAsk }: { herd: Herd; now: number; canAsk: boolean }) {
   const settings = useStore((s) => s.state?.settings);
   const tz = useStore((s) => s.state?.farm?.timezone);
   const manage = useCan("manager");
@@ -179,6 +242,12 @@ function Rules({ herd, now }: { herd: Herd; now: number }) {
   };
   const update = useAction((patch: Partial<Herd>) => api.updateHerd(herd.id, patch), { after: () => store.refresh() });
   const set = (patch: Partial<Herd>) => void update.run(patch);
+  const decide = useAction(() => api.decide(herd.id), { after: () => store.refreshHerd() });
+  // A failed ask is old news, and its Try again wrong, once a call or a move is under way.
+  const forget = decide.clear;
+  useEffect(() => {
+    if (!canAsk) forget();
+  }, [canAsk, forget]);
   return (
     <>
     <div className="prules mono">
@@ -190,8 +259,15 @@ function Rules({ herd, now }: { herd: Herd; now: number }) {
         ]} />
       ) : <span className="pmode">{words[herd.autonomy]}</span>}
       {left !== undefined && <span>next call {settings!.decision_time.slice(0, 5)}, {inWords(left)}</span>}
+      {manage && canAsk && (
+        <button type="button" className="pask" disabled={decide.busy} onClick={() => void decide.run()}
+          title={herd.autonomy === "auto" ? "openpasture decides now, and moves the herd if that is its call" : "openpasture decides now what the herd should do next"}>
+          {decide.busy ? "Asking" : "Ask now"}
+        </button>
+      )}
     </div>
     <ActionError action={update} />
+    <ActionError action={decide} />
     </>
   );
 }
@@ -202,6 +278,7 @@ function Asks(p: DeskProps) {
   const decisions = useStore((s) => s.decisions);
   const list = alerts.use((s) => s.list);
   const asks = asksOf(decisions, list, p.herdId);
+  const calm = useCalm(p.herdId);
   const [open, setOpen] = useState<string>();
   // What was just answered, said back for a moment.
   const [said, setSaid] = useState<string>();
@@ -222,10 +299,13 @@ function Asks(p: DeskProps) {
   }, [ping]);
 
   const shown = asks.find((a) => a.id === open) ?? asks[0];
+  if (!shown && !said && !calm) return null;
   return (
     <section className="asks" ref={ref} aria-label="Needs you" data-none={!asks.length || undefined}>
       {said && <p className="said">{said}</p>}
-      {!asks.length && !said && <p className="calm"><Icon name="check" size={9} accent="currentColor" />Nothing needs you</p>}
+      {!shown && !said && calm && (
+        <p className="calm" data-busy={!calm.rest || undefined}>{calm.rest ? <Icon name="check" size={9} accent="currentColor" /> : <Mark size={9} />}{calm.text}</p>
+      )}
       {shown && <AskView key={shown.id} ask={shown} {...p} onSaid={setSaid} />}
       {asks.length > 1 && (
         <ul className="amore">
@@ -236,6 +316,24 @@ function Asks(p: DeskProps) {
       )}
     </section>
   );
+}
+
+// What to say when there is nothing to answer, once the alerts and this herd's decisions have
+// loaded: until then there may be.
+function useCalm(herdId: string) {
+  const now = useNow(1000);
+  const loaded = alerts.use((s) => s.loaded);
+  const read = useStore((s) => s.decisionsOf === herdId);
+  const animals = useStore((s) => s.animals);
+  const tz = useTz();
+  const { collars, boundary, pilot } = usePilot(herdId, now);
+  if (!loaded || !read) return undefined;
+  const names = collarLabels(store.get().collars, animals);
+  return calmLine(pilot, {
+    collars, boundary, behind: pilot.k === "moving" ? behindOf(boundary?.move, collars) : [], now,
+    name: (id) => names.get(id) ?? "One",
+    at: pilot.k === "moving" && pilot.at ? atLabel(Date.parse(pilot.at), tz, now) : undefined,
+  });
 }
 
 function headline(a: Ask): string {
@@ -337,10 +435,12 @@ function AlertAsk({ a, herdId, onSaid }: { a: Alert; herdId: string; onSaid: (s:
   });
   const act = (f: (id: string) => Promise<Alert>, said: string) => void answering.run(f, said);
   const busy = answering.busy;
-  const w = alertWords(a.kind);
+  const back = useStore((s) => (a.herd_id ? s.boundary[a.herd_id]?.escapes : undefined));
+  const about = collarsOf(a);
+  const w = alertWords(a.kind, about.length > 0 && about.every((id) => back?.some((e) => e.collar_id === id && e.status === "returning")));
   const other = a.herd_id && a.herd_id !== herdId ? herds.find((h) => h.id === a.herd_id) : undefined;
   const names = collarLabels(all, animals);
-  const who = collarsOf(a).map((id) => names.get(id) ?? "").filter(Boolean);
+  const who = about.map((id) => names.get(id) ?? "").filter(Boolean);
 
   // Another herd's waiting call: answered in that herd.
   if (a.kind === "decision_waiting") {

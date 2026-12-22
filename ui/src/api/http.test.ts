@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Aborted, ApiError, get, laneOf, onSlow, post, scoped } from "./http";
+import { Aborted, ApiError, get, heardFromServer, laneOf, onSlow, post, scoped } from "./http";
 
 // A fetch whose answers the test hands out one by one.
 type Pending = { url: string; method: string; signal?: AbortSignal; answer: (status?: number, body?: unknown) => void };
@@ -168,6 +168,32 @@ test("a store read stalled in its body still shows slow", async () => {
     started[0].finish({ ok: true });
     await r;
     expect(marks).toEqual([true, false]);
+  } finally {
+    (globalThis as { setTimeout: unknown }).setTimeout = prev;
+    off();
+  }
+});
+
+test("a store read given up on stays slow through its retry, until the server answers", async () => {
+  const marks: boolean[] = [];
+  const off = onSlow((s) => marks.push(s));
+  const prev = (globalThis as { setTimeout: typeof setTimeout }).setTimeout;
+  (globalThis as { setTimeout: unknown }).setTimeout = ((f: () => void, ms?: number) => prev(f, ms === 5_000 ? 5 : ms)) as typeof setTimeout;
+  try {
+    const read = () => scoped({ lane: "core", timeoutMs: 20 }, () => get("/api/state")).catch((e) => e);
+    expect(await read()).toBeInstanceOf(ApiError);
+    expect(marks).toEqual([true]);
+    const retry = scoped({ lane: "core", timeoutMs: 60_000 }, () => get("/api/state"));
+    await tick();
+    expect(marks).toEqual([true]);
+    pending.at(-1)!.answer(200, 1);
+    expect(await retry).toBe(1);
+    expect(marks).toEqual([true, false]);
+    // The live feed speaking is as good as an answer.
+    await read();
+    expect(marks).toEqual([true, false, true]);
+    heardFromServer();
+    expect(marks).toEqual([true, false, true, false]);
   } finally {
     (globalThis as { setTimeout: unknown }).setTimeout = prev;
     off();

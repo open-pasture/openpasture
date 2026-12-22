@@ -6,7 +6,7 @@
 // - The token travels as a subprotocol, never in the URL (URLs end up in logs).
 
 import type { LiveEvent } from "../api";
-import { getToken } from "./http";
+import { getToken, heardFromServer } from "./http";
 import { liveEvents } from "./x1";
 
 export const SILENT_MS = 45_000;
@@ -44,6 +44,7 @@ export function live(onEvent: (e: LiveEvent) => void, onStatus?: (up: boolean) =
   // Any message, pings included, proves the socket alive for another SILENT_MS.
   const heard = () => {
     lastHeard = Date.now();
+    heardFromServer();
     clearTimeout(watchdog);
     watchdog = setTimeout(() => {
       // Dead without saying so: drop it and start again.

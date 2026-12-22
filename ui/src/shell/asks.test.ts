@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Alert, Decision } from "../api";
-import { asksOf, decisionAnswers, decisionAsk, minutesToCall, watched } from "./asks";
+import { alertWords, asksOf, decisionAnswers, decisionAsk, minutesToCall, watched } from "./asks";
 
 const alert = (id: string, extra: Partial<Alert> = {}): Alert => ({
   id, kind: "silent", key: id, severity: "warning", status: "open", herd_id: "h1", title: id, targets: [], data: null,
@@ -50,4 +50,10 @@ test("the next daily call is minutes away in the farm's zone, never zero", () =>
   expect(minutesToCall("10:30", "America/Chicago", at)).toBe(30);
   expect(minutesToCall("10:00", "America/Chicago", at)).toBe(1440);
   expect(minutesToCall("nope", "America/Chicago", at)).toBeUndefined();
+});
+
+test("an animal that is out is only said to be cued back while it is", () => {
+  expect(alertWords("outside").ask).toBe("Do you want to go and look?");
+  expect(alertWords("outside", true).ask).toBe("Their collars are cueing them back. Do you want to go and look?");
+  expect(alertWords("low_battery", true).ask).not.toContain("cueing");
 });

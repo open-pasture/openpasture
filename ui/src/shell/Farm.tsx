@@ -4,13 +4,17 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { scoped } from "../api/http";
-import { api, type Decision, type Paddock, type PastureRow, type Polygon } from "../api";
+import { api, type Collar, type Decision, type Herd, type Paddock, type PastureRow, type Polygon } from "../api";
 import { toXY } from "../geo";
 import { FARM_SIDE, farmSide, interleave, sectionNodes, useSections } from "../registry";
 import { store, useStore } from "../store";
+import { undrawn } from "../store/live";
 import { useUnits } from "../units";
+import { useNow } from "../util";
 import { Icon, Menu, Mark } from "../ui";
 import { ask, mapState } from "./bus";
+import { atLabel } from "../features/b/when";
+import { movesAt, whereabouts } from "./where";
 
 // The rest figures change by the hour; a decision or a move changes them at once.
 const PASTURE_EVERY_MS = 5 * 60_000;
@@ -30,18 +34,54 @@ function Paddocks() {
   const sel = mapState.use((v) => (v.on ? v.paddock : undefined));
   const lit = mapState.use((v) => (v.on ? v.hoverPaddock : undefined));
   const u = useUnits();
-  const visits = useVisits(herdId, decisions);
+  const boundary = useStore((s) => s.boundary);
+  const all = useStore((s) => s.collars);
+  const animals = useStore((s) => s.animals);
+  const now = useNow(15_000);
+  const move = herdId ? boundary[herdId]?.move : undefined;
+  // A move still under way, or stopped short, hasn't taken the herd anywhere yet.
+  const visits = useVisits(herdId, decisions, move && move.status !== "done" ? move.decision_id : undefined);
   const pasture = usePasture(`${decisions[0]?.id}:${decisions[0]?.status}:${state.herds.map((h) => h.paddock_id).join()}`);
   const next = decisions.find((d) => d.status === "proposed")?.to_paddock_id;
-  // Which herds are in each paddock, by the herds' own records.
+  // Which herds are in each paddock and which are on their way to it. A herd's own record says it
+  // is in the paddock it was sent to as soon as the move starts, so the collars say where it is
+  // meanwhile (shell/where.ts).
+  const off = undrawn(all, animals);
+  const byHerd = new Map<string, Collar[]>();
+  for (const c of all) if (!off.has(c.id)) byHerd.set(c.herd_id, [...(byHerd.get(c.herd_id) ?? []), c]);
   const held = new Map<string, string[]>();
-  for (const h of state.herds) if (h.paddock_id) held.set(h.paddock_id, [...(held.get(h.paddock_id) ?? []), h.id]);
+  const coming = new Map<string, string[]>();
+  const moving = new Set<string>();
+  const opened = new Map<string, string>();
+  const left = new Set<string>();
+  const unsure = new Set<string>();
+  let sweptSince = Infinity;
+  for (const h of state.herds) {
+    const b = boundary[h.id];
+    const w = whereabouts(h, state.paddocks, b, byHerd.get(h.id) ?? [], decisions);
+    for (const id of w.here) held.set(id, [...(held.get(id) ?? []), h.id]);
+    if (w.to.length) moving.add(h.id);
+    for (const id of w.to) coming.set(id, [...(coming.get(id) ?? []), h.id]);
+    for (const id of w.open) opened.set(id, h.id);
+    if (w.left) left.add(w.left);
+    if (!w.known) unsure.add(h.id);
+    if (b?.move && b.move.status !== "done") sweptSince = Math.min(sweptSince, Date.parse(b.move.started_at));
+  }
+  const tz = state.farm?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  // "moving here", with the herd's name when it isn't the one showing, and when, for a move sent for
+  // later.
+  const comingWords = (ids: string[]) => ids.map((id) => {
+    const at = movesAt(boundary[id], now);
+    const what = at ? `moves here ${atLabel(Date.parse(at), tz, now)}` : "moving here";
+    return id !== herdId ? `${herdName(id)} ${what}` : what;
+  }).join(", ");
   const herdName = (id: string) => state.herds.find((h) => h.id === id)?.name ?? "";
   const list = state.paddocks.slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   // Rest is the time since a herd last spent a real share of a day there (as Data > Pasture), and
   // reads against the most rested paddock on the farm: the fullest bar is the longest rest.
-  const now = Date.now();
-  const restOf = (r?: PastureRow) => (r?.last_grazed ? Math.max(0, (now - Date.parse(r.last_grazed)) / 86400e3) : undefined);
+  // A move marks the paddock it leaves as grazed until the send; rest hasn't begun while it runs,
+  // nor when it was stopped short.
+  const restOf = (r?: PastureRow) => (r?.last_grazed && Date.parse(r.last_grazed) < sweptSince ? Math.max(0, (now - Date.parse(r.last_grazed)) / 86400e3) : undefined);
   const most = Math.max(1, ...pasture.filter((r) => !held.has(r.paddock_id)).map((r) => restOf(r) ?? 0));
 
   const open = (p: Paddock) => {
@@ -55,8 +95,10 @@ function Paddocks() {
       {list.map((p) => {
         const r = pasture.find((x) => x.paddock_id === p.id);
         const here = held.get(p.id) ?? [];
+        const due = coming.get(p.id) ?? [];
+        const leaving = here.some((id) => moving.has(id) && !movesAt(boundary[id], now));
         const mine = !!herdId && here.includes(herdId);
-        const rest = here.length ? undefined : restOf(r);
+        const rest = here.length || due.length || left.has(p.id) || opened.has(p.id) || state.herds.some((h) => h.paddock_id === p.id) ? undefined : restOf(r);
         const tone = mine ? "grass" : p.id === next ? "blaze" : undefined;
         return (
           <li key={p.id}>
@@ -70,10 +112,17 @@ function Paddocks() {
               <span className="pm mono">
                 {here.length > 0 ? (
                   <>
-                    <i className="plive" data-mine={mine || undefined} />
+                    {!here.every((id) => unsure.has(id)) && <i className="plive" data-mine={mine || undefined} />}
                     <span data-tone={mine ? "grass" : "fg"}>{here.map(herdName).join(", ")}</span>
-                    {r?.grazing_days ? <span>day {Math.max(1, Math.round(r.grazing_days))}</span> : null}
+                    {leaving ? <span>leaving</span> : r?.grazing_days ? <span>day {Math.max(1, Math.round(r.grazing_days))}</span> : null}
+                    {due.length > 0 && <span>{comingWords(due)}</span>}
                   </>
+                ) : due.length > 0 ? (
+                  <span data-tone={herdId && due.includes(herdId) ? "grass" : "fg"}>{comingWords(due)}</span>
+                ) : opened.has(p.id) ? (
+                  <span>open to {herdName(opened.get(p.id)!)}</span>
+                ) : left.has(p.id) ? (
+                  <span>just grazed</span>
                 ) : p.id === next ? (
                   <span data-tone="blaze">next</span>
                 ) : p.status === "planned" ? (
@@ -107,7 +156,8 @@ interface Visit { pad: string; from: number; to: number }
 // The herd's stays over the last thirty days, from the moves that took it into each paddock: a
 // stay runs from one move to the next, the last one to now. A herd with no move on record has
 // none, and the rows keep their rest bars.
-function useVisits(herdId: string | undefined, live: readonly Decision[]): Visit[] {
+// `unfinished` is a move that hasn't got there.
+function useVisits(herdId: string | undefined, live: readonly Decision[], unfinished: string | undefined): Visit[] {
   const [list, setList] = useState<Decision[]>([]);
   useEffect(() => {
     if (!herdId) return;
@@ -115,7 +165,7 @@ function useVisits(herdId: string | undefined, live: readonly Decision[]): Visit
     scoped({ signal: ac.signal }, () => api.decisions(herdId, 200)).then((l) => !ac.signal.aborted && setList(l), () => !ac.signal.aborted && setList([]));
     return () => ac.abort();
   }, [herdId]);
-  return useMemo(() => visitsOf([...list, ...live.filter((d) => d.herd_id === herdId)], Date.now()), [list, live, herdId]);
+  return useMemo(() => visitsOf([...list, ...live].filter((d) => d.herd_id === herdId && d.id !== unfinished), Date.now()), [list, live, herdId, unfinished]);
 }
 
 export function visitsOf(decisions: readonly Decision[], now: number): Visit[] {
@@ -135,6 +185,18 @@ export function visitsOf(decisions: readonly Decision[], now: number): Visit[] {
   return out.filter((v) => v.to > now - STRIP_MS);
 }
 
+// How many of a herd's decisions the store reads.
+const DECISIONS_READ = 20;
+// Days the herd has been where it is, from the moves that took it there: a new boundary inside the
+// same paddock carries the stay on. Unknown when the stay began before the decisions on hand.
+export function daysIn(decisions: readonly Decision[], herd: Herd, now: number): number | undefined {
+  const mine = decisions.filter((d) => d.herd_id === herd.id);
+  const stay = visitsOf(mine, now).at(-1);
+  if (!stay || stay.pad !== herd.paddock_id) return undefined;
+  if (mine.length >= DECISIONS_READ && mine.every((d) => Date.parse(d.responded_at ?? d.created_at) >= stay.from)) return undefined;
+  return Math.max(1, Math.ceil((now - stay.from) / 86400e3));
+}
+
 // Thirty days as a hairline, the herd's stays in grass, today at the right end.
 function Strip({ spans, now }: { spans: Visit[]; now: number }) {
   const start = now - STRIP_MS;
@@ -147,7 +209,7 @@ function Strip({ spans, now }: { spans: Visit[]; now: number }) {
 }
 
 const auDays = (v: number) => v.toFixed(v < 10 ? 1 : 0);
-const restWords = (d: number) => (d >= 1.5 ? `${Math.round(d)} d` : `${Math.max(1, Math.round(d * 24))} h`);
+const restWords = (d: number) => (d >= 1.5 ? `${Math.round(d)} d` : d * 24 < 1 ? "<1 h" : `${Math.round(d * 24)} h`);
 
 // The farm's pasture figures, refetched when `key` changes and every few minutes.
 function usePasture(key: string): PastureRow[] {

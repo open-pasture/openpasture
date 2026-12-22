@@ -22,6 +22,10 @@ export const ask = (a: MapAsk) => {
   if (a.k !== "hover" && a.k !== "hoverPaddock") closeDrawer();
 };
 
+// Pinged to open the herd panel's Add collar form (its name field), from wherever says a herd has
+// no collars.
+export const addCollar = createSlice(0);
+
 // What the map tells the shell: whether it is mounted, whether a proposal is being changed, the
 // paddock whose sheet is open and the one under the pointer.
 export const mapState = createSlice<{ on: boolean; changing: boolean; paddock?: string; hoverPaddock?: string }>({ on: false, changing: false });

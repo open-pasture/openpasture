@@ -12,6 +12,7 @@ import { useUnits } from "../units";
 import { age, clock, useNow } from "../util";
 import { collarCount, SIMULATED } from "../sim";
 import { Held, useGate } from "../features/rules";
+import { addCollar } from "../shell/bus";
 
 // Tapping the wait again steps through these.
 const TIMER_STEPS = [15, 30, 60, 120, 240, 480];
@@ -321,6 +322,12 @@ function AddCollar({ herdId }: { herdId: string }) {
   const [name, setName] = useState("");
   const [made, setMade] = useState<NewCollar>();
   const [err, setErr] = useState<string>();
+  // The pilot's "Add a collar" opens the name field here.
+  const asked = addCollar.use((n) => n);
+  const first = useRef(asked);
+  useEffect(() => {
+    if (asked !== first.current) setStep("name");
+  }, [asked]);
   const create = async () => {
     setErr(undefined);
     try {
