@@ -41,7 +41,7 @@ test("decisions read as questions with their own answers", () => {
   expect(decisionAsk(decision({ action: "STAY", to_paddock_id: undefined }), "Herd 1", pad, "p1")).toBe("Keep Herd 1 in P1?");
   expect(decisionAsk(decision({ action: "NEEDS_INFO", need: "How is P1 looking?" }), "Herd 1", pad)).toBe("How is P1 looking?");
   expect(decisionAnswers(decision())).toEqual({ yes: "Move", no: "Not today" });
-  expect(decisionAnswers(decision({ apply_at: "x" }))).toEqual({ yes: "Move now", no: "Hold" });
+  expect(decisionAnswers(decision({ apply_at: "x" }))).toEqual({ yes: "Move now", no: "Don't move" });
 });
 
 test("the next daily call is minutes away in the farm's zone, never zero", () => {

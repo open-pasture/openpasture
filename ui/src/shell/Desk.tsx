@@ -430,7 +430,7 @@ function DecisionAsk({ d, changing, onChange, onSaid }: DeskProps & { d: Decisio
       {!gate.held && !blocked && <Held inputs={d.inputs} />}
       {d.apply_at && (
         <div className="atimer">
-          <p className="mono">{d.action === "MOVE" ? "Moves" : "Goes ahead"} in {clock(left)} unless you hold it</p>
+          <p className="mono">{d.action === "MOVE" ? "Moves" : "Goes ahead"} in {clock(left)} unless you say no</p>
           <span className="adrain"><i style={{ width: `${total > 0 ? (left / total) * 100 : 0}%` }} /></span>
         </div>
       )}

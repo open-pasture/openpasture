@@ -78,7 +78,8 @@ export function decisionAsk(d: Decision, herd: string, pad: (id?: string) => str
 
 // The answers to a decision: yes, and no, in its own words.
 export function decisionAnswers(d: Decision): { yes: string; no: string } {
-  if (d.apply_at) return { yes: d.action === "MOVE" ? "Move now" : "Do it now", no: "Hold" };
+  // "Hold" would read as the way to press the button beside it.
+  if (d.apply_at) return d.action === "MOVE" ? { yes: "Move now", no: "Don't move" } : { yes: "Do it now", no: "Hold" };
   if (d.action === "MOVE") return { yes: "Move", no: "Not today" };
   if (d.action === "STAY") return { yes: scheduleNext(d) ? "Open it" : "Keep", no: "Not today" };
   if (d.action === "HOLD") return { yes: "Hold", no: "Don't" };
