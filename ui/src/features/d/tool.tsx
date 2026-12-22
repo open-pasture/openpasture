@@ -10,6 +10,7 @@ import { useStore } from "../../store";
 import { putFeature } from "../../store/d";
 import { Button, Input, Segmented } from "../../ui";
 import { NumberField } from "../../ui/NumberField";
+import { DrawHint } from "../../map/DrawHint";
 import { useDrawing, type ToolProps } from "../../map/tools";
 import { circle, endOfDay, HAZARD_RADIUS_M, localDate, modeFor, scopePaddock, spec, type Shape } from "./model";
 
@@ -28,7 +29,7 @@ export function toolFor(kind: FeatureKind): ComponentType<ToolProps> {
 function FeatureTool({ kind, map, draw, done }: ToolProps & { kind: FeatureKind }) {
   const s = spec(kind);
   const [shape, setShape] = useState<Shape>(s.shapes[0]);
-  const { drawn, geometry } = useDrawing(draw, modeFor(kind, shape));
+  const { drawn, geometry, corners } = useDrawing(draw, modeFor(kind, shape));
   const state = useStore((st) => st.state);
   const tz = state?.farm?.timezone ?? "UTC";
   const [name, setName] = useState("");
@@ -73,7 +74,7 @@ function FeatureTool({ kind, map, draw, done }: ToolProps & { kind: FeatureKind 
   if (!drawn)
     return (
       <>
-        <span className="toolhint">{s.label}</span>
+        <DrawHint label={s.label} kind={modeFor(kind, shape)} corners={corners} />
         {s.shapes.length > 1 && (
           <Segmented label="Shape" value={shape} onChange={setShape}
             options={s.shapes.map((v) => ({ value: v, label: v === "Point" ? "Point" : "Area" }))} />

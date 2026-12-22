@@ -3,7 +3,7 @@
 import { lazy } from "react";
 import { sidebars, views } from "../../registry";
 import { OutlineSidebar } from "../../shell/Outline";
-import { tools } from "../../map/tools";
+import { lazyTool, tools } from "../../map/tools";
 import "../../styles/hub-ui.css";
 
 // Map views pull in MapLibre and terra-draw; every view loads on demand.
@@ -23,9 +23,11 @@ sidebars.register({ id: "settings", Sidebar: OutlineSidebar });
 tools.register({
   id: "boundary", label: "Boundary", key: "b", group: "bar", order: 10, minRole: "manager",
   when: (c) => c.collars.length > 0,
-  Tool: lazy(() => import("../../map/tools/boundary").then((m) => ({ default: m.BoundaryTool }))),
+  mode: "boundary",
+  Tool: lazyTool(() => import("../../map/tools/boundary").then((m) => m.BoundaryTool)),
 });
 tools.register({
   id: "paddock", label: "Paddock", key: "p", group: "draw", order: 10, minRole: "manager",
-  Tool: lazy(() => import("../../map/tools/paddock").then((m) => ({ default: m.PaddockTool }))),
+  mode: "paddock",
+  Tool: lazyTool(() => import("../../map/tools/paddock").then((m) => m.PaddockTool)),
 });

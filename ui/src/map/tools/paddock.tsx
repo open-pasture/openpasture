@@ -3,12 +3,13 @@ import { api, type Paddock } from "../../api";
 import { store } from "../../store";
 import { Button, Input } from "../../ui";
 import { attempt } from "../../util";
+import { DrawHint } from "../DrawHint";
 import { current } from "../drawn";
 import { useDrawing, type ToolProps } from "../tools";
 
 // Draw a paddock, name it, save it. A refused save says why beside Save.
 export function PaddockTool({ draw, done }: ToolProps) {
-  const { drawn, geometry } = useDrawing(draw, "paddock");
+  const { drawn, geometry, corners } = useDrawing(draw, "paddock");
   const [name, setName] = useState(() => nextName(store.get().state?.paddocks ?? []));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
@@ -28,7 +29,7 @@ export function PaddockTool({ draw, done }: ToolProps) {
   if (!drawn)
     return (
       <>
-        <span className="toolhint">Paddock</span>
+        <DrawHint label="Paddock" kind="paddock" corners={corners} />
         <Button small kind="plain" onClick={done}>Cancel</Button>
       </>
     );

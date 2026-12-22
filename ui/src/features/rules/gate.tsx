@@ -53,7 +53,7 @@ function GateHold({ held, onSend, onCancel }: { held: Held; onSend?: () => Promi
         {confirmable(held) ? (
           <Button small kind="primary" disabled={busy} onClick={() => void send()}>Send anyway</Button>
         ) : (
-          <span className="mono dim">No boundary may take in a no-go zone.</span>
+          <span className="mono dim">{held.never.length ? "No boundary may take in a no-go zone." : held.error}</span>
         )}
         <Button small kind="plain" onClick={onCancel}>Back</Button>
         {err && <span className="mono err">{err}</span>}

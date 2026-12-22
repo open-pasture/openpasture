@@ -3,6 +3,7 @@
 // dates and drawing in model.ts load with the map.
 
 import type { FeatureGeometry, FeatureKind, MapFeature, Paddock } from "../../api";
+import type { DrawKind } from "../../map/draw";
 
 export type Shape = FeatureGeometry["type"];
 
@@ -30,6 +31,10 @@ export const KINDS: KindSpec[] = [
 ];
 
 export const spec = (k: FeatureKind): KindSpec => KINDS.find((s) => s.kind === k)!;
+
+// Which terra-draw mode draws (and reshapes) each shape: exclusions and no-go zones in red, other areas in fg.
+export const modeFor = (kind: FeatureKind, shape: Shape): DrawKind =>
+  shape === "Point" ? "point" : shape === "LineString" ? "line" : kind === "exclusion" || kind === "no_go" ? "exclusion" : "paddock";
 
 // Features whose paddock still exists (deleting a paddock deletes its features on the server).
 export function withPaddocks(list: MapFeature[], paddocks: Paddock[]): MapFeature[] {

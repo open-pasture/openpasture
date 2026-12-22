@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Menu } from "../ui";
 import { layers, mountOverlay, type LayerItem, type MapHost, type OverlayHandle } from "./overlays";
 
-// Bottom-left of the map: the layers that have data, each on or off. Nothing when none has.
-export function LayersMenu({ host, herdId }: { host: MapHost; herdId?: string }) {
+// Bottom-left of the map: the layers that have data, each on or off (no button when none has),
+// and beside it `note`, the map's own word ("Simulated").
+export function LayersMenu({ host, herdId, note }: { host: MapHost; herdId?: string; note?: ReactNode }) {
   const all = layers.use();
   const [on, setOn] = useState<string[]>([]);
   const mounted = useRef(new Map<string, OverlayHandle>());
@@ -32,16 +33,17 @@ export function LayersMenu({ host, herdId }: { host: MapHost; herdId?: string })
     mounted.current.clear();
   }, []);
 
-  if (!avail.length) return null;
+  if (!avail.length && !note) return null;
   const toggle = (l: LayerItem) => setOn((cur) => (cur.includes(l.id) ? cur.filter((x) => x !== l.id) : [...cur, l.id]));
   return (
-    <div className="layersmenu">
-      <Menu trigger={<span className="btn quiet sm">Layers</span>}
+    <div className="layersmenu maplow">
+      {avail.length > 0 && <Menu trigger={<span className="btn quiet sm">Layers</span>}
         items={avail.map((l) => ({
           label: <><i className={"dot" + (on.includes(l.id) ? " ok" : "")} />{l.label}</>,
           current: on.includes(l.id),
           onSelect: () => toggle(l),
-        }))} />
+        }))} />}
+      {note}
     </div>
   );
 }

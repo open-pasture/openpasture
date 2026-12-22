@@ -37,7 +37,7 @@ export function PresendCheck({ tool, geometry, herdId, opts }: ToolFooterProps) 
           if (!live) return;
           setResult(undefined);
           setError(e.message);
-          presend.set({});
+          presend.set({ error: e.message });
         },
       );
     }, DEBOUNCE_MS);

@@ -3,6 +3,7 @@ import {
   TerraDraw,
   TerraDrawFreehandMode,
   TerraDrawLineStringMode,
+  TerraDrawModeUndoRedo,
   TerraDrawPointMode,
   TerraDrawPolygonMode,
   TerraDrawRectangleMode,
@@ -14,7 +15,7 @@ import { C } from "./base";
 import { finishOnLongPress } from "../features/m/longpress";
 import { touchUI } from "../features/m/phone";
 
-export { current, currentGeometry, editPolygon, editShape, polygonOf, shapeError, type DrawGeometry } from "./drawn";
+export { corners, current, currentGeometry, editPolygon, editShape, polygonOf, shapeError, type DrawGeometry } from "./drawn";
 
 // Drawing modes. Polygons: "paddock" in fg, "boundary" in grass, "exclusion" in red,
 // "rect" a dragged rectangle. "point" and "line" for map features, "lasso" a freehand
@@ -48,6 +49,8 @@ export function createDraw(map: MLMap) {
   };
   const draw = new TerraDraw({
     adapter: new TerraDrawMapLibreGLAdapter({ map }),
+    // Takes back the last corner while drawing (Backspace or Ctrl+Z, see useDrawing).
+    undoRedo: { modeLevel: new TerraDrawModeUndoRedo() },
     modes: [
       new TerraDrawPolygonMode({ modeName: "paddock", pointerDistance, styles: polyStyles(C.fg) }),
       new TerraDrawPolygonMode({ modeName: "boundary", pointerDistance, styles: polyStyles(C.grass) }),

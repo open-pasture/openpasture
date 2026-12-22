@@ -1,0 +1,80 @@
+// The paddock sheet's main action: move the selected herd here, or fence it where it is. The
+// paddock's shape goes out the way a drawn boundary does (map/tools/boundary.tsx): the same
+// checks, warn distance and time, and the same safety gate. One question first.
+
+import { useEffect, useRef, useState } from "react";
+import { api, type Paddock } from "../../api";
+import { Sections, toolFooter, type ToolFooterProps } from "../../registry";
+import { ActionError } from "../../shell/ActionError";
+import { store, useStore } from "../../store";
+import { useAction } from "../../store/action";
+import { useDefaultWarn } from "../../store/h";
+import { Button } from "../../ui";
+import { useNow } from "../../util";
+import { presend } from "../f/state";
+import { useGate } from "../rules";
+import { moveOffer } from "./move";
+import { DEFAULT_WARN_M, SendOptions } from "./sendopts";
+import { atLabel } from "./when";
+import "./move.css";
+
+export function MoveHere({ paddock, herdId, onSent }: { paddock: Paddock; herdId?: string; onSent: () => void }) {
+  const state = useStore((s) => s.state)!;
+  const collars = useStore((s) => s.collars);
+  const boundary = useStore((s) => (herdId ? s.boundary[herdId] : undefined));
+  const up = useStore((s) => s.up);
+  const now = useNow(15_000);
+  const tz = state.farm?.timezone ?? "UTC";
+  const [asking, setAsking] = useState(false);
+  // Back from the question: the keyboard is on the button again.
+  const [back, setBack] = useState(false);
+  // The herd changed under the question: ask again for the one now selected.
+  useEffect(() => setAsking(false), [herdId]);
+
+  const offer = moveOffer({
+    paddock, paddocks: state.paddocks, herd: state.herds.find((h) => h.id === herdId), many: state.herds.length > 1,
+    collars, boundary, up, now, at: (ms) => atLabel(ms, tz, now),
+  });
+  if (!herdId || !offer) return null;
+  if (offer.k === "why") return <p className="mvwhy">{offer.text}</p>;
+  if (!asking) return <Button kind="primary" className="mvgo" autoFocus={back} onClick={() => setAsking(true)}>{offer.button}</Button>;
+  return <Confirm paddock={paddock} herdId={herdId} question={offer.question} yes={offer.yes} onSent={onSent} onBack={() => { setBack(true); setAsking(false); }} />;
+}
+
+function Confirm({ paddock, herdId, question, yes, onSent, onBack }: {
+  paddock: Paddock; herdId: string; question: string; yes: string; onSent: () => void; onBack: () => void;
+}) {
+  const [opts, setOpts] = useState<ToolFooterProps["opts"]>({});
+  // A herd in training mode gets its training warn when the send names none (H).
+  const defaultWarn = useDefaultWarn(herdId) ?? DEFAULT_WARN_M;
+  const geometry = paddock.geometry;
+  // The safety gate may hold it: its findings show here, to send anyway by name.
+  const gate = useGate();
+  const send = useAction(() => gate.run(async (confirm, confirm_token) => {
+    await api.sendBoundary(herdId, { geometry, ...opts, confirm, confirm_token });
+    onSent();
+    await store.refresh();
+  }));
+  // Nothing goes before the check has had its say (or couldn't be had: the server's gate still stands).
+  const checked = presend.use((p) => !!p.result || !!p.error);
+  const never = presend.use((p) => !!p.result?.gate?.never.length);
+
+  // The keyboard goes to the question, not to Move: pressing Enter twice sends nothing.
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => box.current?.focus(), []);
+
+  return (
+    <div className="mvask" role="group" aria-label={question} tabIndex={-1} ref={box}>
+      <p className="mvq">{question}</p>
+      <div className="mvopts"><SendOptions opts={opts} onChange={setOpts} defaultWarn={defaultWarn} /></div>
+      <Sections of={toolFooter} props={{ tool: "boundary" as const, geometry, herdId, opts }} />
+      {gate.held ? gate.panel : (
+        <div className="acts mvacts">
+          <Button kind="primary" disabled={send.busy || !checked || never} onClick={() => void send.run()}>{checked ? yes : "Checking"}</Button>
+          <Button kind="plain" disabled={send.busy} onClick={onBack}>Not now</Button>
+        </div>
+      )}
+      <ActionError action={send} />
+    </div>
+  );
+}

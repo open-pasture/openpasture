@@ -10,7 +10,9 @@ import { NumberField } from "../../ui/NumberField";
 import { useUnits } from "../../units";
 import { centroid } from "../../geo";
 import { C, fc, setData } from "../../map/base";
+import { drawHint } from "../../map/hint";
 import { ToolFooter, type ToolProps } from "../../map/tools";
+import { useTouchUI } from "../m/phone";
 import { useGate } from "../rules";
 import { bearing, facts, handleAt, labelAt, lengthwise, snap, tetherFrom } from "./strips";
 
@@ -25,6 +27,7 @@ export function StripTool({ map, herdId, ctx, done }: ToolProps) {
   const herd = state.herds.find((h) => h.id === herdId);
   const collarCount = useStore((s) => s.collars.filter((c) => c.herd_id === herdId).length);
   const u = useUnits();
+  const touch = useTouchUI();
   const [req] = useState(() => peek("open"));
   useEffect(() => taken("open"), []);
   const paddock = state.paddocks.find((p) => p.id === (req?.paddockId ?? herd?.paddock_id));
@@ -104,7 +107,7 @@ export function StripTool({ map, herdId, ctx, done }: ToolProps) {
   if (!paddock)
     return (
       <>
-        <span className="toolhint">Strip</span>
+        <span className="toolhint">Strip: put the herd in a paddock first</span>
         <Button small kind="plain" onClick={done}>Cancel</Button>
       </>
     );
@@ -165,6 +168,7 @@ export function StripTool({ map, herdId, ctx, done }: ToolProps) {
       </form>
       <div className="cfoot">
         {(error || strip) && <p className={"mono " + (error ? "err" : "cfacts")}>{error ?? facts(u, strip!, preview!.head)}</p>}
+        {strip && preview!.strips.length > 1 && <p className="mono dim drawnote">{drawHint("strip", 0, touch)}</p>}
         {gate.panel}
         {herdId && preview && (
           <ToolFooter tool="strip" geometry={strip?.geometry} strips={preview.strips.map((s) => s.geometry)} layoutId={layout?.id} herdId={herdId} opts={{}} />

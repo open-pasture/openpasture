@@ -7,13 +7,14 @@ import { useDefaultWarn } from "../../store/h";
 import { Button } from "../../ui";
 import { attempt } from "../../util";
 import { useGate } from "../../features/rules";
+import { DrawHint } from "../DrawHint";
 import { current } from "../drawn";
 import { ToolFooter, useDrawing, type ToolProps } from "../tools";
 
 // Draw a boundary and send it to the herd's collars. The server sweeps the active
 // boundary toward it; toolFooter sections (checks, schedules) show under the form.
 export function BoundaryTool({ map, draw, herdId, ctx, done }: ToolProps) {
-  const { drawn, geometry } = useDrawing(draw, "boundary");
+  const { drawn, geometry, corners } = useDrawing(draw, "boundary");
   // warn_m and effective_at, when set, go with the boundary and to the footer.
   const [opts, setOpts] = useState<ToolFooterProps["opts"]>({});
   const [busy, setBusy] = useState(false);
@@ -40,7 +41,7 @@ export function BoundaryTool({ map, draw, herdId, ctx, done }: ToolProps) {
   if (!drawn)
     return (
       <>
-        <span className="toolhint">Boundary</span>
+        <DrawHint label="Boundary" kind="boundary" corners={corners} />
         <Button small kind="plain" onClick={done}>Cancel</Button>
       </>
     );

@@ -7,7 +7,8 @@ import type { OverlayCtx } from "../../map/overlays";
 import { createSlice } from "../../store/slice";
 import { causeOf, collarsOf } from "./model";
 
-export const presend = createSlice<{ result?: CheckResult }>({});
+// `error` when the check couldn't be had: a sender that waits for it stops waiting.
+export const presend = createSlice<{ result?: CheckResult; error?: string }>({});
 
 let map: OverlayCtx | null = null;
 let clear: ReturnType<typeof setTimeout> | undefined;

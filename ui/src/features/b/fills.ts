@@ -3,7 +3,7 @@
 
 import type { Marker } from "maplibre-gl";
 import type { PaddockLayer } from "../../api/b";
-import { interiorPoint } from "../../geo";
+import { labelPoint, UNDER_NAME_DY } from "../../map/label";
 import type { OverlayCtx, OverlayHandle } from "../../map/overlays";
 import { store } from "../../store";
 import { layerData } from "../../store/b";
@@ -69,7 +69,7 @@ export function mountFill(ctx: OverlayCtx, kind: LayerKind): OverlayHandle {
   });
 
   function draw() {
-    const offset: [number, number] = [0, 9 + 14 * Math.max(0, on.indexOf(kind))];
+    const offset: [number, number] = [0, UNDER_NAME_DY + 14 * Math.max(0, on.indexOf(kind))];
     const rows = layerData.get()?.paddocks ?? [];
     const paddocks = store.get().state?.paddocks ?? [];
     const byId = new Map(rows.map((r) => [r.paddock_id, r]));
@@ -86,7 +86,7 @@ export function mountFill(ctx: OverlayCtx, kind: LayerKind): OverlayHandle {
         if (f) features.push({ type: "Feature", properties: { c: f.color, o: f.opacity }, geometry: p.geometry });
       }
       const text = LABEL[kind](r);
-      if (text) labels.set(p.id, { at: interiorPoint(p.geometry), text });
+      if (text) labels.set(p.id, { at: labelPoint(p.geometry), text });
     }
     (map.getSource(src) as { setData(d: GeoJSON.FeatureCollection): void } | undefined)?.setData({ type: "FeatureCollection", features });
     if (!MarkerClass) return;

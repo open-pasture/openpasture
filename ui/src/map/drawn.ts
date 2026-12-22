@@ -37,6 +37,19 @@ export function current(draw: Draw): Polygon | undefined {
   return polygonOf(drawn(draw).find((x) => x.geometry.type === "Polygon"));
 }
 
+// How many corners (or a line's points) are placed so far, not counting the one under the pointer.
+export function corners(draw: Draw): number {
+  const f = drawn(draw)[0];
+  if (!f || f.geometry.type === "Point") return f ? 1 : 0;
+  if (f.geometry.type === "LineString") return f.geometry.coordinates.length - (f.properties.currentlyDrawing ? 1 : 0);
+  return (f.properties.committedCoordinateCount as number | undefined) ?? f.geometry.coordinates[0].length - 1;
+}
+
+// A shape already finished in `mode`: one drawn before its tool was there to hear it.
+export function finished(draw: Draw, mode: DrawKind): string | number | undefined {
+  return drawn(draw).find((f) => f.properties.mode === mode && !f.properties.currentlyDrawing)?.id;
+}
+
 export function currentGeometry(draw: Draw): DrawGeometry | undefined {
   const f = drawn(draw).find((x) => ["Point", "LineString", "Polygon"].includes(x.geometry.type));
   return f?.geometry.type === "Polygon" ? polygonOf(f) : (f?.geometry as DrawGeometry | undefined);
