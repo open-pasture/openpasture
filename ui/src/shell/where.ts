@@ -122,3 +122,11 @@ export function whereabouts(herd: Herd, paddocks: readonly Paddock[], b: Boundar
   // Every animal is in the paddock the move ends in, and it never left another: a move within it.
   return holding(new Set(to)).length ? { here: to, to: [], open: [], known: true } : { here: [], to, open: [], known: true };
 }
+
+// A paddock's status in a word or two, given where every herd is.
+export function paddockWord(p: Pick<Paddock, "id" | "status">, herds: readonly Whereabouts[]): string {
+  if (herds.some((w) => w.here.includes(p.id) && !w.to.length)) return "grazing";
+  if (herds.some((w) => w.here.includes(p.id))) return "herd leaving";
+  if (herds.some((w) => w.to.includes(p.id))) return "herd on its way";
+  return p.status === "grazing" ? "no herd here" : p.status;
+}

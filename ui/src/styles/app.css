@@ -55,8 +55,6 @@
 .dec .clock{font-family:var(--mono);font-size:28px;letter-spacing:-.03em;line-height:1;margin:0 0 16px;font-variant-numeric:tabular-nums}
 .acts{display:flex;gap:6px;align-items:center}
 /* a running move: where to, metres left, stragglers, Stop */
-.dec .call.sweep{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
-.dec .call.sweep span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dec .rem{font-size:var(--fs-lg);font-weight:400;letter-spacing:-.02em;color:var(--grass);font-variant-numeric:tabular-nums;flex:none}
 .dec .behind{font-size:var(--fs-sm);line-height:20px;padding:6px 8px;margin-left:-8px;border-radius:7px;color:var(--warn);font-variant-numeric:tabular-nums}
 .dec .behind:hover,.dec .behind:focus-visible{background:var(--hover);outline:none}
@@ -108,36 +106,11 @@
 .sim{font-style:normal;font-size:var(--fs-xs);color:var(--fg3);margin-left:6px;letter-spacing:.02em}
 .bsim{color:var(--fg2)}
 .mapsim{position:absolute;left:12px;bottom:8px;margin:0;padding:1px 7px;z-index:2;pointer-events:none}
-.first[data-step=paddock] .veil,.first[data-step=herd] .veil{opacity:.5}
 .corner{position:absolute;top:16px;left:18px;display:flex;align-items:center;gap:14px;z-index:2}
 .dots{display:flex;gap:4px}
 .dots i{width:5px;height:5px;background:var(--line2)}
 .dots i.done{background:var(--fg3)}
 .dots i.on{background:var(--grass)}
-.q{position:absolute;left:50%;transform:translateX(-50%);z-index:2;display:flex;gap:8px;align-items:center;animation:fade .3s both}
-.q.center{top:42%;width:min(440px,90vw)}
-.q.top{top:16px;width:min(380px,70vw)}
-.q.top .input{background:var(--glass2);height:40px;border-radius:var(--r-lg);backdrop-filter:blur(20px) saturate(1.4);-webkit-backdrop-filter:blur(20px) saturate(1.4);font-size:var(--fs-md)}
-.q.center .go{height:44px;width:44px;border-radius:10px}
-.q.center .go.start{width:auto;padding:0 18px;font-size:var(--fs-md);font-weight:600}
-.q.center{padding:6px;border-radius:16px;background:var(--glass2);backdrop-filter:blur(20px) saturate(1.4);-webkit-backdrop-filter:blur(20px) saturate(1.4);border:1px solid rgba(255,255,255,.09);box-shadow:var(--shadow-pop)}
-.q.center .input.big{border:0;background:transparent;box-shadow:none;height:44px;padding:0 12px}
-.q.center .input.big:focus{box-shadow:none}
-.q .input{box-shadow:var(--shadow)}
-.q.bottom{bottom:40px}
-.q .row{display:flex;gap:8px;align-items:center}
-.q .ask{font-size:var(--fs-lg);font-weight:550;letter-spacing:-.015em;padding:9px 16px;border-radius:var(--r-lg);box-shadow:var(--shadow);background:var(--glass);backdrop-filter:blur(14px) saturate(1.3);-webkit-backdrop-filter:blur(14px) saturate(1.3);border:1px solid var(--line2)}
-.q.bottom .input{background:var(--glass);width:220px}
-.q.herd{display:flex;gap:8px;align-items:center}
-.q.herd .input{width:200px;background:var(--glass)}
-.q.herd .input.count{width:64px;text-align:right}
-.q.herd .seg{background:var(--glass);backdrop-filter:blur(14px) saturate(1.3);-webkit-backdrop-filter:blur(14px) saturate(1.3)}
-.first .err{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);font-size:var(--fs-sm)}
-.pin{width:12px;height:18px;background:
-  linear-gradient(var(--blaze),var(--blaze)) 3px 3px/6px 6px no-repeat,
-  linear-gradient(var(--fg),var(--fg)) 0 0/12px 12px no-repeat,
-  linear-gradient(var(--fg),var(--fg)) 4px 12px/4px 6px no-repeat;
-  image-rendering:pixelated}
 .maplibregl-marker{will-change:transform}
 
 /* ---- data ---- */
@@ -182,7 +155,6 @@ input[type=range]::-moz-range-thumb{width:9px;height:9px;background:var(--grass)
 .settings{height:100%;overflow:auto;padding:24px 16px 64px}
 .srow{display:grid;grid-template-columns:140px 1fr;gap:24px;max-width:760px;margin:0 auto;padding:24px 0;border-bottom:1px solid var(--line)}
 .srow:last-child{border-bottom:0}
-.srow h2{font-size:var(--fs-md);font-weight:500;padding-top:6px}
 .srow .line{display:flex;align-items:center;gap:8px}
 .srow .line .mono{font-size:var(--fs-sm)}
 .brains li>button{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:8px 12px;border-radius:9px;color:var(--fg2);font-size:var(--fs-md)}
@@ -210,7 +182,6 @@ input[type=range]::-moz-range-thumb{width:9px;height:9px;background:var(--grass)
 .addcollar.row .input{flex:1;width:auto}
 .addcollar.row .err{flex-basis:100%}
 .srow input[type=time]{width:140px}
-.q.herd .seg button{padding-top:6px;padding-bottom:6px;line-height:20px}
 /* Settings, Server: what it really listens on, and the collar address check. */
 .saddr{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:var(--fs-sm)}
 .caddr{display:grid;gap:8px}

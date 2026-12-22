@@ -10,6 +10,7 @@ const shape = rect([-96.48, 38.59], 200, 200);
 const p1: Paddock = { id: "p1", name: "P1", geometry: shape, area_ha: 4, status: "grazing", created_at: "" };
 const collar = (id: string, extra: Partial<Collar> = {}): Collar => ({ id, name: id, herd_id: "h", state: "inside", last_seen: ago(20_000), ...extra });
 const four = ["c1", "c2", "c3", "c4"].map((id) => collar(id));
+const fixedAt = (...min: number[]) => min.map((m, i) => collar(`c${i + 1}`, { last_fix: { at: ago(m * MIN) } as Collar["last_fix"] }));
 const bnd = (extra: Partial<Boundary> = {}): Boundary => ({ id: "b", herd_id: "h", version: 3, geometry: shape, warn_m: 5, hysteresis_m: 2, decision_id: "d", created_at: ago(MIN), ...extra });
 const applied = (...ids: string[]) => ids.map((collar_id) => ({ collar_id, version: 3, status: "applied" as const, at: ago(MIN) }));
 const all = applied("c1", "c2", "c3", "c4");
@@ -63,7 +64,9 @@ test("silent, moving and deciding come before what is held; most of the herd out
   expect(state({ alerts: [silent] })).toEqual({ k: "silent" });
   expect(state({ collars: four.map((c) => ({ ...c, last_seen: ago(90 * MIN) })) })).toEqual({ k: "silent" });
   expect(state({ boundary: { active: bnd(), acks: [], move: move() } })).toEqual({ k: "moving", at: undefined, begun: true, paused: false });
-  expect(state({ boundary: { acks: [], move: move({ step: 0 }) }, collars: four.map((c, i) => (i < 2 ? { ...c, last_seen: ago(15 * MIN) } : c)) })).toMatchObject({ begun: false, paused: true });
+  expect(state({ boundary: { acks: [], move: move({ step: 0 }) }, collars: fixedAt(15, 15, 0, 0) })).toMatchObject({ begun: false, paused: true });
+  // Positions count, not reports, and a collar the move already left behind doesn't hold it up.
+  expect(state({ boundary: { acks: [], move: move({ stragglers: ["c1", "c2"] }) }, collars: fixedAt(15, 15, 0, 0) })).toMatchObject({ paused: false });
   expect(state({ decisions: [{ status: "running", herd_id: "h" } as Decision] })).toEqual({ k: "deciding" });
   expect(state({ decisions: [{ status: "running", herd_id: "other" } as Decision] }).k).toBe("holding");
   expect(state({ collars: four.map((c, i) => (i ? { ...c, state: "outside" as const } : c)) })).toEqual({ k: "outside", n: 3 });
@@ -99,4 +102,12 @@ test("an animal that is out without being brought back, or can't be heard, isn't
 
 test("no calm line where the pilot itself says what is wrong or comes next", () => {
   for (const s of [{ k: "checking" }, { k: "no-collars" }, { k: "unfenced", n: 1 }, { k: "silent" }, { ...moving, paused: true }] as PilotState[]) expect(calm(s)).toBeUndefined();
+});
+
+test("every animal out on its own boundary is outside, not held", () => {
+  for (const cs of [four.slice(0, 1), four]) {
+    const s = state({ collars: cs, boundary: { active: bnd(), acks: all, escapes: cs.map((c) => escape(c.id)) } });
+    expect(s).toEqual({ k: "outside", n: cs.length });
+    expect(toneOf(s)).toBe("warn");
+  }
 });

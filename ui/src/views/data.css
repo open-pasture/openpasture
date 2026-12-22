@@ -1,14 +1,14 @@
 /* Data: each part under its label, with a line about it when it needs one. */
 [data-outline].dsec{scroll-margin-top:53px}
 .dsec>h2{font-size:15px;font-weight:600;letter-spacing:-.01em}
-.dabout{padding:0 16px 8px;font-size:13px;line-height:19px;color:var(--fg2);max-width:76ch;text-wrap:pretty}
+.dabout{padding:0 16px 8px;font-size:var(--fs-sm);line-height:19px;color:var(--fg2);max-width:76ch;text-wrap:pretty}
 .pasture .dabout{padding:6px 16px 8px}
 /* The replay hides itself when it has nothing: its label goes too. */
 .dsec:has(>.dsec-body>[hidden]:only-child){display:none}
 /* The parts draw no line of their own under the block's. */
 .dsec .charts,.dsec .replay,.dsec .pasture{border-bottom:0}
 .dsec .replay{margin-top:4px;border-top:1px solid var(--line)}
-.charts figcaption span{font-family:var(--sans);font-size:13px;color:var(--fg2)}
+.charts figcaption span{font-family:var(--sans);font-size:var(--fs-sm);color:var(--fg2)}
 .menu .dformat{margin-left:auto;padding-left:16px}
 @media (max-width:759px){
   .data .pasture .tbl th,.data .pasture .tbl td{padding-right:18px}

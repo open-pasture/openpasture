@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { rect } from "../geo";
 import type { Boundary, BoundaryStatus, Collar, Decision, Herd, LonLat, Move, Paddock } from "../api";
-import { movesAt, placeWords, spans, whereabouts } from "./where";
+import { movesAt, placeWords, spans, whereabouts, paddockWord, type Whereabouts } from "./where";
 
 // P1 with P2 on its north side, 200 m each, and P3 off to the east.
 const at: LonLat = [-96.48, 38.59];
@@ -100,4 +100,13 @@ test("a move sent for later starts when its first step does", () => {
   expect(movesAt(b, now + 7200_000)).toBeUndefined();
   expect(movesAt({ ...b, move: move({ decision_id: "other" }) }, now)).toBeUndefined();
   expect(movesAt(sweep(), now)).toBeUndefined();
+});
+
+test("a paddock's word follows the animals, not the send", () => {
+  const w = (o: Partial<Whereabouts>): Whereabouts => ({ here: [], to: [], open: [], known: true, ...o });
+  const moving = [w({ here: ["p1"], to: ["p2"] })];
+  expect(paddockWord({ id: "p1", status: "resting" }, moving)).toBe("herd leaving");
+  expect(paddockWord({ id: "p2", status: "grazing" }, moving)).toBe("herd on its way");
+  expect(paddockWord({ id: "p2", status: "grazing" }, [w({ here: ["p2"] })])).toBe("grazing");
+  expect(paddockWord({ id: "p3", status: "resting" }, moving)).toBe("resting");
 });

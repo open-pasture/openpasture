@@ -38,6 +38,7 @@ function HerdTable({ select }: { select: string[] }) {
   const animals = useStore((s) => s.animals);
   const collars = useStore((s) => s.collars);
   const now = useNow(5000);
+  const bounded = useStore((s) => !!(herdId && s.boundary[herdId]?.active));
   const canEdit = useCan("manager");
   const canSelect = useCan("hand");
   const extra = herdColumns.use();
@@ -79,6 +80,7 @@ function HerdTable({ select }: { select: string[] }) {
     const picked = pickRows(rows, ids);
     setSel(picked);
     setFirst(picked);
+    setQ(""); // an old filter must not hide what was handed over
     history.replaceState(null, "", "#/herd");
   }, [rows, collars, herdId]);
   const listed = useMemo(() => (first?.size ? pickedFirst(rows, first) : rows), [rows, first]);
@@ -108,9 +110,9 @@ function HerdTable({ select }: { select: string[] }) {
       return core.sort((a, b) => a.order - b.order);
     }
     core.push(
-      { id: "status", order: 30, label: "status", width: phone ? 130 : 200, sort: by((r) => statusOrder(r.collar, now)), cell: (r) => {
+      { id: "status", order: 30, label: "status", width: phone ? 130 : 240, sort: by((r) => statusOrder(r.collar, now)), cell: (r) => {
         const { is, old } = standing(r.collar, now);
-        return <span className="hstat" data-is={is} data-old={old || undefined}>{statusWord(r.collar, now)}{r.collar?.simulated && <i className="sim">{SIMULATED}</i>}</span>;
+        return <span className="hstat" data-is={is} data-old={old || undefined}>{statusWord(r.collar, now, bounded)}{r.collar?.simulated && <i className="sim">{SIMULATED}</i>}</span>;
       } },
       { id: "seen", order: 40, label: "last heard", width: phone ? 92 : 100, sort: by((r) => (r.collar?.last_seen ? -Date.parse(r.collar.last_seen) : undefined)), cell: (r) => (r.collar?.last_seen ? `${age(r.collar.last_seen, now)} ago` : r.collar && <span className="dim">not yet</span>) },
       { id: "battery", order: 50, label: "battery", width: phone ? 66 : 80, sort: by((r) => r.collar?.battery), cell: (r) => (

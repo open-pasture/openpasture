@@ -28,7 +28,7 @@
 .setup .acts{display:flex;align-items:center;gap:8px;min-height:44px}
 .setup .gap{flex:1}
 .setup .area{font-size:15px;color:var(--fg);padding-left:6px;white-space:nowrap}
-.why{font-size:14px;line-height:1.4;color:var(--warn)}
+.setup .why,.signin .why{font-size:14px;line-height:1.4;color:var(--warn)}
 
 /* What "Put the farm here" uses: the tip of the pin, in a box a fingertip can hold. */
 .farmpin{width:44px;height:48px;cursor:grab;filter:drop-shadow(0 0 1px var(--ink)) drop-shadow(0 2px 4px rgba(0,0,0,.8));background:

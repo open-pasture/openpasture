@@ -4,6 +4,7 @@ import { areaHa, inside, interiorPoint } from "../geo";
 import { guarded, HERD_PANEL, herdMenu, herdPanel, interleave, sectionNodes, useSections } from "../registry";
 import { behindOf, collarLabels, outOf, store, useStore } from "../store";
 import { useCan } from "../store/me";
+import { decisionAnswers, decisionAsk } from "../shell/asks";
 import { PilotStatus } from "../shell/Desk";
 import { ackLine } from "../store/boundary";
 import { ackWords } from "./ack";
@@ -76,18 +77,9 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
   const behindSet = new Set([...behind, ...out.map((e) => e.collar_id)]);
   // Where the move goes: the paddock the target mostly covers, if any.
   const moveTo = move && targetPaddock(move.target, state.paddocks);
-  // S: a call about a strip schedule names the next strip; N holds today's strip.
-  const onSchedule = (d: Decision) => {
-    const sc = (d.inputs as { schedule?: { status?: string; next?: { strip: number; of: number; opens: string } } } | undefined)?.schedule;
-    return sc?.status === "active" ? sc.next : undefined;
-  };
-  const sentence = (d: Decision) =>
-    d.action === "MOVE" ? `Move to ${pad(d.to_paddock_id) ?? "the new boundary"}.`
-      : d.action === "STAY" && onSchedule(d) ? `Strip ${onSchedule(d)!.strip} of ${onSchedule(d)!.of} opens ${onSchedule(d)!.opens}.`
-        : d.action === "STAY" ? `Stay in ${pad(herd.paddock_id) ?? "place"}.`
-          : d.action === "HOLD" ? "Hold today's strip."
-            : d.need ?? "Needs more information.";
-  const keeps = !!live && live.action === "STAY" && !!onSchedule(live);
+  // The question and its answers, in the desktop's words.
+  const sentence = (d: Decision) => decisionAsk(d, herd.name, pad, herd.paddock_id);
+  const answers = live && decisionAnswers(live);
 
   const act = async (f: () => Promise<unknown>) => {
     setBusy(true);
@@ -160,7 +152,7 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
             }}>
               <Input className="sm" value={reply} onChange={(e) => setReply(e.target.value)} placeholder="Reply" aria-label="Reply" disabled={busy} />
               <div className="acts">
-                <Button small kind="plain" disabled={busy} onClick={() => act(() => api.respond(live.id, { action: "reject" }))}>Dismiss</Button>
+                <Button small kind="plain" disabled={busy} onClick={() => act(() => api.respond(live.id, { action: "reject" }))}>{answers!.no}</Button>
                 <Button small kind="primary" type="submit" disabled={busy || !reply.trim()}>Send</Button>
               </div>
             </form>}
@@ -173,10 +165,10 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
             {live.apply_at && <p className="clock">{clock(Date.parse(live.apply_at) - now)}</p>}
             <Held inputs={live.inputs} />
             {manage && <div className="acts">
-              <Button small kind="plain" disabled={busy} onClick={() => act(() => api.respond(live.id, { action: "reject" }))}>{keeps ? "Hold" : "Reject"}</Button>
+              <Button small kind="plain" disabled={busy} onClick={() => act(() => api.respond(live.id, { action: "reject" }))}>{answers!.no}</Button>
               {live.geometry && <Button small disabled={busy || changing} onClick={onChange}>Change</Button>}
               <Button small kind="primary" disabled={busy} onClick={() => act(() => gate.run(async (confirm, confirm_token) => void (await api.respond(live.id, { action: "approve", confirm, confirm_token }))))}>
-                {live.apply_at ? "Send now" : keeps ? "Keep" : "Approve"}
+                {answers!.yes}
               </Button>
             </div>}
             {gate.panel}

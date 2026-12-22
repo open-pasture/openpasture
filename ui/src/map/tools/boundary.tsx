@@ -26,7 +26,7 @@ export function BoundaryTool({ map, draw, herdId, ctx, done }: ToolProps) {
   const defaultWarn = useDefaultWarn(herdId) ?? DEFAULT_WARN_M;
   useWarnBand(map, ctx, drawn ? polygon : undefined, opts.warn_m ?? defaultWarn);
   // The safety gate may hold it: its findings show under Send, to send anyway by name.
-  const gate = useGate();
+  const gate = useGate(JSON.stringify([herdId, polygon, opts]));
 
   const send = () => {
     const g = current(draw);

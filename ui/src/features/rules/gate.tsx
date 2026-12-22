@@ -3,24 +3,30 @@
 // here, each flying to its place on the map, where the pre-send check draws them, and the
 // farmer may send it anyway, naming each one. A no-go zone can't be sent into by anyone.
 
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { flyToCause } from "../f/state";
 import { Button } from "../../ui";
 import { confirmable, heldBy, type Held } from "./model";
 
 // `run(send)`: send with nothing confirmed; if the gate holds it, `panel` shows why and
 // sends again confirming what it found, with the gate's token for what the farmer saw,
-// when they say so.
-export function useGate(): { run: (send: (confirm: string[], token?: string) => Promise<void>) => Promise<void>; panel: ReactNode; held?: Held } {
+// when they say so. `sends` is what the send would carry (its shape, time, warn): when it changes,
+// a hold on the old one is dropped, so "Send anyway" can never send what is no longer on screen.
+export function useGate(sends = ""): { run: (send: (confirm: string[], token?: string) => Promise<void>) => Promise<void>; panel: ReactNode; held?: Held } {
   const [held, setHeld] = useState<Held>();
   const [again, setAgain] = useState<() => Promise<void>>();
+  const current = useRef(sends);
+  current.current = sends;
+  useEffect(() => setHeld(undefined), [sends]);
   const run = useCallback(async (send: (confirm: string[], token?: string) => Promise<void>) => {
     setHeld(undefined);
+    const mine = current.current;
     try {
       await send([]);
     } catch (e) {
       const h = heldBy(e);
       if (!h) throw e;
+      if (mine !== current.current) return; // changed while it was asked: press again
       setHeld(h);
       setAgain(() => () => send(h.confirm, h.token).then(() => setHeld(undefined)));
       if (h.findings[0]) flyToCause(h.findings[0]);

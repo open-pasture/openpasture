@@ -40,7 +40,7 @@ export function mountRail(ctx: OverlayCtx): OverlayHandle {
   root.render(<Rail map={map} />);
   return {
     destroy() {
-      root.unmount();
+      setTimeout(() => root.unmount(), 0); // not while React is drawing
       el.remove();
       try {
         for (const id of LAYERS) if (map.getLayer(id)) map.removeLayer(id);

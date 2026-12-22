@@ -3,11 +3,14 @@ import { ApiError, type Farm, type Paddock, type Polygon } from "../api";
 import { cantBeToken, closerZoom, farFrom, escapeDoes, findPlace, firstStep, headCount, PIN_ZOOM, placeHint, stepBefore, tokenError } from "./setup";
 
 describe("where setup is", () => {
-  const farm = {} as Farm;
+  const farm = { center: [-96.535, 38.375] } as Farm;
+  const paddock = { geometry: { type: "Polygon", coordinates: [[[-96.54, 38.37], [-96.53, 38.37], [-96.53, 38.38], [-96.54, 38.38], [-96.54, 38.37]]] } } as Paddock;
   test("a load picks up at the first thing missing", () => {
     expect(firstStep({ farm: null, paddocks: [] })).toBe("name");
     expect(firstStep({ farm, paddocks: [] })).toBe("paddock");
-    expect(firstStep({ farm, paddocks: [{} as Paddock] })).toBe("herd");
+    expect(firstStep({ farm, paddocks: [paddock] })).toBe("herd");
+    // Moved a long way off, and the new outline never saved.
+    expect(firstStep({ farm: { center: [-98, 40] } as Farm, paddocks: [paddock] })).toBe("paddock");
   });
   test("back, and what Escape does", () => {
     expect(stepBefore("name")).toBeUndefined();

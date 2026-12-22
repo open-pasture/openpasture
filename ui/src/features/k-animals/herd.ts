@@ -61,9 +61,12 @@ const STATUS: Record<Standing, string> = {
   outside: "outside", near: "near the edge", silent: "no position yet", unchecked: "no boundary", inside: "inside", parked: "parked", none: "no collar",
 };
 export const statusOrder = (c: Collar | undefined, now: number) => Object.keys(STATUS).indexOf(standing(c, now).is);
-export function statusWord(c: Collar | undefined, now: number): string {
+// `bounded`: whether its herd has a boundary now.
+export function statusWord(c: Collar | undefined, now: number, bounded: boolean): string {
   const { is, old } = standing(c, now);
   if (is === "parked" && c!.parked_reason) return `parked, ${c!.parked_reason}`;
+  // A new boundary went out and no position has come since: not known yet, not "no boundary".
+  if (is === "unchecked" && bounded) return old ? "no recent position" : "waiting for a position";
   return old && is !== "unchecked" ? `was ${STATUS[is]}` : STATUS[is];
 }
 

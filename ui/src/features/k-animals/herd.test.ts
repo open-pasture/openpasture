@@ -202,7 +202,7 @@ describe("where an animal is", () => {
   test("an old position says where it was, not where it is", () => {
     const c = on({ last_fix: at(61) });
     expect(whereWords(c, now, here)).toBe("Was inside the boundary, in Creek");
-    expect(statusWord(c, now)).toBe("was inside");
+    expect(statusWord(c, now, true)).toBe("was inside");
     expect(standing(c, now)).toEqual({ is: "inside", old: true });
   });
   test("with nothing to check it against, only the place", () => {
@@ -214,7 +214,7 @@ describe("where an animal is", () => {
   test("no collar, a parked one and a silent one", () => {
     expect(whereWords(undefined, now, here)).toBe("Not wearing a collar");
     expect(whereWords(on({ parked_at: at(5)!.at, parked_reason: "charging" }), now, here)).toBe("Collar parked: charging");
-    expect(statusWord(on({ parked_at: at(5)!.at, parked_reason: "charging" }), now)).toBe("parked, charging");
+    expect(statusWord(on({ parked_at: at(5)!.at, parked_reason: "charging" }), now, true)).toBe("parked, charging");
     expect(whereWords(on({ last_fix: undefined, last_seen: undefined }), now, here)).toBe("Not heard from yet");
     expect(whereWords(on({ last_fix: undefined }), now, here)).toBe("Heard from, but no position yet");
   });

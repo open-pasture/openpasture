@@ -9,7 +9,10 @@ export const STEP_NAME: Record<Step, string> = { name: "Name", place: "Place", p
 
 // Where setup picks up on a load: the first thing the server doesn't have yet.
 export function firstStep(s: Pick<AppState, "farm" | "paddocks">): Step {
-  return !s.farm ? "name" : !s.paddocks.length ? "paddock" : "herd";
+  if (!s.farm) return "name";
+  // The farm was moved away from its only paddock, and the new outline never saved.
+  const lost = s.paddocks.length === 1 && farFrom(s.farm.center, s.paddocks[0].geometry);
+  return !s.paddocks.length || lost ? "paddock" : "herd";
 }
 
 export const stepBefore = (s: Step): Step | undefined => STEPS[STEPS.indexOf(s) - 1];

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { Boundary, BoundaryStatus, Herd, Move, Paddock, Polygon } from "../../api";
+import type { Boundary, BoundaryStatus, Collar, Herd, Move, Paddock, Polygon } from "../../api";
 import { rect } from "../../geo";
 import { covers, moveOffer, type MoveFacts } from "./move";
 
@@ -11,9 +11,10 @@ const p1 = pad("p1", g1), p2 = pad("p2", g2);
 const herd: Herd = { id: "h", name: "Herd 1", species: "cattle", count: 6, paddock_id: "p1", autonomy: "propose", timer_minutes: 60, created_at: iso(NOW) };
 const bound = (geometry: Polygon, effective_at?: string): Boundary => ({ id: "b", herd_id: "h", version: 1, geometry, warn_m: 5, hysteresis_m: 1, effective_at, decision_id: "d", created_at: iso(NOW) });
 const moving = (target: Polygon, step = 1): Move => ({ id: "m", herd_id: "h", decision_id: "d", target, status: "sweeping", step, remaining_m: 10, stragglers: [], started_at: iso(NOW), updated_at: iso(NOW) });
+const worn = (o: Partial<Collar> = {}): Collar => ({ id: "c", name: "c", herd_id: "h", state: "inside", ...o });
 const status = (b: Partial<BoundaryStatus>): BoundaryStatus => ({ acks: [], ...b });
 const facts = (o: Partial<MoveFacts> = {}): MoveFacts => ({
-  paddock: p2, paddocks: [p1, p2], herd, many: false, collars: [{ herd_id: "h" }], boundary: status({ active: bound(g1) }), up: true, now: NOW, at: () => "07:00", ...o,
+  paddock: p2, paddocks: [p1, p2], herd, many: false, collars: [worn()], collarsRead: true, boundary: status({ active: bound(g1) }), up: true, now: NOW, at: () => "07:00", ...o,
 });
 const why = (o: Partial<MoveFacts>) => {
   const m = moveOffer(facts(o));
@@ -38,8 +39,9 @@ test("a herd held in part of the paddock can have all of it", () => {
 test("says why there is nothing to do", () => {
   expect(moveOffer(facts({ herd: undefined }))).toBeUndefined();
   expect(moveOffer(facts({ boundary: undefined }))).toBeUndefined(); // not loaded yet
+  expect(moveOffer(facts({ collars: [], collarsRead: false }))).toBeUndefined();
   expect(why({ collars: [] })).toContain("no collars on");
-  expect(why({ collars: [{ herd_id: "h", parked_at: iso(NOW) }, { herd_id: "other" }] })).toContain("no collars on");
+  expect(why({ collars: [worn({ parked_at: iso(NOW) }), worn({ herd_id: "other" })] })).toContain("no collars on");
   expect(why({ up: false })).toStartWith("Offline.");
   expect(why({ paddock: p1 })).toBe("Herd 1 is fenced in here.");
   expect(why({ boundary: status({ active: bound(g1), move: moving(g2) }) })).toBe("Herd 1 is being moved here now.");
@@ -65,4 +67,12 @@ test("how much of a paddock a boundary takes in", () => {
   expect(covers(undefined, g1)).toBe("none");
   // Both paddocks in one boundary is not this paddock.
   expect(covers(rect([-96.48, 38.588], 200, 400), g1)).toBe("none");
+});
+
+test("a move stopped on the way: the question names where the animals are, not where they were sent", () => {
+  const p3 = pad("p3", rect([-96.476, 38.588], 200, 200));
+  const at = worn({ last_fix: { at: iso(NOW), point: [-96.48, 38.588], accuracy_m: 3 } as Collar["last_fix"] });
+  const both = rect([-96.48, 38.5889], 200, 400);
+  const o = facts({ paddock: p3, paddocks: [p1, p2, p3], herd: { ...herd, paddock_id: "p2" }, collars: [at], boundary: status({ active: bound(both), move: { ...moving(g2), status: "stopped" } }) });
+  expect(moveOffer(o)).toMatchObject({ question: "Move Herd 1 from P1 to P3?" });
 });

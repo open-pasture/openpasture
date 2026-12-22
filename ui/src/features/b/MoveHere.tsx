@@ -21,6 +21,7 @@ import "./move.css";
 export function MoveHere({ paddock, herdId, onSent }: { paddock: Paddock; herdId?: string; onSent: () => void }) {
   const state = useStore((s) => s.state)!;
   const collars = useStore((s) => s.collars);
+  const collarsRead = useStore((s) => !!s.collarsRead);
   const boundary = useStore((s) => (herdId ? s.boundary[herdId] : undefined));
   const up = useStore((s) => s.up);
   const now = useNow(15_000);
@@ -33,7 +34,7 @@ export function MoveHere({ paddock, herdId, onSent }: { paddock: Paddock; herdId
 
   const offer = moveOffer({
     paddock, paddocks: state.paddocks, herd: state.herds.find((h) => h.id === herdId), many: state.herds.length > 1,
-    collars, boundary, up, now, at: (ms) => atLabel(ms, tz, now),
+    collars, collarsRead, boundary, up, now, at: (ms) => atLabel(ms, tz, now),
   });
   if (!herdId || !offer) return null;
   if (offer.k === "why") return <p className="mvwhy">{offer.text}</p>;
@@ -49,7 +50,7 @@ function Confirm({ paddock, herdId, question, yes, onSent, onBack }: {
   const defaultWarn = useDefaultWarn(herdId) ?? DEFAULT_WARN_M;
   const geometry = paddock.geometry;
   // The safety gate may hold it: its findings show here, to send anyway by name.
-  const gate = useGate();
+  const gate = useGate(JSON.stringify([herdId, geometry, opts]));
   const send = useAction(() => gate.run(async (confirm, confirm_token) => {
     await api.sendBoundary(herdId, { geometry, ...opts, confirm, confirm_token });
     onSent();

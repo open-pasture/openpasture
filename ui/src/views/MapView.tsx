@@ -24,7 +24,8 @@ import { attempt, typing, useKey } from "../util";
 import { MoveHere } from "../features/b/MoveHere";
 import { PaddockCopy } from "../features/c/PaddockSections";
 import { pageHash, pageKeys } from "../features/k-animals/herd";
-import { touchUI, usePhone } from "../features/m/phone";
+import { paddockWord, whereabouts } from "../shell/where";
+import { isPhone, touchUI, usePhone } from "../features/m/phone";
 import { pickAnimal } from "../features/m/select";
 import { picked } from "../store/m";
 import { HerdPanel } from "./HerdPanel";
@@ -380,7 +381,7 @@ export function MapView() {
       const p = store.get().state?.paddocks.find((x) => x.id === a.id);
       if (!p || modeRef.current.k !== "idle") return;
       setSheet({ k: "paddock", id: p.id });
-      fitPolys(map, [p.geometry], { top: 96, bottom: 96, left: 96, right: 340 }, true);
+      fitPolys(map, [p.geometry], isPhone() ? { top: 72, bottom: 220, left: 40, right: 40 } : { top: 96, bottom: 96, left: 96, right: 340 }, true);
     } else if (a.k === "collar") focusCollar(a.id);
     else if (a.k === "collars") focusCollars(a.ids);
     else if (a.k === "hover") hover(a.id);
@@ -464,12 +465,24 @@ function DrawGroup({ items, onPick }: { items: ToolItem[]; onPick: (t: ToolItem)
   );
 }
 
+// The paddock's status, by where the herds' collars are: the server's own turns the moment a move
+// is sent, while the animals are still in the paddock they are leaving.
+function usePaddockWord(p: Paddock): string {
+  const herds = useStore((s) => s.state?.herds);
+  const paddocks = useStore((s) => s.state?.paddocks);
+  const boundary = useStore((s) => s.boundary);
+  const collars = useStore((s) => s.collars);
+  const decisions = useStore((s) => s.decisions);
+  return paddockWord(p, (herds ?? []).map((h) => whereabouts(h, paddocks ?? [], boundary[h.id], collars.filter((c) => c.herd_id === h.id && !c.parked_at), decisions)));
+}
+
 function PaddockSheet({ p, herdId, onReshape, onClose }: { p: Paddock; herdId?: string; onReshape: () => void; onClose: () => void }) {
   // Managers edit paddocks; everyone else reads them.
   const manage = useCan("manager");
   const props = { paddock: p, herdId };
   const added = sectionNodes(useSections(paddockSheet, props), props);
   const u = useUnits();
+  const status = usePaddockWord(p);
   const [name, setName] = useState(p.name);
   const [notes, setNotes] = useState(p.notes ?? "");
   // A refused edit says why under the actions.
@@ -502,7 +515,7 @@ function PaddockSheet({ p, herdId, onReshape, onClose }: { p: Paddock; herdId?: 
         <Input className="title" value={name} onChange={(e) => setName(e.target.value)} onBlur={save} aria-label="Name" readOnly={!manage} tabIndex={manage ? undefined : -1} />
       </form>
     ) },
-    { key: "facts", order: PADDOCK_SHEET.facts, node: <p className="facts mono">{u.area(p.area_ha)}  {p.status}</p> },
+    { key: "facts", order: PADDOCK_SHEET.facts, node: <p className="facts mono">{u.area(p.area_ha)}  {status}</p> },
     { key: "move", order: PADDOCK_SHEET.facts + 5, node: manage && <MoveHere paddock={p} herdId={herdId} onSent={onClose} /> },
     { key: "notes", order: PADDOCK_SHEET.notes, node: (manage || notes) && <AutoText value={notes} onChange={setNotes} onBlur={saveNotes} placeholder="Notes" aria-label="Notes" readOnly={!manage} /> },
     { key: "actions", order: PADDOCK_SHEET.actions, node: manage && (deleting ? (

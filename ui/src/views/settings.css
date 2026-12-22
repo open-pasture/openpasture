@@ -7,9 +7,9 @@
 .setg .srow:has(>.setbody:empty),.setg:not(:has(>.srow>.setbody:not(:empty))){display:none}
 .setg .srow{grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:32px;max-width:none;margin:0;padding:22px 0;scroll-margin-top:16px}
 .sethead h3{font-size:14.5px;font-weight:550;line-height:22px}
-.sethead p{font-size:13px;line-height:19px;color:var(--fg2);max-width:46ch;text-wrap:pretty}
+.sethead p{font-size:var(--fs-sm);line-height:19px;color:var(--fg2);max-width:46ch;text-wrap:pretty}
 .setbody{min-width:0;display:grid;gap:16px;align-content:start}
-.setbody .line{font-size:13.5px;color:var(--fg2)}
+.setbody .line{font-size:var(--fs-sm);color:var(--fg2)}
 @container (max-width:640px){
   .setg .srow{grid-template-columns:minmax(0,1fr);gap:12px;padding:18px 0}
   .sethead p{max-width:60ch}
@@ -17,9 +17,9 @@
 
 /* a control under its name */
 .snamed{display:grid;gap:5px;min-width:0}
-.snamed>label,.slabel,.tnamed>span,.field>label{font-size:12.5px;line-height:18px;color:var(--fg2)}
+.snamed>label,.slabel,.tnamed>span,.field>label{font-size:var(--fs-sm);line-height:18px;color:var(--fg2)}
 .snamed select.input{justify-self:start}
-.shint{font-size:12.5px;line-height:18px;color:var(--fg3);max-width:60ch}
+.shint{font-size:var(--fs-sm);line-height:18px;color:var(--fg3);max-width:60ch}
 .server{gap:16px}
 .saddrs{align-items:flex-end}
 .saddrs .snamed:first-child:not(:last-child){flex:1}
@@ -36,28 +36,28 @@
 .engines li.on .epick{border-color:var(--grass)}
 .engines li.on .epick::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--grass)}
 .ename{font-weight:550;color:var(--fg)}
-.estate{font-size:12.5px;color:var(--fg3);text-align:right}
+.estate{font-size:var(--fs-sm);color:var(--fg3);text-align:right}
 .estate[data-tone=ok]{color:var(--grass)}
 .estate[data-tone=warn]{color:var(--warn)}
-.eabout{grid-column:2/4;font-size:13px;line-height:19px;color:var(--fg3)}
+.eabout{grid-column:2/4;font-size:var(--fs-sm);line-height:19px;color:var(--fg3)}
 .engines li.on .eabout{color:var(--fg2)}
 .engines .more{gap:14px;padding:4px 14px 14px 42px}
 .etest{flex-wrap:wrap}
-.etest span{font-size:13px;line-height:19px;flex:1 1 200px}
+.etest span{font-size:var(--fs-sm);line-height:19px;flex:1 1 200px}
 .engines li>button .estate{max-width:26ch}
 
 /* rows features register */
 .tnamed{display:grid;gap:5px;min-width:0;align-content:start}
 .tgrid{gap:12px;align-items:end}
 .tstate{max-width:none}
-.setbody .fwset p{font-size:13px}
+.setbody .fwset p{font-size:var(--fs-sm)}
 .rules .radd{flex-wrap:wrap;row-gap:5px}
 .rules .radd .slabel{flex-basis:100%}
 .rules .check+.shint{margin:4px 0 0 23px}
 .people .line{align-items:flex-end}
 .people .padd .tnamed{flex:1;min-width:140px}
-.people .psigned{margin-left:auto;font-size:12.5px;color:var(--grass)}
-.you .yrole{font-size:13px;line-height:26px;color:var(--fg2)}
+.people .psigned{margin-left:auto;font-size:var(--fs-sm);color:var(--grass)}
+.you .yrole{font-size:var(--fs-sm);line-height:26px;color:var(--fg2)}
 .aprefs.named{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:10px 16px;align-items:center;justify-items:start}
 .aprefs.named .aset{display:flex;flex-wrap:wrap;gap:8px 16px}
 .aprefs.named .err{grid-column:1/-1}

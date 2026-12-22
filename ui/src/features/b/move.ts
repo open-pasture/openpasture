@@ -4,6 +4,7 @@
 import type { Boundary, BoundaryStatus, Collar, Herd, Paddock, Polygon } from "../../api";
 import { areaHa, inside, interiorPoint } from "../../geo";
 import { shapeError } from "../../map/drawn";
+import { placeWords, whereabouts } from "../../shell/where";
 
 export type MoveOffer =
   | { k: "send"; button: string; question: string; yes: string }
@@ -15,7 +16,9 @@ export interface MoveFacts {
   herd?: Herd;
   // More than one herd: the button names the one it moves.
   many: boolean;
-  collars: Pick<Collar, "herd_id" | "parked_at">[];
+  collars: Collar[];
+  // The collars have been read once.
+  collarsRead: boolean;
   boundary?: BoundaryStatus;
   // Connected to the server.
   up: boolean;
@@ -40,11 +43,10 @@ export function moveOffer(f: MoveFacts): MoveOffer | undefined {
   if (!herd) return undefined;
   const why = (text: string): MoveOffer => ({ k: "why", text });
   const herdWord = f.many ? herd.name : "herd";
+  // Not known yet what it wears, whether it is fenced or moving: nothing to say until it is.
+  if (!b || !f.collarsRead) return f.up ? undefined : why(`Offline. ${herd.name} can be moved once you're connected.`);
   if (!f.collars.some((c) => c.herd_id === herd.id && !c.parked_at)) return why(`${herd.name} has no collars on, so it can't be moved from here.`);
   if (!f.up) return why(`Offline. ${herd.name} can be moved once you're connected.`);
-
-  // Not known yet whether it is fenced or moving: nothing to say until it is.
-  if (!b) return undefined;
 
   // Staged for later, soonest first: sent, not in effect yet.
   const staged = (b.staged ?? (b.pending ? [b.pending] : [])).filter((s) => s.effective_at && Date.parse(s.effective_at) > f.now);
@@ -65,6 +67,8 @@ export function moveOffer(f: MoveFacts): MoveOffer | undefined {
 
   if (held === "part") return { k: "send", button: `Give ${herdWord} the whole paddock`, question: `Give ${herd.name} all of ${p.name}?`, yes: "Send" };
   if (herd.paddock_id === p.id && !b.active) return { k: "send", button: `Fence ${herdWord} here`, question: `Fence ${herd.name} in ${p.name}?`, yes: "Fence" };
-  const from = herd.paddock_id === p.id ? undefined : f.paddocks.find((x) => x.id === herd.paddock_id)?.name;
+  // Where its collars put it: the herd's record names the paddock it was last sent to, even when
+  // that move was stopped on the way.
+  const from = placeWords(whereabouts(herd, f.paddocks, b, f.collars.filter((c) => c.herd_id === herd.id && !c.parked_at)).here.filter((id) => id !== p.id), f.paddocks);
   return { k: "send", button: `Move ${herdWord} here`, question: from ? `Move ${herd.name} from ${from} to ${p.name}?` : `Move ${herd.name} to ${p.name}?`, yes: "Move" };
 }

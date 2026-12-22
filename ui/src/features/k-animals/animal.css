@@ -15,9 +15,9 @@
 .awhere[data-is=outside]::before{background:var(--red)}
 .awhere[data-old]::before{background:none;box-shadow:inset 0 0 0 1.5px var(--fg3)}
 .asim{font-size:12.5px}
-.apagew .kv li{font-size:14px;align-items:baseline}
-.apagew .kv span{font-size:13.5px;color:var(--fg2);flex:none}
-.apagew .kv b{font-size:13px;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;text-align:right}
+.apagew .kv li{font-size:var(--fs-md);align-items:baseline}
+.apagew .kv span{font-size:var(--fs-sm);color:var(--fg2);flex:none}
+.apagew .kv b{font-size:var(--fs-sm);min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;text-align:right}
 .adetails,.asec{display:grid;gap:6px}
 .adetails h2,.asec>h2,.adiag>summary{font-size:14px;font-weight:600;color:var(--fg)}
 .asec:not(:has(>h2~*)){display:none}
@@ -54,7 +54,7 @@
 .herdv .hacts{flex-wrap:wrap}
 .htable .tbl{min-width:var(--tw)}
 .htable .sorth{white-space:nowrap}
-.hstat{display:inline-flex;align-items:center;gap:8px;font-family:var(--sans);font-size:13px;white-space:nowrap}
+.hstat{display:inline-flex;align-items:center;gap:8px;font-family:var(--sans);font-size:var(--fs-sm);white-space:nowrap}
 .hstat::before{content:"";flex:none;width:7px;height:7px;border-radius:2px;background:var(--line2)}
 .hstat[data-is=inside]::before{background:var(--grass)}
 .hstat[data-is=near]{color:var(--warn)}

@@ -188,7 +188,6 @@
   /* ---- settings: label over its content ---- */
   .settings{padding:8px max(16px,env(safe-area-inset-left)) 48px}
   .srow{grid-template-columns:minmax(0,1fr);gap:10px;padding:18px 0}
-  .srow h2{padding-top:0}
   .srow .line{flex-wrap:wrap}
   .srow .grow{white-space:normal}
   .brains li>button{min-height:44px;flex-wrap:wrap}
@@ -213,10 +212,6 @@
   .htraining{row-gap:4px}
 
   /* ---- first run, sign-in ---- */
-  .q.top{width:calc(100vw - 24px);top:calc(env(safe-area-inset-top) + 12px)}
-  .q.bottom{bottom:calc(24px + env(safe-area-inset-bottom));flex-wrap:wrap;justify-content:center;width:calc(100vw - 24px)}
-  .q.herd{flex-wrap:wrap;justify-content:center}
-  .q.herd .input{width:auto;flex:1 1 160px}
   .corner{top:calc(env(safe-area-inset-top) + 12px)}
   .boot .token{width:calc(100vw - 48px)}
 }

@@ -3,6 +3,7 @@
 // through them, drag it (or the peek itself) to resize, fling to jump. It sizes the panel through
 // the view's --m-sheet, which the map's controls use to stay above it.
 
+import { addCollar } from "../../shell/bus";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { sheet } from "../../store/m";
 import { usePhone } from "./phone";
@@ -21,6 +22,8 @@ export function SheetGrab({ herdId }: { herdId: string }) {
   useEffect(() => {
     sheet.patch({ state: "peek" });
   }, [herdId]);
+  // "Add a collar" opens a form at the panel's foot: the sheet comes up so it shows.
+  useEffect(() => addCollar.subscribe(() => sheet.patch({ state: "full" })), []);
 
   useLayoutEffect(() => {
     const grab = ref.current;

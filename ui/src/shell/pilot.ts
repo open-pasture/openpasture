@@ -53,29 +53,35 @@ export interface PilotFacts {
 
 const heardWithin = (c: Collar, ms: number, now: number) => !!c.last_seen && now - Date.parse(c.last_seen) <= ms;
 
+const fixedWithin = (c: Collar, ms: number, now: number) => !!c.last_fix && now - Date.parse(c.last_fix.at) <= ms;
+
 export function pilotState(f: PilotFacts): PilotState {
   const { boundary: b, collars, now } = f;
   if (!f.collarsRead || !b) return { k: "checking" };
   if (!collars.length) return f.parked ? { k: "parked", n: f.parked } : { k: "no-collars" };
+  // A collar out on its own boundary doesn't hold the herd's until its animal is back.
+  const away = new Set((b.escapes ?? []).filter((e) => e.status === "returning").map((e) => e.collar_id));
   const reported = collars.some((c) => c.last_seen);
   if (f.alerts.some((a) => a.kind === "herd_silent" && a.herd_id === f.herdId && a.status !== "resolved")) return { k: "silent" };
   if (reported && !collars.some((c) => heardWithin(c, QUIET_MS, now))) return { k: "silent" };
   if (b.move?.status === "sweeping") {
-    // The server counts the collars heard from in the last day, as here.
-    const with_it = collars.filter((c) => heardWithin(c, DAY_MS, now));
-    const quiet = with_it.filter((c) => !heardWithin(c, FRESH_MS, now)).length;
-    return { k: "moving", at: movesAt(b, now), begun: b.move.step > 0, paused: quiet * 2 >= with_it.length };
+    // As the server counts them (op-ingest moves.rs): by position, over the collars still with the
+    // move, without the ones it left behind or that are being walked back.
+    const move = b.move;
+    const with_it = collars.filter((c) => !away.has(c.id) && !move.stragglers.includes(c.id) && fixedWithin(c, DAY_MS, now));
+    const quiet = with_it.filter((c) => !fixedWithin(c, FRESH_MS, now)).length;
+    return { k: "moving", at: movesAt(b, now), begun: move.step > 0, paused: quiet > 0 && quiet * 2 >= with_it.length };
   }
   if (f.decisions.some((d) => d.status === "running" && d.herd_id === f.herdId)) return { k: "deciding" };
 
-  // A collar out on its own boundary doesn't hold the herd's until its animal is back.
-  const away = new Set((b.escapes ?? []).filter((e) => e.status === "returning").map((e) => e.collar_id));
   const held = collars.filter((c) => !away.has(c.id));
   const line = ackLine(b, new Set(held.map((c) => c.id)));
   if (!b.active) {
     const next = nextStaged(b);
     return next ? { k: "staged", at: next.effective_at, n: line?.n ?? 0, of: held.length } : { k: "unfenced", n: collars.length };
   }
+  // Every animal is out, each being walked back on its own.
+  if (!held.length) return { k: "outside", n: collars.length };
   // What the boundary covers, and where the herd is in it when that is a small end of it.
   const places = [...new Set([...spans(b.active.geometry, f.paddocks), ...f.here])];
   const since = Date.parse(b.active.effective_at ?? b.active.created_at);

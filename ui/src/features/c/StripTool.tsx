@@ -44,7 +44,7 @@ export function StripTool({ map, herdId, ctx, done }: ToolProps) {
   const [layout, setLayout] = useState<Layout>();
   const [busy, setBusy] = useState(false);
   // The safety gate may hold a strip: its findings show under the facts, to send anyway by name.
-  const gate = useGate();
+  const gate = useGate(JSON.stringify([herdId, preview?.strips[sel]?.geometry]));
 
   const params: StripParams = useMemo(
     () => ({ orientation_deg: deg, head, ...(by === "count" ? { count } : by === "width" ? { width_m: width } : { days }) }),

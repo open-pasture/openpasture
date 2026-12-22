@@ -385,8 +385,9 @@ function DecisionAsk({ d, changing, onChange, onSaid }: DeskProps & { d: Decisio
   // Said back only once the server took it: a held approval has sent nothing.
   const take = async (f: () => Promise<unknown>, said: string) => {
     await f();
-    onSaid(said);
     await store.refreshHerd();
+    // Approved, but the send itself failed: the pilot says why, so nothing is said to be moving.
+    if (store.get().decisions.find((x) => x.id === d.id)?.status !== "failed") onSaid(said);
   };
   const answer = (f: () => Promise<unknown>, said: string) => answering.run(() => take(f, said));
   const approve = () => answering.run(() => gate.run((confirm, confirm_token) => take(() => api.respond(d.id, { action: "approve", confirm, confirm_token }),
@@ -417,7 +418,7 @@ function DecisionAsk({ d, changing, onChange, onSaid }: DeskProps & { d: Decisio
         </div>
       )}
       {d.reasoning && <Why key={d.id} text={d.reasoning} />}
-      <Held inputs={d.inputs} />
+      {!gate.held && <Held inputs={d.inputs} />}
       {d.apply_at && (
         <div className="atimer">
           <p className="mono">{d.action === "MOVE" ? "Moves" : "Goes ahead"} in {clock(left)} unless you hold it</p>
