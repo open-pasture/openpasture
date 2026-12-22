@@ -84,7 +84,7 @@ self.addEventListener("fetch", (e) => {
   e.respondWith(kind === "page" ? page(r) : kind === "named" ? named(r) : file(r));
 });
 
-// A notification: { title, body, tag, url, alert_id?, herd_id? } (op-alerts notify/push.rs).
+// A notification: { title, body, tag, url, alert_id?, herd_id?, asks? } (op-alerts notify/push.rs).
 self.addEventListener("push", (e) => {
   let n = {};
   try {
@@ -96,6 +96,8 @@ self.addEventListener("push", (e) => {
     body: n.body || "",
     tag: n.tag,
     renotify: !!n.tag,
+    // A question stays up until it is looked at, where the browser can.
+    requireInteraction: !!n.asks,
     icon: "/icons/icon-192.png",
     badge: "/icons/badge-96.png",
     data: { url: n.url || "/#/map" },

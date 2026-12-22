@@ -5,7 +5,7 @@
 
 import { addCollar } from "../../shell/bus";
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { sheet } from "../../store/m";
+import { answerUntil, sheet } from "../../store/m";
 import { usePhone } from "./phone";
 import { nextState, settle, stops } from "./sheet-model";
 
@@ -20,7 +20,7 @@ export function SheetGrab({ herdId }: { herdId: string }) {
   const state = sheet.use((s) => s.state);
   const dragged = useRef(false);
   useEffect(() => {
-    sheet.patch({ state: "peek" });
+    sheet.patch({ state: Date.now() < answerUntil.get() ? "half" : "peek" });
   }, [herdId]);
   // "Add a collar" opens a form at the panel's foot: the sheet comes up so it shows.
   useEffect(() => addCollar.subscribe(() => sheet.patch({ state: "full" })), []);

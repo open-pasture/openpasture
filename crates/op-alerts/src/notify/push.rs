@@ -423,14 +423,21 @@ pub struct Notice {
     pub alert_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub herd_id: Option<String>,
+    /// A call waiting for this person's answer: it stays up until they look.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asks: bool,
 }
+
+/// The longest reason under a question; a lock screen shows a few lines.
+const REASON_CHARS: usize = 180;
 
 /// A text's words for a notification: the texting instructions go, since a
 /// notification is answered in the app ("… 6m. Reply OK to ack" → "… 6m";
 /// "Reply Y or N. Code 4821" and "Reply Y to keep, N to hold. Code 4821" at the
 /// end; a brief's "Reply Y or N." line; "unless you reply N" → the time alone).
 pub fn notice_text(text: &str) -> String {
-    let code = |s: &str| s.len() == 4 && s.bytes().all(|b| b.is_ascii_digit());
+    // Six digits; four from before.
+    let code = |s: &str| matches!(s.len(), 4 | 6) && s.bytes().all(|b| b.is_ascii_digit());
     let lines: Vec<String> = text
         .lines()
         .filter(|l| l.trim() != "Reply Y or N.")
@@ -455,25 +462,43 @@ pub fn notice_text(text: &str) -> String {
 }
 
 /// The notification for a message: the farm's name over the text; an alert
-/// opens the map on its herd.
+/// opens the map on its herd. A waiting decision reads as the question it is,
+/// over its reasons, so it can be judged from the lock screen; tapping it opens
+/// the app at the answer.
 pub async fn notice(ctx: &Ctx, msg: &MessageLog) -> anyhow::Result<Notice> {
     let farm = ctx.store().get_farm().await?.map(|f| f.name).unwrap_or_else(|| "openpasture".into());
     let herd_id: Option<String> = match &msg.alert_id {
         Some(a) => sqlx::query_scalar("SELECT herd_id FROM alerts WHERE id = ?").bind(a).fetch_optional(ctx.db()).await?.flatten(),
         None => None,
     };
+    let reasons = match &msg.alert_id {
+        Some(a) => waiting_reasons(ctx, a).await?,
+        None => None,
+    };
+    let text = notice_text(&msg.text);
+    let (title, body, asks) = match reasons {
+        Some(why) => (text, why, true),
+        None => (farm, text, false),
+    };
     let url = match (&msg.alert_id, &herd_id) {
         (Some(a), _) => format!("/#/map?alert={a}"),
         _ => "/#/map".to_owned(),
     };
-    Ok(Notice {
-        title: farm,
-        body: notice_text(&msg.text),
-        tag: msg.alert_id.clone().unwrap_or_else(|| msg.id.clone()),
-        url,
-        alert_id: msg.alert_id.clone(),
-        herd_id,
-    })
+    Ok(Notice { title, body, tag: msg.alert_id.clone().unwrap_or_else(|| msg.id.clone()), url, alert_id: msg.alert_id.clone(), herd_id, asks })
+}
+
+/// Why, for an alert that is a decision waiting for an answer; `None` for any
+/// other alert, and once the decision is answered or gives no reasons.
+async fn waiting_reasons(ctx: &Ctx, alert_id: &str) -> anyhow::Result<Option<String>> {
+    let why: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT d.reasoning FROM alerts a JOIN decisions d ON a.key = 'decision_waiting:' || d.id
+         WHERE a.id = ? AND a.kind = 'decision_waiting' AND d.status = 'proposed'",
+    )
+    .bind(alert_id)
+    .fetch_optional(ctx.db())
+    .await?;
+    let why = why.flatten().map(|w| w.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|w| !w.is_empty());
+    Ok(why.map(|w| if w.chars().count() > REASON_CHARS { format!("{}…", w.chars().take(REASON_CHARS - 1).collect::<String>().trim_end()) } else { w }))
 }
 
 /// How long a push service keeps a message for a phone that is off: an
@@ -794,6 +819,8 @@ mod tests {
         assert_eq!(notice_text("214 outside P3, 200 ft N of east gate, 6m. Reply OK to ack"), "214 outside P3, 200 ft N of east gate, 6m");
         assert_eq!(notice_text("31 outside P3 since 06:12. Reply OK to ack"), "31 outside P3 since 06:12");
         assert_eq!(notice_text("Cows: move to P4 (30.6 ac, 3 d)? Reply Y or N. Code 4821"), "Cows: move to P4 (30.6 ac, 3 d)?");
+        assert_eq!(notice_text("Cows: move to P4 (30.6 ac, 3 d)? Reply Y or N. Code 482193"), "Cows: move to P4 (30.6 ac, 3 d)?");
+        assert_eq!(notice_text("Cows: strip 5 of 12 opens 07:00. Reply Y to keep, N to hold. Code 482193"), "Cows: strip 5 of 12 opens 07:00");
         assert_eq!(notice_text("Cows: strip 4 of 12 opens 07:00. Reply Y to keep, N to hold. Code 0042"), "Cows: strip 4 of 12 opens 07:00");
         assert_eq!(notice_text("Cows: MOVE to P4 (30.6 ac).\nReply Y or N.\nBattery low: 031 14%."), "Cows: MOVE to P4 (30.6 ac).\nBattery low: 031 14%.");
         assert_eq!(notice_text("Cows: MOVE to P4 (30.6 ac).\nSends 07:40 unless you reply N."), "Cows: MOVE to P4 (30.6 ac).\nSends 07:40.");

@@ -1591,7 +1591,8 @@ MySubscription = { id /* psh_… */, endpoint, created_at, last_ok? /* the push 
 - A message goes as one aes128gcm record (RFC 8291) with a VAPID JWT (RFC 8292; `aud` the push
   service's origin, `exp` 12 h, `sub` the farm's https address), `TTL` 4 h for alerts, 12 h for the
   brief, 1 h for a test, `Urgency: high` for alerts, and the alert id as `Topic`. The payload the
-  service worker shows: `{ title /* the farm's name */, body, tag /* alert id */, url /* "/#/map?alert=<id>" */, alert_id?, herd_id? }`;
+  service worker shows: `{ title /* the farm's name */, body, tag /* alert id */, url /* "/#/map?alert=<id>" */, alert_id?, herd_id?, asks? }`;
+  a waiting decision has its question as `title`, its reasons as `body` and `asks: true`;
   the body is the text without its texting instructions ("Reply OK to ack", "Reply Y or N. Code 4821").
 - 404 or 410 from the push service: the browser dropped it; the subscription is removed and the
   message fails "That phone stopped taking notifications.". 408, 429 and 5xx are tried again (5 s,

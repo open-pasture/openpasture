@@ -262,6 +262,37 @@ async fn an_alert_reaches_a_subscribed_phone_signed_and_encrypted() {
     assert!(last_ok.is_some());
 }
 
+/// A waiting move is a question on the lock screen: what, why, no reply code, and it opens at the answer.
+#[tokio::test]
+async fn a_waiting_move_asks_its_question_with_its_reasons() {
+    let f = Farm::new().await;
+    f.ctx.set_public_url(Some(PUBLIC_URL.into()));
+    let svc = Service::start().await;
+    let mia = f.person("Mia", Role::Manager, None, false, None).await;
+    let phone = Browser::new();
+    subscribe(&f, &mia, Role::Manager, &phone, &svc.endpoint(1)).await;
+    let d = f.decision("MOVE", "proposed", t0() - mins(31), None).await;
+    let why = format!("P1 is grazed to 2 inches.\nP2 has rested 40 days. {}", "More to say. ".repeat(30));
+    sqlx::query("UPDATE decisions SET reasoning = ? WHERE id = ?").bind(&why).bind(&d).execute(f.ctx.db()).await.unwrap();
+    f.eval(t0()).await;
+    let alert = f.open_kind("decision_waiting").await.remove(0);
+    // A warning waits for others like it first.
+    f.route(t0() + mins(3)).await;
+    send_all(&f).await;
+
+    let got = svc.got();
+    assert_eq!(got.len(), 1, "{got:#?}");
+    let n = phone.decrypt(&got[0].body);
+    let (title, body) = (n["title"].as_str().unwrap(), n["body"].as_str().unwrap());
+    assert!(title.contains("move to P2") && title.ends_with('?'), "{title}");
+    assert!(body.starts_with("P1 is grazed to 2 inches. P2 has rested 40 days."), "{body}");
+    assert!(body.chars().count() <= 180 && body.ends_with('…'), "{body}");
+    let code = alert.data["code"].as_str().unwrap();
+    assert!(!n.to_string().contains(code), "the reply code is for texts: {n}");
+    assert_eq!(n["asks"], true);
+    assert_eq!(n["url"], format!("/#/map?alert={}", alert.id));
+}
+
 #[tokio::test]
 async fn push_is_offered_only_over_https_and_once_a_browser_subscribed() {
     let f = Farm::new().await;
