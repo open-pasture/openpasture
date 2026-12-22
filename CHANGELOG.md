@@ -11,7 +11,7 @@ cut a release (see `docs/RELEASING.md`).
 ## Unreleased
 
 - Security: dependency updates for RustSec advisories in lettre (SMTP alert email), cookie,
-  rmcp, url, parquet and zip (file imports).
+  rmcp, url, parquet, zip (file imports), serde_json and curve25519-dalek (command signing).
 
 ## 0.2.2 (2026-10-01)
 
