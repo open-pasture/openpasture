@@ -97,7 +97,7 @@ export function MapView() {
         reshape: (g, kind, save) => startReshape.current(g, kind, save),
       };
       mounted.current = overlays.list().map((o) => mountOverlay(host.current!, o));
-      fitPolys(m, store.get().state?.paddocks.map((p) => p.geometry) ?? [], 96);
+      fitPolys(m, store.get().state?.paddocks.map((p) => p.geometry) ?? [], Math.min(96, m.getContainer().clientWidth * 0.12)); // a narrow map keeps most of itself for them
       setMap(m);
     });
     // An animal opens its page once there is a Herd view to open it in. On a touch screen a tap

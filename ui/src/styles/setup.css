@@ -1,0 +1,54 @@
+/* First-time setup (views/FirstRun.tsx) and the sign-in box (App.tsx). Tokens and patterns from
+   base.css and app.css. Bigger than the app's own controls: this is read standing in a field. */
+
+.first .map{position:absolute;inset:0}
+.first[data-step=place] .veil,.first[data-step=paddock] .veil,.first[data-step=herd] .veil{opacity:.3}
+
+.setup{position:absolute;left:50%;transform:translateX(-50%);bottom:max(28px,env(safe-area-inset-bottom));z-index:3;width:min(480px,calc(100vw - 24px));display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:16px;border-radius:16px;border:1px solid rgba(255,255,255,.1);background:var(--glass2);backdrop-filter:blur(20px) saturate(1.4);-webkit-backdrop-filter:blur(20px) saturate(1.4);box-shadow:var(--shadow-pop);outline:none;animation:fade .3s both}
+.first[data-step=name] .setup{bottom:auto;top:50%;transform:translate(-50%,-50%)}
+.setup .which{display:flex;justify-content:space-between;align-items:baseline;font-size:13px;color:var(--fg2)}
+.setup .which b{font-weight:600;color:var(--grass)}
+.setup .say{font-size:17px;line-height:1.35;font-weight:550;letter-spacing:-.012em;text-wrap:pretty}
+.setup .input{height:44px;font-size:16px;padding:0 12px;border-radius:10px}
+.setup .btn{height:44px;padding:0 16px;font-size:15px;border-radius:10px}
+.setup .btn[aria-disabled=true]{opacity:.45}
+.setup .input::placeholder,.boot .input::placeholder{color:var(--fg2)}
+.setup .find{display:flex;gap:8px}
+.setup .find .btn{min-width:104px}
+.setup .flds{display:grid;grid-template-columns:minmax(0,1fr) 112px;gap:12px}
+.setup .fld{display:grid;gap:6px;font-size:13px;color:var(--fg2);min-width:0}
+.setup .fld .input{color:var(--fg)}
+.setup .fld.kind{grid-column:1/-1}
+.setup .seg{display:grid;grid-template-columns:repeat(3,1fr);border-radius:10px}
+.setup .seg button{height:38px;justify-content:center;font-size:15px;border-radius:8px;color:var(--fg2)}
+.setup .seg button[aria-checked=true]{color:var(--fg)}
+.setup .named{display:flex;align-items:flex-end;gap:12px}
+.setup .named .fld{flex:1}
+.setup .named .area{line-height:44px}
+.setup .acts{display:flex;align-items:center;gap:8px;min-height:44px}
+.setup .gap{flex:1}
+.setup .area{font-size:15px;color:var(--fg);padding-left:6px;white-space:nowrap}
+.why{font-size:14px;line-height:1.4;color:var(--warn)}
+
+/* What "Put the farm here" uses: the tip of the pin, in a box a fingertip can hold. */
+.farmpin{width:44px;height:48px;cursor:grab;filter:drop-shadow(0 0 1px var(--ink)) drop-shadow(0 2px 4px rgba(0,0,0,.8));background:
+  linear-gradient(var(--blaze),var(--blaze)) 16px 18px/12px 12px no-repeat,
+  linear-gradient(var(--fg),var(--fg)) 10px 12px/24px 24px no-repeat,
+  linear-gradient(var(--fg),var(--fg)) 18px 36px/8px 12px no-repeat}
+.farmpin:active{cursor:grabbing}
+.farmpin:focus-visible{outline:2px solid var(--grass);border-radius:8px}
+
+/* The middle of the map, for placing things by keyboard. */
+.cross{position:absolute;left:50%;top:50%;width:36px;height:36px;transform:translate(-50%,-50%);z-index:2;pointer-events:none;filter:drop-shadow(0 0 1px var(--ink)) drop-shadow(0 0 3px rgba(0,0,0,.8));background:
+  linear-gradient(var(--fg),var(--fg)) 17px 0/2px 36px no-repeat,
+  linear-gradient(var(--fg),var(--fg)) 0 17px/36px 2px no-repeat}
+
+.first .plabel{font-size:15px;opacity:1}
+
+/* The sign-in box. */
+.signin{width:min(360px,calc(100vw - 48px));display:grid;gap:12px}
+.signin .mark{justify-self:center;margin-bottom:4px}
+.boot .signin .input{width:100%;height:44px;font-size:16px;border-radius:10px}
+.signin .btn{height:44px;font-size:15px;border-radius:10px}
+.signin .how{font-size:14px;color:var(--fg2)}
+.signin .how code{color:var(--fg);white-space:nowrap}
