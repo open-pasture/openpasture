@@ -12,7 +12,8 @@ import { Button, Input, Mark, Segmented } from "../ui";
 import { Story } from "../sim/Story";
 import { useUnits } from "../units";
 import { useKey } from "../util";
-import { closerZoom, drawHint, escapeDoes, farFrom, findPlace, firstStep, headCount, keysHint, PIN_ZOOM, placeHint, stepBefore, STEP_NAME, STEPS } from "./setup";
+import { drawHint } from "../map/hint";
+import { closerZoom, escapeDoes, farFrom, findPlace, firstStep, headCount, keysHint, PIN_ZOOM, placeHint, stepBefore, STEP_NAME, STEPS } from "./setup";
 
 // Flint Hills, Kansas: open rangeland under the first question.
 const RANGE: LonLat = [-96.476, 38.59];
@@ -352,7 +353,7 @@ export function FirstRun() {
   const ask = {
     name: "What is your farm called?",
     place: keys ? keysHint("place") : placeHint({ zoom: view.zoom, found, pin: pinned, touch }),
-    paddock: shape ? "Drag a corner to adjust it, then save." : keys ? keysHint("paddock") : drawHint("paddock", draft?.corners ?? 0, touch),
+    paddock: shape ? "Drag a corner to adjust it, then save." : keys ? keysHint("paddock") : drawHint("paddock", draft?.corners ?? 0, touch) + ".",
     herd: `Add the herd that starts in ${state.paddocks[0]?.name ?? pname}.`,
   }[step];
 

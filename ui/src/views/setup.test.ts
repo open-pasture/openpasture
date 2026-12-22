@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ApiError, type Farm, type Paddock, type Polygon } from "../api";
-import { cantBeToken, closerZoom, farFrom, drawHint, escapeDoes, findPlace, firstStep, headCount, PIN_ZOOM, placeHint, stepBefore, tokenError } from "./setup";
+import { cantBeToken, closerZoom, farFrom, escapeDoes, findPlace, firstStep, headCount, PIN_ZOOM, placeHint, stepBefore, tokenError } from "./setup";
 
 describe("where setup is", () => {
   const farm = {} as Farm;
@@ -32,12 +32,6 @@ describe("hints", () => {
     let z = 3;
     for (let i = 0; i < 3; i++) z = closerZoom(z);
     expect(z).toBeGreaterThanOrEqual(PIN_ZOOM);
-  });
-  test("drawing", () => {
-    expect(drawHint("paddock", 0, false)).toBe("Click each corner of the paddock, then the first corner again to finish.");
-    expect(drawHint("paddock", 2, true)).toBe("Tap the next corner.");
-    expect(drawHint("paddock", 3, false)).toBe("Click the next corner, or the first one to finish.");
-    expect(drawHint("boundary", 0, true)).toContain("the shape");
   });
 });
 

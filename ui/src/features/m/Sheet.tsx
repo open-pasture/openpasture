@@ -9,7 +9,7 @@ import { usePhone } from "./phone";
 import { nextState, settle, stops } from "./sheet-model";
 
 // The blocks the peek shows (with the herd name above them), in the panel's order.
-const PEEK = [".ph", ".esc.alerts", ".dec", ".sched"];
+const PEEK = [".ph", ".says", ".esc.alerts", ".dec", ".sched"];
 // Presses on these are for them, not for dragging the sheet.
 const CONTROLS = "button, a, input, select, textarea, label, [role=slider], [role=radio], [contenteditable]";
 

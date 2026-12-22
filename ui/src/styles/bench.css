@@ -350,7 +350,6 @@ a.hswrap:hover .hsw,.hswrap .menutrigger:hover .hsw,.hswrap .menutrigger[aria-ex
    button that opens the herd panel */
 .bnow{position:relative;flex:none;display:flex;align-items:center;gap:12px;min-height:44px;padding:0 14px;border-bottom:1px solid var(--line);background:var(--bg)}
 .bnow .pilot{flex:1;min-width:0;padding:0;border:0}
-.bnow .pilot>:not(.pline){display:none}
 .bnow .pline{padding:0;font-size:var(--fs-md)}
 .bnow .pline>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bnow>.px{color:var(--fg3)}

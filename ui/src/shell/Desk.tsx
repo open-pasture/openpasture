@@ -21,6 +21,7 @@ import { clock, useNow } from "../util";
 import { targetPaddock, Why } from "../views/HerdPanel";
 import { alertWords, asksOf, decisionAnswers, decisionAsk, inWords, minutesToCall, scheduleNext, watched, type Ask } from "./asks";
 import { herdWord, SIMULATED, simulatedAlert } from "../sim";
+import { Held, useGate } from "../features/rules/gate";
 import { ActionError } from "./ActionError";
 import { addCollar, ask, mapState } from "./bus";
 import { daysIn, Shape } from "./Farm";
@@ -57,7 +58,7 @@ export function Desk(p: DeskProps) {
 
 // ---- the pilot ---------------------------------------------------------------------------
 
-export function Pilot({ herdId, onFocusCollar, onFocusCollars }: DeskProps) {
+function Pilot({ herdId, onFocusCollar, onFocusCollars }: DeskProps) {
   const state = useStore((s) => s.state)!;
   const decisions = useStore((s) => s.decisions);
   const bstat = useStore((s) => s.boundary[herdId]);
@@ -114,6 +115,23 @@ export function Pilot({ herdId, onFocusCollar, onFocusCollars }: DeskProps) {
       {failed && <p className="pnote" data-err>The last call didn't work. {failed}</p>}
       <Rules herd={herd} now={now} canAsk={collars.length > 0 && !sweeping && !mine.some((d) => d.status === "running" || d.status === "proposed")} />
     </section>
+  );
+}
+
+// The same line by itself: the bar over a half-screen view, and the phone's herd panel (with the
+// next step when nothing holds the herd).
+export function PilotStatus({ herdId, next }: { herdId: string; next?: boolean }) {
+  const herd = useStore((s) => s.state?.herds.find((h) => h.id === herdId));
+  const move = useStore((s) => s.boundary[herdId]?.move);
+  const waiting = useStore((s) => s.decisions.some((d) => d.herd_id === herdId && d.status === "proposed"));
+  const now = useNow(1000);
+  const { pilot } = usePilot(herdId, now);
+  if (!herd) return null;
+  return (
+    <div className="pilot says" data-tone={toneOf(pilot)}>
+      <p className="pline"><i className="pdot" aria-hidden="true" /><span><PilotLine pilot={pilot} herd={herd} move={move} now={now} /></span></p>
+      {next && <NextStep pilot={pilot} herd={herd} waiting={waiting} />}
+    </div>
   );
 }
 
@@ -352,11 +370,9 @@ function DecisionAsk({ d, changing, onChange, onSaid }: DeskProps & { d: Decisio
   const manage = useCan("manager");
   const now = useNow(1000);
   const [reply, setReply] = useState("");
-  const answering = useAction(async (f: () => Promise<unknown>, said: string) => {
-    await f();
-    onSaid(said);
-    await store.refreshHerd();
-  });
+  const answering = useAction((f: () => Promise<unknown>) => f());
+  // An approval the safety gate holds shows its findings, to send anyway by name.
+  const gate = useGate();
   const busy = answering.busy;
   const herd = state.herds.find((h) => h.id === d.herd_id);
   const pad = (id?: string) => state.paddocks.find((x) => x.id === id);
@@ -366,10 +382,16 @@ function DecisionAsk({ d, changing, onChange, onSaid }: DeskProps & { d: Decisio
   const to = d.action === "MOVE" ? pad(d.to_paddock_id) : undefined;
   const sched = scheduleNext(d);
 
-  const answer = (f: () => Promise<unknown>, said: string) => answering.run(f, said);
-  const approve = () => answer(() => api.respond(d.id, { action: "approve" }),
-    d.action === "MOVE" ? `Moving ${herd?.name} to ${to?.name ?? "the new boundary"}.` : d.action === "STAY" ? `${herd?.name} stays in ${from?.name ?? "place"}.` : "Done.");
-  const reject = () => answer(() => api.respond(d.id, { action: "reject" }), d.action === "NEEDS_INFO" ? "Skipped. It'll decide without that." : "Holding. Nothing changes.");
+  // Said back only once the server took it: a held approval has sent nothing.
+  const take = async (f: () => Promise<unknown>, said: string) => {
+    await f();
+    onSaid(said);
+    await store.refreshHerd();
+  };
+  const answer = (f: () => Promise<unknown>, said: string) => answering.run(() => take(f, said));
+  const approve = () => answering.run(() => gate.run((confirm, confirm_token) => take(() => api.respond(d.id, { action: "approve", confirm, confirm_token }),
+    d.action === "MOVE" ? `Moving ${herd?.name} to ${to?.name ?? "the new boundary"}.` : d.action === "STAY" ? `${herd?.name} stays in ${from?.name ?? "place"}.` : "Done.")));
+  const reject = () => answer(() => api.respond(d.id, { action: "reject" }), d.action === "NEEDS_INFO" ? "Skipped. It'll decide without that." : "OK. Nothing changes.");
   const send = () => {
     const note = reply.trim();
     if (!note) return;
@@ -395,6 +417,7 @@ function DecisionAsk({ d, changing, onChange, onSaid }: DeskProps & { d: Decisio
         </div>
       )}
       {d.reasoning && <Why key={d.id} text={d.reasoning} />}
+      <Held inputs={d.inputs} />
       {d.apply_at && (
         <div className="atimer">
           <p className="mono">{d.action === "MOVE" ? "Moves" : "Goes ahead"} in {clock(left)} unless you hold it</p>
@@ -410,7 +433,7 @@ function DecisionAsk({ d, changing, onChange, onSaid }: DeskProps & { d: Decisio
             <Button small kind="plain" disabled={busy} onClick={reject}>{no}</Button>
           </div>
         </form>
-      ) : manage ? (
+      ) : manage && gate.held ? gate.panel : manage ? (
         <div className="answers">
           <Button small kind="primary" disabled={busy} onClick={approve}>{yes}</Button>
           {d.geometry && <Button small disabled={busy || changing} onClick={onChange}>Change</Button>}

@@ -2,7 +2,6 @@
 
 import { ApiError, type AppState, type LonLat, type Polygon } from "../api";
 import { signedDistance } from "../geo";
-import type { DrawKind } from "../map/draw";
 
 export type Step = "name" | "place" | "paddock" | "herd";
 export const STEPS: Step[] = ["name", "place", "paddock", "herd"];
@@ -30,13 +29,6 @@ export function placeHint(o: { zoom: number; found: boolean; pin: "none" | "seen
   if (o.zoom >= PIN_ZOOM) return o.pin === "off" ? `The pin is out of view. ${click} your farm to move it here.` : `${click} your farm on the map.`;
   if (o.found) return `${click} near your farm to get closer.`;
   return `Search a town or address, then ${click.toLowerCase()} your farm on the map.`;
-}
-
-// What to do next while drawing. `corners`: how many are down so far.
-export function drawHint(kind: DrawKind, corners: number, touch: boolean): string {
-  const click = touch ? "Tap" : "Click";
-  if (corners === 0) return `${click} each corner of the ${kind === "paddock" ? "paddock" : "shape"}, then the first corner again to finish.`;
-  return corners < 3 ? `${click} the next corner.` : `${click} the next corner, or the first one to finish.`;
 }
 
 // With the map itself focused, keys do what a click does, at a cross in its middle.

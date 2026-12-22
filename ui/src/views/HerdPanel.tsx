@@ -4,6 +4,7 @@ import { areaHa, inside, interiorPoint } from "../geo";
 import { guarded, HERD_PANEL, herdMenu, herdPanel, interleave, sectionNodes, useSections } from "../registry";
 import { behindOf, collarLabels, outOf, store, useStore } from "../store";
 import { useCan } from "../store/me";
+import { PilotStatus } from "../shell/Desk";
 import { ackLine } from "../store/boundary";
 import { ackWords } from "./ack";
 import { summarize, undrawn } from "../store/live";
@@ -128,10 +129,6 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
       <section className="dec">
         {sweeping && (
           <>
-            <p className="call sweep">
-              <span>{moveTo ? `Moving to ${moveTo}` : "Moving"}</span>
-              {move.remaining_m >= 1 && <span className="rem mono" title="To the target">{u.len(move.remaining_m)}</span>}
-            </p>
             <div className="acts">
               {behind.length > 0 && (
                 <button type="button" className="behind mono" onClick={() => onFocusCollars(behind)}>{behind.length} behind</button>
@@ -143,7 +140,6 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
         {!sweeping && <>
         {live?.status === "running" && (
           <>
-            <p className="call dim">Deciding where {herd.name} goes next</p>
             <ul className="log mono">{(logs[live.id] ?? []).map((l, i) => <li key={i}>{l}</li>)}</ul>
           </>
         )}
@@ -275,6 +271,7 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
         </div>
       )}
       {item && <div className="hitem">{guarded(item.id, <item.Item herdId={herd.id} />)}</div>}
+      <PilotStatus herdId={herd.id} next />
       {interleave([
         { key: "decision", order: HERD_PANEL.decision, node: decision },
         { key: "escapes", order: HERD_PANEL.escapes, node: escapes },

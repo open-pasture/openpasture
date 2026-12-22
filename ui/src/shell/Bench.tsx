@@ -19,7 +19,7 @@ import { HerdPanel } from "../views/HerdPanel";
 import { ask, mapState } from "./bus";
 import { alerts, loadAlerts } from "../store/a-engine";
 import { asksOf } from "./asks";
-import { asksPing, Desk, Pilot } from "./Desk";
+import { asksPing, Desk, PilotStatus } from "./Desk";
 import { FarmHead, FarmSidebar, HerdSwitch } from "./Farm";
 import { closeDrawer, openPane, panes, showing, togglePane, type Pane } from "./panes";
 import { close, hashOf, prune, tabs, visit, type Tab } from "./tabs";
@@ -214,7 +214,7 @@ function NowBar({ covered }: { covered: boolean }) {
   if (!herdId) return null;
   return (
     <div className="bnow" inert={covered}>
-      <Pilot herdId={herdId} changing={false} onChange={nothing} onFocusCollar={nothing} onFocusCollars={nothing} />
+      <PilotStatus herdId={herdId} />
       {n > 0 && <span className="bneeds" data-high={high || undefined} aria-hidden="true">{n === 1 ? "1 needs you" : `${n} need you`}</span>}
       <Icon name="chev" size={7} accent="currentColor" />
       <button type="button" className="bnowopen" aria-expanded={false} aria-controls={PANE_ID.side}
@@ -223,7 +223,6 @@ function NowBar({ covered }: { covered: boolean }) {
     </div>
   );
 }
-const nothing = () => {};
 
 // Who is reading: their initial, opening Settings. The phone's top bar has it too.
 export function You() {
@@ -353,7 +352,7 @@ function Status() {
   const now = useNow(15_000);
   const mine = collars.filter((c) => c.herd_id === herdId);
   const newest = mine.reduce<string | undefined>((m, c) => (c.last_seen && (!m || c.last_seen > m) ? c.last_seen : m), undefined);
-  const line = ackLine(bstat, new Set(mine.map((c) => c.id)));
+  const line = ackLine(bstat, new Set(mine.filter((c) => !c.parked_at).map((c) => c.id)));
   const sum = summarize(mine.filter((c) => !c.parked_at));
   // The dot blinks as reports land, at most about once a second.
   const [beat, setBeat] = useState(0);
