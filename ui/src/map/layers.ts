@@ -75,7 +75,7 @@ export function setEscapes(map: MLMap, gs: Polygon[]) {
 export class Labels {
   private markers = new Map<string, maplibregl.Marker>();
   constructor(private map: MLMap) {}
-  set(items: { id: string; at: [number, number]; text: string; tone?: "grass" | "blaze" }[]) {
+  set(items: { id: string; at: [number, number]; text: string; sub?: string; tone?: "grass" | "blaze" }[]) {
     const seen = new Set<string>();
     for (const it of items) {
       seen.add(it.id);
@@ -89,6 +89,12 @@ export class Labels {
       m.setLngLat(it.at);
       const el = m.getElement();
       el.textContent = it.text;
+      if (it.sub) {
+        const sub = document.createElement("span");
+        sub.className = "psub";
+        sub.textContent = it.sub;
+        el.append(sub);
+      }
       el.dataset.tone = it.tone ?? "";
     }
     for (const [id, m] of this.markers)
@@ -102,11 +108,12 @@ export class Labels {
   }
 }
 
-export function paddockLabels(paddocks: Paddock[], grazingId?: string, proposedId?: string) {
+export function paddockLabels(paddocks: Paddock[], grazingId?: string, proposedId?: string, sub?: (p: Paddock) => string) {
   return paddocks.map((p) => ({
     id: p.id,
     at: labelPoint(p.geometry),
     text: p.name,
+    sub: sub?.(p),
     tone: p.id === proposedId ? ("blaze" as const) : p.id === grazingId ? ("grass" as const) : undefined,
   }));
 }

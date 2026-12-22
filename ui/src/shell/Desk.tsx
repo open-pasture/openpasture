@@ -15,7 +15,7 @@ import { undrawn } from "../store/live";
 import { useAction } from "../store/action";
 import { useCan } from "../store/me";
 import { createSlice } from "../store/slice";
-import { Button, Icon, Input, Mark, Menu } from "../ui";
+import { Button, HoldButton, Icon, Input, Mark, Menu } from "../ui";
 import { useUnits } from "../units";
 import { clock, useNow } from "../util";
 import { targetPaddock, Why } from "../views/HerdPanel";
@@ -26,6 +26,8 @@ import { Held, useGate } from "../features/rules/gate";
 import { ActionError } from "./ActionError";
 import { addCollar, ask, mapState } from "./bus";
 import { daysIn, Shape } from "./Farm";
+import { MoveProgress } from "./MoveProgress";
+import { openPane } from "./panes";
 import { calmLine, pilotState, toneOf, vitalsOf, type PilotState } from "./pilot";
 import { placeWords, whereabouts } from "./where";
 import "./desk.css";
@@ -85,20 +87,20 @@ function Pilot({ herdId, onFocusCollar, onFocusCollars }: DeskProps) {
   const failed = mine[0]?.status === "failed" ? mine[0].error : undefined;
   const log = running ? (logs[running.id] ?? []).slice(-3) : [];
 
+  // Walking: who is across says more than who is inside a line that is moving.
+  const begun = pilot.k === "moving" && pilot.begun && !pilot.at;
+
   return (
     <section className="pilot" data-tone={toneOf(pilot)} aria-label="openpasture">
       <p className="pline"><i className="pdot" aria-hidden="true" /><span><PilotLine pilot={pilot} herd={herd} move={move} now={now} /></span></p>
-      <Vitals collars={collars} now={now} onFocus={onFocusCollars} />
+      {begun ? (
+        <MoveProgress herdId={herdId} move={move!} collars={collars} behind={behind} paused={pilot.paused} tend={tend} busy={busy}
+          onStop={() => void act.run(() => api.stopMove(herdId))} onFocus={onFocusCollars} />
+      ) : <Vitals collars={collars} now={now} onFocus={onFocusCollars} />}
       <NextStep pilot={pilot} herd={herd} waiting={mine.some((d) => d.status === "proposed")} />
       {log.length > 0 && <ul className="plog mono">{log.map((l, i) => <li key={i}>{l}</li>)}</ul>}
-      {(sweeping && behind.length > 0) || out.length > 0 ? (
+      {out.length > 0 && (
         <ul className="pjobs">
-          {sweeping && behind.length > 0 && (
-            <li>
-              <button type="button" className="pjob" onClick={() => onFocusCollars(behind)}>{behind.length} behind the sweep</button>
-              {tend && <Button small kind="plain" disabled={busy} onClick={() => act.run(() => api.stopMove(herdId))}>Stop the move</Button>}
-            </li>
-          )}
           {out.map((e) => (
             <li key={e.id}>
               <button type="button" className="pjob" onClick={() => onFocusCollar(e.collar_id)}>
@@ -108,8 +110,8 @@ function Pilot({ herdId, onFocusCollar, onFocusCollars }: DeskProps) {
             </li>
           ))}
         </ul>
-      ) : null}
-      {sweeping && !behind.length && tend && (
+      )}
+      {sweeping && !begun && tend && (
         <div className="pjobs solo"><Button small kind="plain" disabled={busy} onClick={() => act.run(() => api.stopMove(herdId))}>Stop the move</Button></div>
       )}
       <ActionError action={act} />
@@ -203,7 +205,11 @@ function NextStep({ pilot: s, herd, waiting }: { pilot: PilotState; herd: Herd; 
     return (
       <>
         <p className="pnote">It has no collars.</p>
-        {manage && <div className="pnext"><Button small onClick={() => addCollar.set((n) => n + 1)}>Add a collar</Button></div>}
+        {manage && <div className="pnext"><Button small onClick={() => {
+          // Its form is in the herd panel, which may be put away.
+          openPane("side");
+          setTimeout(() => addCollar.set((n) => n + 1));
+        }}>Add a collar</Button></div>}
       </>
     );
   if (s.k === "parked")
@@ -221,7 +227,7 @@ function NextStep({ pilot: s, herd, waiting }: { pilot: PilotState; herd: Herd; 
       </p>
       {/* A call waiting for an answer is the next step itself. */}
       {manage && !waiting && (paddock ? (
-        <div className="pnext"><Button small onClick={() => { toMap(); ask({ k: "paddock", id: paddock.id }); }}>Fence it in {paddock.name}</Button></div>
+        <div className="pnext"><Button small onClick={() => { toMap(); ask({ k: "paddock", id: paddock.id, act: true }); }}>Fence it in {paddock.name}</Button></div>
       ) : !onMap && <div className="pnext"><Button small onClick={toMap}>Open the map</Button></div>)}
     </>
   );
@@ -442,7 +448,9 @@ function DecisionAsk({ d, changing, onChange, onSaid }: DeskProps & { d: Decisio
         {blocked && <WayBlocked refused={way.refused} to={to?.name} />}
         {way.failed && !blocked && <WayUnknown />}
         <div className="answers">
-          {!blocked && <Button small kind="primary" disabled={busy || !way.checked} onClick={approve}>{way.checked ? yes : "Checking"}</Button>}
+          {!blocked && (d.action === "MOVE"
+            ? <HoldButton className="sm" disabled={busy || !way.checked} onHold={() => void approve()}>{way.checked ? `Hold to ${yes.toLowerCase()}` : "Checking"}</HoldButton>
+            : <Button small kind="primary" disabled={busy || !way.checked} onClick={approve}>{way.checked ? yes : "Checking"}</Button>)}
           {d.geometry && <Button small disabled={busy || changing} onClick={onChange}>Change</Button>}
           <Button small kind="plain" disabled={busy} onClick={reject}>{no}</Button>
         </div>

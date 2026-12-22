@@ -1,0 +1,56 @@
+/* the map as the home screen (shell/Home.tsx, and Bench.tsx's data-home) */
+.hcard{position:absolute;left:12px;bottom:12px;z-index:1;width:min(368px,calc(100% - 24px));max-height:calc(100% - 72px);overflow-y:auto;border:1px solid rgba(255,255,255,.08);border-radius:var(--r-xl);background:var(--glass2);backdrop-filter:blur(20px) saturate(1.4);-webkit-backdrop-filter:blur(20px) saturate(1.4);box-shadow:var(--shadow-pop);animation:rise .25s cubic-bezier(.2,.8,.2,1) both}
+.hcard>*{padding-left:18px;padding-right:18px}
+.hcard>.hswrap{padding:0;margin:10px 10px 0}
+.hcard .hsw{background:transparent}
+.hcard .pline{padding-right:0;font-size:20px;line-height:1.3}
+.hcard .pdot{top:-3px}
+.hcard .asks{max-height:none;overflow:visible}
+.hcard .ask h3{font-size:20px;line-height:1.3}
+/* the answer is the biggest thing on the card, the others beside it */
+.hcard .answers{flex-wrap:wrap;margin-left:0}
+.hcard .answers .btn{height:44px;padding:0 10px;font-size:var(--fs);border-radius:var(--r)}
+.hcard .answers .btn.primary{flex:1 1 110px}
+.hcard .pnext{margin-left:0}
+.hcard .pnext .btn{flex:1;height:44px;font-size:var(--fs);border-radius:var(--r)}
+.hmore{display:flex;align-items:center;justify-content:space-between;width:100%;height:40px;font-size:var(--fs-sm);color:var(--fg3)}
+.hmore:hover{color:var(--fg);background:var(--hover)}
+.hmore:focus-visible{outline-offset:-2px}
+
+/* along the top right: the weather where the herd is, and what the map can show */
+.mapright{position:absolute;top:12px;right:12px;z-index:2;display:flex;align-items:center;gap:6px}
+.mapright .layersmenu,.mapright .mapsim{position:static}
+.mapright .layersmenu{flex-direction:row-reverse;gap:6px}
+.mapright .layersmenu .menu{top:calc(100% + 6px);bottom:auto}
+.wchip,.mapright .mapsim{display:flex;align-items:center;gap:8px;height:28px;padding:0 9px;border-radius:var(--r-sm);background:var(--glass);backdrop-filter:blur(14px) saturate(1.3);-webkit-backdrop-filter:blur(14px) saturate(1.3);font-size:var(--fs-sm);color:var(--fg)}
+.mapright .mapsim{color:var(--fg2)}
+
+/* Draw: every tool, with what it is for */
+.dtool{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:16px;width:100%;text-align:left}
+.dtool small{grid-column:1;font-size:var(--fs-sm);line-height:18px;color:var(--fg3)}
+.dtool kbd{grid-row:1;grid-column:2}
+.tools .menu:has(.dtool){min-width:310px;max-height:calc(100vh - 80px);overflow:auto}
+.tools .menu button:has(.dtool){height:auto;padding-top:6px;padding-bottom:6px}
+
+/* with the map alone, only what is out of the ordinary shows of the status line, over the map */
+.bench[data-bare]{--tabs:0px}
+.bench[data-home]{grid-template-rows:minmax(0,1fr)}
+.bench[data-home]>.bstatus{position:absolute;right:12px;bottom:40px;height:auto;padding:0;gap:6px;border:0;background:none;overflow:visible}
+.bench[data-home]>.bright:not([data-away])~.bstatus{right:348px}
+.bench[data-home]>.bstatus>*{margin:0;height:28px;padding:0 10px;display:flex;align-items:center;gap:7px;border-radius:var(--r-sm);background:var(--glass2);box-shadow:var(--shadow)}
+.bench[data-home]>.bstatus:empty{display:none}
+/* half a screen: the card lies along the foot, what is going on beside what is asked, so the herd
+   shows above it */
+@media (max-width:1099px){
+  .hcard{right:12px;bottom:36px;width:auto;max-height:46%;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto 1fr}
+  .hcard>.hswrap,.hcard>.hmore{grid-column:1/-1}
+  .hcard>.pilot{border-bottom:0;grid-row:span 2}
+  .hcard>.asks{border-left:1px solid var(--line);border-bottom:0}
+  .hcard>.watch{grid-column:2;border-left:1px solid var(--line);border-bottom:0}
+  .hcard>.hmore{border-top:1px solid var(--line)}
+  .hcard .pline,.hcard .ask h3{font-size:var(--fs-lg)}
+  .bench[data-home]>.bstatus,.bench[data-home]>.bright:not([data-away])~.bstatus{top:48px;bottom:auto;right:12px}
+}
+
+.plabel{text-align:center}
+.plabel .psub{display:block;font-family:var(--sans);font-size:var(--fs-xs);line-height:16px;color:var(--fg2)}

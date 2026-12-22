@@ -1,10 +1,11 @@
 // The desktop app: a rail of views down the left, the view's sidebar beside it (the farm's
 // paddocks unless the view brings its own), the open views as tabs over the one showing, the herd
 // panel on the right and a status line along the foot. A window too narrow for all of it keeps the
-// view full width, with the sidebar and the herd panel sliding over it (panes.ts). Phones keep the
+// view full width, with the sidebar and the herd panel sliding over it (panes.ts). The map is home:
+// the farm fills the window, with a card over it for the herd panel's part (Home.tsx). Phones keep the
 // one-column shell in App.
 
-import { Suspense, useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
+import { Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { guarded, keyOwner, shortcuts, sidebars, topbar, type ViewItem } from "../registry";
 import { store, useStore } from "../store";
 import { ackLine } from "../store/boundary";
@@ -22,7 +23,7 @@ import { asksOf } from "./asks";
 import { vitalsOf, type Vital } from "./pilot";
 import { asksPing, Desk, PilotStatus } from "./Desk";
 import { FarmHead, FarmSidebar, HerdSwitch } from "./Farm";
-import { closeDrawer, openPane, panes, showing, togglePane, type Pane } from "./panes";
+import { closeDrawer, openPane, panes, showing, showingMap, togglePane, type Pane } from "./panes";
 import { close, hashOf, prune, tabs, visit, type Tab } from "./tabs";
 import { UpdateButton } from "./UpdateButton";
 import { allSimulated, collarCount } from "../sim";
@@ -56,22 +57,26 @@ export function Bench({ nav, cur, view, rest }: { nav: ViewItem[]; cur: ViewItem
   const narrow = panes.use((s) => s.narrow);
   const drawer = panes.use((s) => s.drawer);
   const panel = !!cur && cur.side !== false;
+  const home = cur?.id === "map";
+  useLayoutEffect(() => showingMap(home), [home]);
+  // One view open and nothing beside it: no tabs to choose from, so no bar for them.
+  const bare = tabs.use((l) => l.length < 2) && home && (narrow || (!navOpen && !open));
   useDrawer(drawer);
   // Going anywhere, from a drawer or past it, shows the place (or the asks someone came for).
   useEffect(() => {
-    if (asksNext) openPane("side");
+    if (asksNext && !home) openPane("side");
     else closeDrawer();
     asksNext = false;
   }, [cur?.id, shownRest]);
 
   // In a narrow window both panes stay mounted, out of sight and out of reach, so they can slide.
   return (
-    <div className="bench">
+    <div className="bench" data-home={home || undefined} data-bare={bare || undefined}>
       <Rail nav={nav} cur={cur} />
       {(navOpen || narrow) && cur && <Sidebar view={cur} rest={shownRest} away={!navOpen} />}
       <div className="bmain">
-        <Tabs nav={nav} cur={cur} panel={panel} />
-        {narrow && panel && <NowBar covered={!!drawer} />}
+        {!bare && <Tabs nav={nav} cur={cur} panel={panel} />}
+        {narrow && panel && !home && <NowBar covered={!!drawer} />}
         <main inert={!!drawer}>
           <Suspense fallback={null}>
             {cur && <div key={cur.id} className="bview">{guarded(cur.id, <cur.View rest={shownRest} />)}</div>}
@@ -80,7 +85,7 @@ export function Bench({ nav, cur, view, rest }: { nav: ViewItem[]; cur: ViewItem
       </div>
       {narrow && <div className="bscrim" data-on={drawer ? "" : undefined} onClick={closeDrawer} aria-hidden="true" />}
       {panel && (open || narrow) && <Side away={!open} />}
-      <Status />
+      <Status home={home} />
     </div>
   );
 }
@@ -176,7 +181,10 @@ function useAsks() {
 // The herd panel, opened if it was put away, at its asks. From a view without one, on the map.
 let asksNext = false;
 function showAsks(here: boolean) {
-  if (here) openPane("side");
+  // On the map its card has them, unless the panel is open.
+  if (here) {
+    if (!panes.get().map.on) openPane("side");
+  }
   else {
     asksNext = true;
     location.hash = "#/map";
@@ -302,19 +310,20 @@ function useTabLabel(nav: ViewItem[]) {
 
 // The herd panel beside the view. On the map it points the map; elsewhere an animal opens its
 // page and a group opens the Herd table with them selected.
+function changeProposal() {
+  if (!mapState.get().on) location.hash = "#/map";
+  ask({ k: "change" });
+}
+
 function Side({ away }: { away: boolean }) {
   const changing = mapState.use((v) => v.changing);
   const herdId = useStore((s) => s.herdId);
-  const change = () => {
-    if (!mapState.get().on) location.hash = "#/map";
-    ask({ k: "change" });
-  };
   return (
     <div className="bright" id={PANE_ID.side} role="group" aria-label="Herd panel" tabIndex={-1} inert={away} data-away={away || undefined}>
       <HerdPanel
-        desk={herdId && <Desk herdId={herdId} changing={changing} onChange={change} onFocusCollar={focusOne} onFocusCollars={focus} />}
+        desk={herdId && <Desk herdId={herdId} changing={changing} onChange={changeProposal} onFocusCollar={focusOne} onFocusCollars={focus} />}
         changing={changing}
-        onChange={change}
+        onChange={changeProposal}
         onFocusCollar={focusOne}
         onFocusCollars={focus}
         onHoverCollar={(id) => mapState.get().on && ask({ k: "hover", id })}
@@ -341,7 +350,8 @@ function focusOne(id: string) {
 
 // ---- status -----------------------------------------------------------------------------
 
-function Status() {
+// `home`: over the map, only what is out of the ordinary.
+function Status({ home }: { home: boolean }) {
   const up = useStore((s) => s.up);
   // Something the farmer waits on has gone unanswered for a few seconds.
   const slow = useStore((s) => !!s.slow);
@@ -372,6 +382,15 @@ function Status() {
   const time = farm?.timezone
     ? new Date(now).toLocaleTimeString(undefined, { timeZone: farm.timezone, hour: "2-digit", minute: "2-digit", timeZoneName: "short" })
     : undefined;
+  if (home) return (
+    <footer className="bstatus">
+      {(!up || slow) && <span className={"bconn" + (up ? " up" : "")}><i />{up ? "slow" : "offline"}</span>}
+      {items.map((t) => guarded(t.id, <t.Item />))}
+      {outside.length > 0 && <button type="button" className="bwarn" onClick={() => focus(outside)}>{outside.length} out</button>}
+      {low.length > 0 && <button type="button" className="bwarn" onClick={() => focus(low)}>{low.length} low battery</button>}
+      <UpdateButton />
+    </footer>
+  );
   return (
     <footer className="bstatus">
       <span className={"bconn" + (up ? " up" : "")}><i key={beat} className={beat ? "beat" : undefined} />{up ? (slow ? "slow" : "connected") : "offline"}</span>

@@ -41,12 +41,12 @@ export class Animals {
   private onZoom = () => this.outline();
 
   constructor(private map: MLMap, private labelOf: (id: string) => string | undefined = () => undefined) {
-    map.addImage("sq-inside", square(C.grass, 7), { pixelRatio: PR });
-    map.addImage("sq-warning", square(C.warn, 7), { pixelRatio: PR });
-    map.addImage("sq-outside", square(C.red, 7), { pixelRatio: PR });
-    map.addImage("sq-unknown", square(C.fg3, 7), { pixelRatio: PR });
-    map.addImage("sq-ring", square(C.fg, 13, true), { pixelRatio: PR });
-    map.addImage("sq-lag", square(C.warn, 13, true), { pixelRatio: PR });
+    map.addImage("sq-inside", square(C.grass, 10), { pixelRatio: PR });
+    map.addImage("sq-warning", square(C.warn, 10), { pixelRatio: PR });
+    map.addImage("sq-outside", square(C.red, 10), { pixelRatio: PR });
+    map.addImage("sq-unknown", square(C.fg3, 10), { pixelRatio: PR });
+    map.addImage("sq-ring", square(C.fg, 16, true), { pixelRatio: PR });
+    map.addImage("sq-lag", square(C.warn, 16, true), { pixelRatio: PR });
     // Feature ids are collar ids, so each frame sends only a diff.
     map.addSource("animals", { type: "geojson", data: fc([]), promoteId: "id" });
     map.addSource("herd-outline", { type: "geojson", data: fc([]) });

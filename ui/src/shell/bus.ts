@@ -6,7 +6,8 @@ import { createSlice } from "../store/slice";
 import { closeDrawer } from "./panes";
 
 export type MapAsk =
-  | { k: "paddock"; id: string }
+  // `act`: with its question open (fence the herd there), not only its sheet.
+  | { k: "paddock"; id: string; act?: boolean }
   | { k: "collar"; id: string }
   | { k: "collars"; ids: string[] }
   | { k: "hover"; id?: string }
@@ -27,5 +28,6 @@ export const ask = (a: MapAsk) => {
 export const addCollar = createSlice(0);
 
 // What the map tells the shell: whether it is mounted, whether a proposal is being changed, the
-// paddock whose sheet is open and the one under the pointer.
-export const mapState = createSlice<{ on: boolean; changing: boolean; paddock?: string; hoverPaddock?: string }>({ on: false, changing: false });
+// paddock whose sheet is open and the one under the pointer. `drawing`: a tool, a changed proposal
+// or a reshaped paddock has the map.
+export const mapState = createSlice<{ on: boolean; changing: boolean; drawing: boolean; paddock?: string; hoverPaddock?: string }>({ on: false, changing: false, drawing: false });

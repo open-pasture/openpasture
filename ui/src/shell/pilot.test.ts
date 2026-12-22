@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { rect } from "../geo";
 import type { Alert, Boundary, BoundaryStatus, Collar, Decision, Escape, Move, Paddock } from "../api";
-import { calmLine, pilotState, toneOf, vitalsOf, type PilotFacts, type PilotState } from "./pilot";
+import { calmLine, crossing, pilotState, toneOf, vitalsOf, type PilotFacts, type PilotState } from "./pilot";
 
 const now = Date.now();
 const ago = (ms: number) => new Date(now - ms).toISOString();
@@ -106,6 +106,12 @@ test("an animal that is out without being brought back, or can't be heard, isn't
   expect(calm(moving, { collars: out })).toBe("1 is outside the boundary. openpasture is watching.");
   const gone = four.map((c) => (c.id === "c1" ? { ...c, last_seen: ago(30 * MIN) } : c));
   expect(calm(moving, { collars: gone, boundary: { acks: [], escapes: [escape("c1")] } })).toBe("Can't hear 1's collar right now.");
+});
+
+test("a move counts each animal once: across, still walking, or left behind", () => {
+  const fix = (x: number) => ({ last_fix: { at: ago(0), point: [x, 38.5905] } as Collar["last_fix"] });
+  const cs = [collar("in", fix(-96.479)), collar("on", fix(-96.49)), collar("late", fix(-96.49)), collar("new")];
+  expect(crossing(move(), cs, ["late"])).toEqual({ across: ["in"], walking: ["on", "new"] });
 });
 
 test("no calm line where the pilot itself says what is wrong or comes next", () => {

@@ -11,13 +11,13 @@ import "../../styles/c.css";
 
 // Strips cut the paddock the herd is in.
 tools.register({
-  id: "strip", label: "Strip", key: "t", group: "bar", order: 20, minRole: "manager",
+  id: "strip", label: "Strip", hint: "Open the paddock a strip at a time", key: "t", group: "bar", order: 20, minRole: "manager",
   when: (c) => !!c.herd?.paddock_id && c.state.paddocks.some((p) => p.id === c.herd?.paddock_id),
   Tool: lazyTool(() => import("./StripTool").then((m) => m.StripTool)),
 });
 // Anything on the map to catch.
 tools.register({
-  id: "lasso", label: "Lasso", key: "l", group: "bar", order: 40, minRole: "manager",
+  id: "lasso", label: "Lasso", hint: "Pick animals by circling them", key: "l", group: "bar", order: 40, minRole: "manager",
   when: () => store.get().collars.some((c) => c.last_fix),
   Tool: lazyTool(() => import("./LassoTool").then((m) => m.LassoTool)),
 });

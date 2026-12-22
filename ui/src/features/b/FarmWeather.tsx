@@ -13,9 +13,8 @@ const WET_MM = 1;
 
 const weekday = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
 
-export function FarmWeather({ herdId }: { herdId?: string }) {
-  const u = useUnits();
-  const tz = useStore((s) => s.state?.farm?.timezone);
+// The weather where the herd is.
+function useWeather(herdId?: string): Weather | undefined {
   // The herd's paddock, else the farm's first.
   const padId = useStore((s) => s.state?.herds.find((h) => h.id === herdId)?.paddock_id ?? s.state?.paddocks[0]?.id);
   const [w, setW] = useState<Weather>();
@@ -33,7 +32,28 @@ export function FarmWeather({ herdId }: { herdId?: string }) {
       live = false;
     };
   }, [padId]);
+  return w;
+}
 
+// Over the map, where the sidebar is put away: the temperature now, and today's rain if any comes.
+export function WeatherChip({ herdId }: { herdId?: string }) {
+  const u = useUnits();
+  const tz = useStore((s) => s.state?.farm?.timezone);
+  const w = useWeather(herdId);
+  const now = w?.current?.air_temp_c;
+  if (typeof now !== "number") return null;
+  const wet = w?.forecast?.find((d) => d.date === todayIn(tz))?.precip_mm;
+  return (
+    <span className="wchip mono" title="Where the herd is, now">
+      {temp(now, u.units)}{typeof wet === "number" && wet >= WET_MM && <span className="fwp">{rain(wet, u.units)} today</span>}
+    </span>
+  );
+}
+
+export function FarmWeather({ herdId }: { herdId?: string }) {
+  const u = useUnits();
+  const tz = useStore((s) => s.state?.farm?.timezone);
+  const w = useWeather(herdId);
   if (!w) return null;
   const now = w.current?.air_temp_c;
   const today = todayIn(tz);

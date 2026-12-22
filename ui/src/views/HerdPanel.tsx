@@ -8,10 +8,11 @@ import { useWay, WayBlocked, WayUnknown } from "../features/f/Way";
 import { decisionAnswers, decisionAsk } from "../shell/asks";
 import { PilotStatus } from "../shell/Desk";
 import { vitalsOf, type Vital } from "../shell/pilot";
+import { MoveProgress } from "../shell/MoveProgress";
 import { ackLine } from "../store/boundary";
 import { ackWords } from "./ack";
 import { summarize, undrawn } from "../store/live";
-import { Button, Copy, Input, Menu, Segmented } from "../ui";
+import { Button, Copy, HoldButton, Input, Menu, Segmented } from "../ui";
 import { useUnits } from "../units";
 import { age, clock, useNow } from "../util";
 import { collarCount, SIMULATED } from "../sim";
@@ -102,6 +103,8 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
     }
   };
 
+  const approve = () => live && act(() => gate.run(async (confirm, confirm_token) => void (await api.respond(live.id, { action: "approve", confirm, confirm_token }))));
+
   const setAutonomy = (autonomy: Autonomy) => act(async () => {
     // The wait again: the next length.
     const patch: Partial<Herd> = autonomy === "timer" && herd.autonomy === "timer"
@@ -127,16 +130,14 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
       </div>}
 
       <section className="dec">
-        {sweeping && (
-          <>
-            <div className="acts">
-              {behind.length > 0 && (
-                <button type="button" className="behind mono" onClick={() => onFocusCollars(behind)}>{behind.length} behind</button>
-              )}
-              {tend && <Button small kind="plain" className="stop" disabled={busy || gate.busy} onClick={() => act(() => api.stopMove(herd.id))}>Stop</Button>}
-            </div>
-          </>
-        )}
+        {sweeping && (move.step > 0 ? (
+          <MoveProgress herdId={herd.id} move={move} collars={collars} behind={behind} paused={false} tend={tend} busy={busy}
+            onStop={() => void act(() => api.stopMove(herd.id))} onFocus={onFocusCollars} />
+        ) : tend && (
+          <div className="acts">
+            <Button small kind="plain" className="stop" disabled={busy} onClick={() => act(() => api.stopMove(herd.id))}>Stop the move</Button>
+          </div>
+        ))}
         {!sweeping && <>
         {live?.status === "running" && (
           <>
@@ -177,9 +178,9 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
             {manage && <div className="acts">
               <Button small kind="plain" disabled={busy || gate.busy} onClick={() => act(() => api.respond(live.id, { action: "reject" }))}>{answers!.no}</Button>
               {live.geometry && <Button small disabled={busy || gate.busy || changing} onClick={onChange}>Change</Button>}
-              {!blocked && <Button small kind="primary" disabled={busy || gate.busy || !way.checked} onClick={() => act(() => gate.run(async (confirm, confirm_token) => void (await api.respond(live.id, { action: "approve", confirm, confirm_token }))))}>
-                {way.checked ? answers!.yes : "Checking"}
-              </Button>}
+              {!blocked && (live.action === "MOVE"
+                ? <HoldButton className="sm" disabled={busy || gate.busy || !way.checked} onHold={() => void approve()}>{way.checked ? `Hold to ${answers!.yes.toLowerCase()}` : "Checking"}</HoldButton>
+                : <Button small kind="primary" disabled={busy || gate.busy || !way.checked} onClick={approve}>{way.checked ? answers!.yes : "Checking"}</Button>)}
             </div>}
             {!blocked && gate.panel}
           </>

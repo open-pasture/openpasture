@@ -40,7 +40,7 @@ const style = (dim: number): StyleSpecification => ({
       type: "raster",
       source: "sat",
       // Dimmed and a little desaturated so grass and blaze overlays read.
-      paint: { "raster-brightness-max": dim, "raster-saturation": -0.25, "raster-contrast": 0.04, "raster-fade-duration": 200 },
+      paint: { "raster-brightness-max": dim, "raster-saturation": -0.1, "raster-contrast": 0.04, "raster-fade-duration": 200 },
     },
   ],
 });
@@ -48,7 +48,7 @@ const style = (dim: number): StyleSpecification => ({
 export function createMap(container: HTMLElement, o: { center?: LonLat; zoom?: number; dim?: number; interactive?: boolean } = {}): MLMap {
   const map = new maplibregl.Map({
     container,
-    style: style(o.dim ?? 0.72),
+    style: style(o.dim ?? 0.86),
     center: o.center ?? [-98, 39],
     zoom: o.zoom ?? (o.center ? 16 : 3),
     attributionControl: { compact: false },
