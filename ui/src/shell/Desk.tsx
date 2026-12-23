@@ -10,6 +10,8 @@ import { focus as focusAlert } from "../features/a-engine/focus";
 import { ageText, collarsOf, since } from "../features/a-engine/model";
 import { atLabel } from "../features/b/when";
 import { behindOf, collarLabels, outOf, store, useStore } from "../store";
+import { opened } from "../store/m";
+import { Answered } from "../features/m/Answered";
 import { alerts, applyAlert } from "../store/a-engine";
 import { undrawn } from "../store/live";
 import { useAction } from "../store/action";
@@ -304,6 +306,13 @@ function Asks(p: DeskProps) {
   const asks = asksOf(decisions, list, p.herdId);
   const calm = useCalm(p.herdId);
   const [open, setOpen] = useState<string>();
+  // A tapped notification's own question, whatever else is asked.
+  const wanted = opened.use((o) => (o?.herdId === p.herdId ? o : undefined));
+  useEffect(() => {
+    if (!wanted?.decision) return;
+    setOpen(wanted.decision);
+    opened.set(undefined);
+  }, [wanted]);
   // What was just answered, said back for a moment.
   const [said, setSaid] = useState<string>();
   useEffect(() => {
@@ -323,9 +332,10 @@ function Asks(p: DeskProps) {
   }, [ping]);
 
   const shown = asks.find((a) => a.id === open) ?? asks[0];
-  if (!shown && !said && !calm) return null;
+  if (!shown && !said && !calm && !wanted) return null;
   return (
     <section className="asks" ref={ref} aria-label="Needs you" data-none={!asks.length || undefined}>
+      <Answered herdId={p.herdId} />
       {said && <p className="said">{said}</p>}
       {!shown && !said && calm && (
         <p className="calm" data-busy={!calm.rest || undefined}>{calm.rest ? <Icon name="check" size={9} accent="currentColor" /> : <Mark size={9} />}{calm.text}</p>

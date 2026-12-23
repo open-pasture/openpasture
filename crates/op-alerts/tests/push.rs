@@ -293,6 +293,52 @@ async fn a_waiting_move_asks_its_question_with_its_reasons() {
     assert_eq!(n["url"], format!("/#/map?alert={}", alert.id));
 }
 
+/// A move with no reasons given is as much a question, and one that goes ahead by itself isn't kept past then.
+#[tokio::test]
+async fn a_timed_move_without_reasons_asks_until_it_goes_ahead() {
+    let f = Farm::new().await;
+    f.ctx.set_public_url(Some(PUBLIC_URL.into()));
+    let svc = Service::start().await;
+    let mia = f.person("Mia", Role::Manager, None, false, None).await;
+    let phone = Browser::new();
+    subscribe(&f, &mia, Role::Manager, &phone, &svc.endpoint(1)).await;
+    f.decision("MOVE", "proposed", t0() - mins(1), Some(op_core::time::now() + mins(10))).await;
+    f.eval(t0()).await;
+    f.route(t0() + mins(3)).await;
+    send_all(&f).await;
+
+    let got = svc.got();
+    assert_eq!(got.len(), 1, "{got:#?}");
+    let ttl: u32 = got[0].header("ttl").unwrap().parse().unwrap();
+    assert!((500..=600).contains(&ttl), "{ttl}");
+    let n = phone.decrypt(&got[0].body);
+    let title = n["title"].as_str().unwrap();
+    assert!(title.contains("move to P2") && title.ends_with('?'), "{title}");
+    assert_eq!(n["body"], "Test farm");
+    assert_eq!(n["asks"], true);
+}
+
+/// Answered between the message being queued and sent: nobody is asked.
+#[tokio::test]
+async fn an_answered_move_is_not_asked_about() {
+    let f = Farm::new().await;
+    f.ctx.set_public_url(Some(PUBLIC_URL.into()));
+    let svc = Service::start().await;
+    let mia = f.person("Mia", Role::Manager, None, false, None).await;
+    let phone = Browser::new();
+    subscribe(&f, &mia, Role::Manager, &phone, &svc.endpoint(1)).await;
+    let d = f.decision("MOVE", "proposed", t0() - mins(31), None).await;
+    f.eval(t0()).await;
+    f.route(t0() + mins(3)).await;
+    assert_eq!(f.messages_to(&mia).await.len(), 1);
+    f.decision_status(&d, "applied").await;
+    send_all(&f).await;
+
+    assert!(svc.got().is_empty(), "{:#?}", svc.got());
+    let m = f.messages_to(&mia).await;
+    assert_eq!((m[0].status.as_str(), m[0].error.as_deref()), ("failed", Some("Resolved before it could be sent.")));
+}
+
 #[tokio::test]
 async fn push_is_offered_only_over_https_and_once_a_browser_subscribed() {
     let f = Farm::new().await;

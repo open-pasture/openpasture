@@ -1352,7 +1352,8 @@ person's, else the farm's) hold warnings until they end and let critical through
 of the strip a schedule call is about) goes after `critical_window_s` and through quiet hours like a
 critical alert, unless those end at least 30 min before the deadline: then it waits for their end.
 Past the deadline it is a plain warning. A prompt whose decision was answered before it went out is
-resolved, not sent. Unacked critical alerts are sent again every `renotify_every_min` up to
+resolved, not sent, and one answered while its message was queued is not delivered ("Resolved before it
+could be sent."). Unacked critical alerts are sent again every `renotify_every_min` up to
 `renotify_max` times and escalate every `escalate_after_min` to matching people of the next role up not
 yet told (hand → manager → owner). The farm webhook (channel `webhook`) gets every notified alert once.
 
@@ -1589,10 +1590,10 @@ MySubscription = { id /* psh_… */, endpoint, created_at, last_ok? /* the push 
   reached over https, `push.enabled` is on, the key exists and at least one browser is subscribed;
   `person_channels` then offers it. A `push` message's `address` is the subscription id.
 - A message goes as one aes128gcm record (RFC 8291) with a VAPID JWT (RFC 8292; `aud` the push
-  service's origin, `exp` 12 h, `sub` the farm's https address), `TTL` 4 h for alerts, 12 h for the
-  brief, 1 h for a test, `Urgency: high` for alerts, and the alert id as `Topic`. The payload the
+  service's origin, `exp` 12 h, `sub` the farm's https address), `TTL` 4 h for alerts (a question that
+  goes ahead by itself: until then, if sooner), 12 h for the brief, 1 h for a test, `Urgency: high` for alerts, and the alert id as `Topic`. The payload the
   service worker shows: `{ title /* the farm's name */, body, tag /* alert id */, url /* "/#/map?alert=<id>" */, alert_id?, herd_id?, asks? }`;
-  a waiting decision has its question as `title`, its reasons as `body` and `asks: true`;
+  a waiting decision has its question as `title`, its reasons (else the farm's name) as `body` and `asks: true`;
   the body is the text without its texting instructions ("Reply OK to ack", "Reply Y or N. Code 4821").
 - 404 or 410 from the push service: the browser dropped it; the subscription is removed and the
   message fails "That phone stopped taking notifications.". 408, 429 and 5xx are tried again (5 s,

@@ -18,7 +18,8 @@ cut a release (see `docs/RELEASING.md`).
 - Move a herd from the paddock sheet: Move herd here, or Fence herd here, with the same checks as
   drawing a boundary. Deleting a paddock asks first.
 - A move waiting for your answer reads as a question with its reasons on the lock screen, and a tap
-  opens the app at the answer. Notifications no longer show the reply code meant for texts.
+  opens the app at that very question, or says it is no longer open. One answered already isn't sent.
+  Notifications no longer show the reply code meant for texts.
 - The map is the home screen on the desktop: the farm fills the window, and one card over it says
   what openpasture is doing and asks what it needs. Paddocks ([) and the herd panel (]) open
   beside it. Every drawing tool is in one Draw menu that says what each is for, and each paddock

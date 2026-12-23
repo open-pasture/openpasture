@@ -58,14 +58,29 @@ pub fn offline_backoff(age: chrono::Duration) -> Option<chrono::Duration> {
     (age < chrono::Duration::hours(OFFLINE_KEEP_H)).then(|| chrono::Duration::seconds(age.num_seconds().clamp(5, OFFLINE_EVERY_S)))
 }
 
-/// Why a text or email that waited isn't worth sending any more: every
-/// alert it tells about (one text can cover a group) resolved. (The
-/// webhook, a record for other systems, gets it anyway.)
+/// Why a message isn't worth sending any more: the decision it asks about was
+/// answered, however short a time ago, or it waited and every alert it tells
+/// about (one text can cover a group) resolved. (The webhook, a record for
+/// other systems, gets it anyway.)
 async fn stale(ctx: &Ctx, m: &MessageLog, now: DateTime<Utc>) -> anyhow::Result<Option<&'static str>> {
-    let waited = m.kind == "alert" && m.channel != "webhook" && now - m.created_at >= chrono::Duration::seconds(WAITED_S);
-    let Some(alert_id) = m.alert_id.as_deref().filter(|_| waited) else {
+    let Some(alert_id) = m.alert_id.as_deref().filter(|_| m.kind == "alert" && m.channel != "webhook") else {
         return Ok(None);
     };
+    let (asked, waiting): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(a.kind != 'decision_waiting' OR d.status IS NULL OR d.status = 'proposed'), 0)
+         FROM alerts a LEFT JOIN decisions d ON a.key = 'decision_waiting:' || d.id
+         WHERE a.id = ?1 OR a.id IN (SELECT alert_id FROM alert_notifications WHERE message_id = ?2)",
+    )
+    .bind(alert_id)
+    .bind(&m.id)
+    .fetch_one(ctx.db())
+    .await?;
+    if asked > 0 && waiting == 0 {
+        return Ok(Some("Resolved before it could be sent."));
+    }
+    if now - m.created_at < chrono::Duration::seconds(WAITED_S) {
+        return Ok(None);
+    }
     let (known, open): (i64, i64) = sqlx::query_as(
         "SELECT COUNT(*), COALESCE(SUM(status != 'resolved'), 0) FROM alerts
          WHERE id = ?1 OR id IN (SELECT alert_id FROM alert_notifications WHERE message_id = ?2)",

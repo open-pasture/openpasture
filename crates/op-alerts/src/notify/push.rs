@@ -426,6 +426,9 @@ pub struct Notice {
     /// A call waiting for this person's answer: it stays up until they look.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub asks: bool,
+    /// When the question answers itself: no use to a phone that is off until then.
+    #[serde(skip)]
+    pub until: Option<DateTime<Utc>>,
 }
 
 /// The longest reason under a question; a lock screen shows a few lines.
@@ -471,44 +474,57 @@ pub async fn notice(ctx: &Ctx, msg: &MessageLog) -> anyhow::Result<Notice> {
         Some(a) => sqlx::query_scalar("SELECT herd_id FROM alerts WHERE id = ?").bind(a).fetch_optional(ctx.db()).await?.flatten(),
         None => None,
     };
-    let reasons = match &msg.alert_id {
-        Some(a) => waiting_reasons(ctx, a).await?,
+    let waiting = match &msg.alert_id {
+        Some(a) => waiting(ctx, a).await?,
         None => None,
     };
     let text = notice_text(&msg.text);
-    let (title, body, asks) = match reasons {
-        Some(why) => (text, why, true),
-        None => (farm, text, false),
+    let (title, body, asks, until) = match waiting {
+        Some(w) => (text, w.why.unwrap_or(farm), true, w.until),
+        None => (farm, text, false, None),
     };
     let url = match (&msg.alert_id, &herd_id) {
         (Some(a), _) => format!("/#/map?alert={a}"),
         _ => "/#/map".to_owned(),
     };
-    Ok(Notice { title, body, tag: msg.alert_id.clone().unwrap_or_else(|| msg.id.clone()), url, alert_id: msg.alert_id.clone(), herd_id, asks })
+    Ok(Notice { title, body, tag: msg.alert_id.clone().unwrap_or_else(|| msg.id.clone()), url, alert_id: msg.alert_id.clone(), herd_id, asks, until })
 }
 
-/// Why, for an alert that is a decision waiting for an answer; `None` for any
-/// other alert, and once the decision is answered or gives no reasons.
-async fn waiting_reasons(ctx: &Ctx, alert_id: &str) -> anyhow::Result<Option<String>> {
-    let why: Option<Option<String>> = sqlx::query_scalar(
-        "SELECT d.reasoning FROM alerts a JOIN decisions d ON a.key = 'decision_waiting:' || d.id
+/// A decision waiting for an answer.
+struct Waiting {
+    /// Its reasons, if it gives any.
+    why: Option<String>,
+    /// When it goes ahead without an answer.
+    until: Option<DateTime<Utc>>,
+}
+
+/// The decision an alert says is waiting; `None` for any other alert, and once
+/// the decision is answered.
+async fn waiting(ctx: &Ctx, alert_id: &str) -> anyhow::Result<Option<Waiting>> {
+    let row: Option<(Option<String>, String)> = sqlx::query_as(
+        "SELECT d.reasoning, a.data FROM alerts a JOIN decisions d ON a.key = 'decision_waiting:' || d.id
          WHERE a.id = ? AND a.kind = 'decision_waiting' AND d.status = 'proposed'",
     )
     .bind(alert_id)
     .fetch_optional(ctx.db())
     .await?;
-    let why = why.flatten().map(|w| w.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|w| !w.is_empty());
-    Ok(why.map(|w| if w.chars().count() > REASON_CHARS { format!("{}…", w.chars().take(REASON_CHARS - 1).collect::<String>().trim_end()) } else { w }))
+    let Some((why, data)) = row else { return Ok(None) };
+    let why = why.map(|w| w.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|w| !w.is_empty());
+    let why = why.map(|w| if w.chars().count() > REASON_CHARS { format!("{}…", w.chars().take(REASON_CHARS - 1).collect::<String>().trim_end()) } else { w });
+    let data: Value = serde_json::from_str(&data).unwrap_or_default();
+    Ok(Some(Waiting { why, until: crate::routing::deadline("decision_waiting", &data, now()) }))
 }
 
 /// How long a push service keeps a message for a phone that is off: an
-/// alert matters for hours, the brief for the morning, a test briefly.
-pub fn ttl(kind: &str) -> u32 {
-    match kind {
+/// alert matters for hours, the brief for the morning, a test briefly, and a
+/// question no longer than it can be answered (`until`).
+pub fn ttl(kind: &str, until: Option<DateTime<Utc>>, now: DateTime<Utc>) -> u32 {
+    let most = match kind {
         "alert" => 4 * 3600,
         "brief" => 12 * 3600,
         _ => 3600,
-    }
+    };
+    until.map_or(most, |t| u32::try_from((t - now).num_seconds().max(0)).unwrap_or(most).min(most))
 }
 
 pub struct Push {
@@ -547,7 +563,7 @@ impl Push {
             .header("authorization", auth_header)
             .header("content-encoding", "aes128gcm")
             .header("content-type", "application/octet-stream")
-            .header("ttl", ttl(kind).to_string())
+            .header("ttl", ttl(kind, notice.until, now()).to_string())
             .header("urgency", if kind == "alert" { "high" } else { "normal" });
         // A topic is at most 32 base64url characters (RFC 8030 §5.4); alert ids are.
         if let Some(a) = notice.alert_id.as_deref().filter(|a| a.len() <= 32 && a.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')) {
@@ -785,6 +801,16 @@ async fn test_subscription(State(ctx): State<Ctx>, id: Identity, Path(sub_id): P
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_question_is_kept_no_longer_than_it_can_be_answered() {
+        let at = now();
+        let after = |m| Some(at + chrono::Duration::minutes(m));
+        assert_eq!(ttl("alert", None, at), 4 * 3600);
+        assert_eq!(ttl("alert", after(20), at), 20 * 60);
+        assert_eq!(ttl("alert", after(600), at), 4 * 3600);
+        assert_eq!(ttl("alert", after(-1), at), 0);
+    }
 
     /// RFC 8291 Appendix A.
     #[test]
