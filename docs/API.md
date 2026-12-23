@@ -844,7 +844,7 @@ Findings, most severe first:
 | `collars_offline` | warning | herd collars (not parked) with no report for 20 min | their last fixes |
 | `collars_no_holes` | warning | it has holes and some collars can't hold them | |
 | `animals_in_new_holes` | warning | animals inside a hole the active boundary doesn't have | their positions |
-| `way_unknown` | warning | the previewed sweep couldn't be followed to its end | |
+| `way_unknown` | warning (critical in `sweep.refused`) | no step of the previewed sweep can go yet; in `refused`, it began but couldn't be followed to its end | |
 | `animals_outside` | warning (info when a previewed sweep walks them in) | animals outside it | their positions |
 | `slots_full` | warning | staged, and some collars have no free slot or slot bytes for it yet | |
 | `simplified` | info | fitting to the collars changed the shape | |
@@ -861,11 +861,12 @@ interval for the first step to reach the collars. The pace is this herd's own ov
 finished sweeps (five at most, of five steps or more: length over minutes), else `13.1 ×
 head^-0.23` metres a minute (7.4 for 12 head, 4.9 for 72, 3.7 for 250; measured with collar-sim
 at the default 10 s fast intervals), slower in proportion when the fast intervals are longer. No
-preview when the herd is already inside, has no fresh positions, or the sweep can't be followed to
-its end (then `way_unknown` says the way wasn't checked whole, unless it is `refused` before that).
+preview when the herd is already inside, has no fresh positions, or no step can go yet (then the
+`way_unknown` finding says the way wasn't checked, and it is checked before the first step goes).
 
 `refused` are the hard findings of the first step the safety gate would refuse on the way, the
-target included as the last step; absent when none would be. The steps are judged on the map as it is
+target included as the last step; or one `way_unknown` when the sweep couldn't be followed to its end
+(over 2000 steps, or the herd stuck on the way). Absent when the way is clear. The steps are judged on the map as it is
 at `effective_at`, in every shape the herd's collars would enforce. A sweep step can't be confirmed
 past one, so the server won't start such a move, whoever sends it (see Safety gate), and the app
 doesn't offer it.

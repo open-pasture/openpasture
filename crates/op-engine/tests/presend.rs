@@ -145,12 +145,16 @@ impl T {
 impl T {
     /// Sending `body` is refused (409, nothing to confirm) for the road the
     /// check found on the way, and leaves nothing behind: no move, no boundary.
-    async fn refuses_like_the_check(&self, mut body: Value) {
+    async fn refuses_like_the_check(&self, body: Value) {
+        self.refuses_for("crosses_road", body).await;
+    }
+
+    async fn refuses_for(&self, code: &str, mut body: Value) {
         let before = self.status().await;
         body.as_object_mut().unwrap().remove("sweep");
         let (s, e) = self.req("POST", &format!("/api/herds/{}/boundary", self.herd), None, Some(body)).await;
         assert_eq!(s, StatusCode::CONFLICT, "{e}");
-        assert_eq!(e["findings"][0]["code"], "crosses_road", "{e}");
+        assert_eq!(e["findings"][0]["code"], code, "{e}");
         assert_eq!(e["confirm"], json!([]), "nobody can confirm a step on the way: {e}");
         let after = self.status().await;
         assert_eq!(after["active"]["version"], before["active"]["version"]);
@@ -337,6 +341,27 @@ async fn a_road_only_a_later_step_meets_stops_the_move_before_its_first() {
     let target = json!({ "geometry": rect(-50.0, 0.0, 0.0, 400.0), "sweep": true });
     assert_eq!(t.check(target.clone()).await["sweep"]["refused"][0]["code"], "crosses_road");
     t.refuses_like_the_check(target).await;
+}
+
+/// A herd so far off that the way can't be followed to its end isn't sent, with
+/// a road past where the check gave up or without one.
+#[tokio::test]
+async fn a_way_too_long_to_check_whole_is_not_started() {
+    let t = T::new().await;
+    t.send(json!({ "geometry": rect(-13000.0, 0.0, 0.0, 400.0) })).await;
+    for (i, k) in t.collars(6, true).await.iter().enumerate() {
+        t.fix(k, at(-12900.0 + 10.0 * i as f64, 200.0)).await;
+    }
+    let target = json!({ "geometry": rect(-300.0, 0.0, 0.0, 400.0), "sweep": true });
+    let c = t.check(target.clone()).await;
+    assert_eq!(c["sweep"]["refused"][0]["code"], "way_unknown", "{}", c["sweep"]["refused"]);
+    t.refuses_for("way_unknown", target.clone()).await;
+
+    let id = t.proposal(&target["geometry"], Some(time::now() - Duration::seconds(1))).await;
+    op_engine::cycle::apply_due(&t.ctx).await.unwrap();
+    let d = t.req("GET", &format!("/api/decisions/{id}"), None, None).await.1;
+    assert_eq!(d["status"], "proposed", "{d}");
+    assert_eq!(d["inputs"]["review"]["reasons"], json!(["Couldn't check the whole way there"]), "{d}");
 }
 
 /// The road is there only from when the move would start: the check and the

@@ -8,6 +8,8 @@ import { fApi } from "../../api/f";
 import { useNow } from "../../util";
 import { flyToCause } from "./state";
 
+// The sweep began but couldn't be followed to its end (docs/API.md).
+const UNKNOWN = "way_unknown";
 // Asked again this often while a move waits for an answer: the herd walks, and the map changes.
 const AGAIN_MS = 60_000;
 
@@ -22,7 +24,7 @@ export function useWay(herdId: string, geometry: Polygon | undefined): { checked
     if (!geometry) return;
     let live = true;
     fApi.check(herdId, { geometry, sweep: true }).then(
-      (r) => live && setGot({ key, refused: r.sweep?.refused ?? [], failed: r.findings.some((f) => f.code === "way_unknown") }),
+      (r) => live && setGot({ key, refused: r.sweep?.refused ?? [], failed: r.findings.some((f) => f.code === UNKNOWN) }),
       // Offline for a moment says nothing about the way: keep the last answer for the same move.
       () => live && setGot((was) => (was?.key === key ? was : { key, refused: [], failed: true })),
     );
@@ -41,9 +43,10 @@ export function WayBlocked({ refused, to }: { refused: readonly Finding[]; to?: 
   return (
     <div className="fway" role="status">
       {refused.map((f) => (
-        <button key={f.code + f.text} type="button" className="fsent" data-sev="critical" title="Show on the map" onClick={() => flyToCause(f)}>{f.text} on the way</button>
+        <button key={f.code + f.text} type="button" className="fsent" data-sev="critical" title="Show on the map" onClick={() => flyToCause(f)}>{f.text}{f.code !== UNKNOWN && " on the way"}</button>
       ))}
-      <p>openpasture won't walk animals through that. Take them over yourself, then fence them in {to ?? "the new boundary"}.</p>
+      {refused.some((f) => f.code === UNKNOWN) ? <p>openpasture only starts a move it has checked to the end. Send them somewhere closer first.</p>
+        : <p>openpasture won't walk animals through that. Take them over yourself, then fence them in {to ?? "the new boundary"}.</p>}
     </div>
   );
 }

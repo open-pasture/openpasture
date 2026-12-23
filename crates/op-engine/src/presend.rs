@@ -190,7 +190,7 @@ pub async fn check(ctx: &Ctx, herd_id: &str, req: &CheckRequest) -> ApiResult<Ch
         true => sweep_preview(ctx, &herd, &sent, prepared.warn_m, op_ingest::prepare::activation(&opts)).await?,
         false => None,
     };
-    // Walked only part of the way, with nothing in it so far: not a clear way, and no time to give.
+    // No step can go yet, so there is no way to look at: not a clear one, and no time to give.
     let unsure = found.as_ref().is_some_and(|(s, finished)| !finished && s.refused.is_empty());
     if unsure {
         findings.push(finding("way_unknown", Severity::Warning, "Couldn't check the whole way there".into(), None, vec![]));

@@ -478,7 +478,11 @@ pub(crate) async fn way_clear(ctx: &Ctx, herd_id: &str, decision_id: &str, targe
     }
     let sender = Sender::of(SenderKind::Sweep);
     let mut v = judge(refused, &sender);
-    v.reason = Some(format!("{} on the way there. Nobody can send the herd through that.", sentence(&v.hard)));
+    v.reason = Some(if refused.iter().any(|f| f.code == crate::route::WAY_UNKNOWN) {
+        format!("{}. Send the herd somewhere closer first.", sentence(&v.hard))
+    } else {
+        format!("{} on the way there. Nobody can send the herd through that.", sentence(&v.hard))
+    });
     let mut conn = ctx.db().acquire().await?;
     let revision = revision_in(&mut conn).await?;
     let hash = geometry_hash(target);

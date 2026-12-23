@@ -11,6 +11,7 @@
 
 use chrono::{DateTime, Utc};
 use op_core::check::Finding;
+use op_core::severity::Severity;
 use op_core::time::now;
 use op_core::{ApiResult, Ctx, LonLat, Polygon};
 use op_geo::{Projection, point_in_ring};
@@ -26,8 +27,8 @@ const BACK_LINE_JOIN_M: f64 = 60.0;
 const WALK_AHEAD_M: f64 = 12.0;
 /// A cued animal in the preview walks this far clear of the warning band (m).
 pub const CLEAR_OF_BAND_M: f64 = 1.0;
-/// The simulation gives up past this many steps, or this many steps waiting.
-const MAX_STEPS: u32 = 600;
+/// The simulation gives up past this many steps (about 11 km), or this many steps waiting.
+const MAX_STEPS: u32 = 2000;
 const MAX_WAITS: u32 = 40;
 
 /// The way to a target from where the herd is.
@@ -37,10 +38,21 @@ pub struct Way {
     /// walk (it is in it already, or has no fresh positions).
     pub walk: Option<Simulated>,
     /// The hard findings of the first step the gate would refuse, the target
-    /// included as the last one. Empty when none would be.
+    /// included as the last one. When none would be but the walk that began never
+    /// reached the target, [`WAY_UNKNOWN`]: what it didn't see could stop the
+    /// herd half way. Empty when the way is clear, or no step can go yet (the
+    /// first one is judged again when it can).
     pub refused: Vec<Finding>,
     /// Animals it was walked with.
     pub animals: usize,
+}
+
+/// The code of a way that couldn't be followed to its end.
+pub const WAY_UNKNOWN: &str = "way_unknown";
+
+/// Why a move with this on its way waits: "Crosses County road on the way there".
+pub fn reason(f: &Finding) -> String {
+    if f.code == WAY_UNKNOWN { f.text.clone() } else { format!("{} on the way there", f.text) }
 }
 
 /// The way to `target` (already prepared) with a move started now that takes
@@ -60,7 +72,11 @@ async fn judge(ctx: &Ctx, herd_id: &str, target: &Polygon, warn_m: f64, sit: Sit
     // The last step is the target, judged as a step like the ones before it.
     let mut steps = s.steps.clone();
     steps.push(target.clone());
-    let refused = crate::gate::sweep_refusal(ctx, herd_id, steps, warn_m, at).await?;
+    let mut refused = crate::gate::sweep_refusal(ctx, herd_id, steps, warn_m, at).await?;
+    if refused.is_empty() && !s.finished && s.count > 0 {
+        let text = "Couldn't check the whole way there".into();
+        refused.push(Finding { code: WAY_UNKNOWN.into(), severity: Severity::Critical, text, geometry: None, targets: vec![] });
+    }
     Ok(Way { walk, refused, animals })
 }
 
