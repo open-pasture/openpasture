@@ -9,3 +9,16 @@ final-status-level = "fail"
 failure-output = "final"
 success-output = "never"
 slow-timeout = { period = "60s", terminate-after = 5 }
+
+# Tests that assert how long something took run with nothing beside them, or
+# they measure the other tests. Add one here when it asserts on elapsed time.
+[[profile.default.overrides]]
+filter = """
+  test(=ten_second_rules_take_under_200_ms_and_drop_off_under_a_second_at_250_collars)
+  + test(=a_day_streams_to_parquet_in_short_write_locks_while_reports_land)
+  + test(=staging_250_collars_is_quick)
+  + test(=two_hundred_fifty_fixes_arrive_as_at_most_two_positions_messages)
+  + test(=other_events_pass_through_in_order_and_at_once)
+  + test(=a_check_with_250_animals_and_30_features_is_quick)
+"""
+threads-required = "num-test-threads"
