@@ -28,6 +28,8 @@ export interface SweepPreview {
   // Where the back of the sweep will be, first to last, about every 10 m.
   back_lines: LonLat[][];
   minutes: number;
+  // What the safety gate would stop it for on the way (a road between here and there).
+  refused?: Finding[];
 }
 
 export interface CheckResult {

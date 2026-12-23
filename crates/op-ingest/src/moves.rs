@@ -553,15 +553,18 @@ async fn advance_off_thread(m: &MoveState<'_>, sit: Situation, now: DateTime<Utc
 }
 
 /// A sweep step on its way to the collars, like every herd boundary.
-async fn prepare_step(ctx: &Ctx, herd_id: &str, polygon: &Polygon, warn_m: f64, hysteresis_m: f64) -> ApiResult<Prepared> {
-    let opts = SendOpts { warn_m: Some(warn_m), hysteresis_m: Some(hysteresis_m), ..Default::default() };
+/// `effective_at`: when it takes effect, if that is ahead (the map then).
+async fn prepare_step(ctx: &Ctx, herd_id: &str, polygon: &Polygon, warn_m: f64, hysteresis_m: f64, effective_at: Option<DateTime<Utc>>) -> ApiResult<Prepared> {
+    let opts = SendOpts { warn_m: Some(warn_m), hysteresis_m: Some(hysteresis_m), effective_at, ..Default::default() };
     prepare(ctx, herd_id, polygon, &opts).await
 }
 
 /// A step about to be stored passes the safety gate as a sweep step,
 /// carrying what a person confirmed for the move's target. `findings` are
 /// the step's own (from [`prepare_step`]); the last step is the target
-/// itself, checked against the map as it is now. Nothing to send is `None`.
+/// itself. Judged on the map as it is now, or at `effective_at` when that is
+/// ahead. Nothing to send is `None`.
+#[allow(clippy::too_many_arguments)]
 async fn gate_step(
     ctx: &Ctx,
     herd_id: &str,
@@ -570,6 +573,7 @@ async fn gate_step(
     warn_m: f64,
     findings: Vec<op_core::check::Finding>,
     confirm: &[String],
+    effective_at: Option<DateTime<Utc>>,
 ) -> ApiResult<Option<Authorized>> {
     let Next::Send { polygon, last, .. } = &out.next else { return Ok(None) };
     // The last step is the target: its prepared findings are judged afresh on the map as it is now.
@@ -583,7 +587,7 @@ async fn gate_step(
         sender: &sender,
         decision_id: Some(decision_id),
         collar_id: None,
-        at: now(),
+        at: effective_at.unwrap_or_else(now),
         stage: Stage::Send,
         inherited: false,
     };
@@ -634,6 +638,7 @@ async fn next_step(
     mut sit: Situation,
     now: DateTime<Utc>,
     hysteresis_m: f64,
+    effective_at: Option<DateTime<Utc>>,
 ) -> ApiResult<Option<(Outcome, Situation, f64, Vec<op_core::check::Finding>)>> {
     let mut total_ms = 0.0;
     for _ in 0..FIT_TRIES {
@@ -641,7 +646,7 @@ async fn next_step(
         sit = back;
         total_ms += ms;
         let Next::Send { polygon, last: false, .. } = &mut out.next else { return Ok(Some((out, sit, total_ms, vec![]))) };
-        let prepared = prepare_step(ctx, herd_id, polygon, m.warn_m, hysteresis_m).await?;
+        let prepared = prepare_step(ctx, herd_id, polygon, m.warn_m, hysteresis_m, effective_at).await?;
         let animals: Vec<LonLat> = sit
             .positions
             .iter()
@@ -688,7 +693,8 @@ pub struct Started {
 /// Start a move toward `target` under `decision_id`, replacing any running
 /// move for the herd (it is marked stopped). Sends the target at once when
 /// the herd is already in it, else the first sweep step. The target passes
-/// the safety gate as `opts.sender` first.
+/// the safety gate as `opts.sender` first, and the whole way to it must be
+/// clear ([`crate::route`]).
 pub async fn start_move(ctx: &Ctx, herd_id: &str, target: Polygon, opts: SendOpts, decision_id: &str) -> anyhow::Result<Started> {
     start_move_gated(ctx, herd_id, target, opts, decision_id).await.map_err(|e| anyhow::anyhow!(e.message))
 }
@@ -741,13 +747,18 @@ pub(crate) async fn begin(
     let positions = sit.positions.len();
     let first = MoveState { target: &target, warn_m, step: 0, sweep: &Sweep::default(), stragglers: &[] };
     let mut step_auth = None;
-    let (mut out, plan_ms) = match next_step(ctx, herd_id, &first, sit, at, hysteresis_m).await? {
+    let seen = sit.clone();
+    let (mut out, plan_ms) = match next_step(ctx, herd_id, &first, sit, at, hysteresis_m, effective_at).await? {
         // The target itself (the herd is in it) passed the gate already; a first step passes now.
         Some((out, _, ms, findings)) => {
             step_auth = match (&out.next, target_auth) {
                 (Next::Send { polygon, last: true, .. }, Some(a)) if a.hash() == crate::gate::geometry_hash(polygon) => Some(a),
-                _ => gate_step(ctx, herd_id, decision_id, &out, warn_m, findings, confirm).await?,
+                _ => gate_step(ctx, herd_id, decision_id, &out, warn_m, findings, confirm, effective_at).await?,
             };
+            // Nothing moves unless the steps after this one can go too.
+            if matches!(out.next, Next::Send { last: false, .. }) {
+                crate::route::clear_from(ctx, herd_id, decision_id, &target, warn_m, seen, at, effective_at.unwrap_or(at)).await?;
+            }
             (out, ms)
         }
         // No first step keeps every animal inside its collar's fence yet: the driver tries again as the herd moves.
@@ -907,10 +918,22 @@ pub async fn drive(ctx: &Ctx, herd_id: &str, at: DateTime<Utc>) -> anyhow::Resul
     }
     let mut m = row.m.clone();
     let state = MoveState { target: &m.target, warn_m: row.warn_m, step: m.step, sweep: &row.sweep, stragglers: &m.stragglers };
-    let (mut out, sit, plan_ms, step_auth) = match next_step(ctx, herd_id, &state, sit, at, row.hysteresis_m).await {
+    // A first step held for the collars keeps the farmer's time if it is still ahead.
+    let effective_at = row.sweep.not_before.filter(|t| *t > at);
+    let seen = (m.step == 0).then(|| sit.clone());
+    let (mut out, sit, plan_ms, step_auth) = match next_step(ctx, herd_id, &state, sit, at, row.hysteresis_m, effective_at).await {
         Ok(Some((out, sit, ms, findings))) => {
             let confirm = crate::gate::confirmed_for(ctx, &m.decision_id).await?;
-            match gate_step(ctx, herd_id, &m.decision_id, &out, row.warn_m, findings, &confirm).await {
+            // A move that waited for its collars has had nobody walk its way yet.
+            if let (Some(seen), Next::Send { last: false, .. }) = (seen, &out.next)
+                && let Err(e) = crate::route::clear_from(ctx, herd_id, &m.decision_id, &m.target, row.warn_m, seen, at, effective_at.unwrap_or(at)).await
+            {
+                if e.status == axum::http::StatusCode::CONFLICT {
+                    return refused_step(ctx, &row.m, at, &e.message).await;
+                }
+                return Err(anyhow::anyhow!(e.message));
+            }
+            match gate_step(ctx, herd_id, &m.decision_id, &out, row.warn_m, findings, &confirm, effective_at).await {
                 Ok(auth) => (out, sit, ms, auth),
                 Err(e) => return refused_step(ctx, &row.m, at, &e.message).await,
             }
@@ -942,8 +965,7 @@ pub async fn drive(ctx: &Ctx, herd_id: &str, at: DateTime<Utc>) -> anyhow::Resul
         if *last {
             m.status = MoveStatus::Done;
         }
-        // A first step held for the collars keeps the farmer's time if it is still ahead.
-        let effective_at = out.sweep.not_before.take().filter(|t| *t > at);
+        out.sweep.not_before = None;
         let nb = NewBoundary {
             herd_id,
             geometry: polygon,

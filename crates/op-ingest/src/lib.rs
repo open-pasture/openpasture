@@ -12,6 +12,7 @@ pub mod escapes;
 pub mod gate;
 pub mod moves;
 pub mod planner;
+pub mod route;
 // @HUB
 // @HUB-UI
 // @E-lib

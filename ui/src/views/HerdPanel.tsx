@@ -4,8 +4,10 @@ import { areaHa, inside, interiorPoint } from "../geo";
 import { guarded, HERD_PANEL, herdMenu, herdPanel, interleave, sectionNodes, useSections } from "../registry";
 import { behindOf, collarLabels, outOf, store, useStore } from "../store";
 import { useCan } from "../store/me";
+import { useWay, WayBlocked, WayUnknown } from "../features/f/Way";
 import { decisionAnswers, decisionAsk } from "../shell/asks";
 import { PilotStatus } from "../shell/Desk";
+import { vitalsOf, type Vital } from "../shell/pilot";
 import { ackLine } from "../store/boundary";
 import { ackWords } from "./ack";
 import { summarize, undrawn } from "../store/live";
@@ -35,7 +37,8 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
   const bstat = useStore((s) => (s.herdId ? s.boundary[s.herdId] : undefined));
   const logs = useStore((s) => s.logs);
   const animals = useStore((s) => s.animals);
-  useStore((s) => s.collars.length);
+  // As everything else on screen reads them this second.
+  const all = useStore((s) => s.collars);
   const now = useNow(1000);
   const u = useUnits();
   const [busy, setBusy] = useState(false);
@@ -55,11 +58,16 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
   const manage = useCan("manager");
   const tend = useCan("hand");
 
+  // On the phone the move is answered here (the desktop's panel is shell/Desk.tsx): one that something
+  // would stop on the way isn't offered.
+  const asked = !desk && manage && decisions[0]?.status === "proposed" && decisions[0].action === "MOVE" ? decisions[0].geometry : undefined;
+  const way = useWay(herdId ?? "", asked);
+  const blocked = way.refused.length > 0;
+
   // Fix ages step every five seconds, so twelve rows don't tick at once.
   const calm = Math.ceil(now / 5000) * 5000;
   const herd = state.herds.find((h) => h.id === herdId);
   if (!herd) return <aside className="panel" />;
-  const all = store.get().collars;
   const names = collarLabels(all, animals);
   // Parked collars and removed animals' are off duty: not on the map, not counted here.
   const off = undrawn(all, animals);
@@ -163,15 +171,17 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
             <p className="call">{sentence(live)}</p>
             {live.reasoning && <Why key={live.id} text={live.reasoning} />}
             {live.apply_at && <p className="clock">{clock(Date.parse(live.apply_at) - now)}</p>}
-            <Held inputs={live.inputs} />
+            {!blocked && <Held inputs={live.inputs} />}
+            {way.failed && !blocked && <WayUnknown />}
+            {blocked && <WayBlocked refused={way.refused} to={pad(live.to_paddock_id)} />}
             {manage && <div className="acts">
               <Button small kind="plain" disabled={busy || gate.busy} onClick={() => act(() => api.respond(live.id, { action: "reject" }))}>{answers!.no}</Button>
               {live.geometry && <Button small disabled={busy || gate.busy || changing} onClick={onChange}>Change</Button>}
-              <Button small kind="primary" disabled={busy || gate.busy} onClick={() => act(() => gate.run(async (confirm, confirm_token) => void (await api.respond(live.id, { action: "approve", confirm, confirm_token }))))}>
-                {answers!.yes}
-              </Button>
+              {!blocked && <Button small kind="primary" disabled={busy || gate.busy || !way.checked} onClick={() => act(() => gate.run(async (confirm, confirm_token) => void (await api.respond(live.id, { action: "approve", confirm, confirm_token }))))}>
+                {way.checked ? answers!.yes : "Checking"}
+              </Button>}
             </div>}
-            {gate.panel}
+            {!blocked && gate.panel}
           </>
         )}
         {!live && move?.status === "done" ? (
@@ -207,7 +217,9 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
         </section>
       );
 
-  const summary = collars.length > LIST_UP_TO ? summarize(collars) : undefined;
+  // Out and near as the status bar counts them: a collar not heard from in an hour is quiet, not out.
+  const vital = (k: Vital["k"]) => vitalsOf(collars, now).find((v) => v.k === k)?.ids ?? [];
+  const summary = collars.length > LIST_UP_TO ? { outside: vital("out"), warning: vital("near"), low: summarize(collars).low } : undefined;
   const rows = summary ? [] : collars.sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
   const list = (
       <ul className="collars" onMouseLeave={() => onHoverCollar(undefined)}>

@@ -7,3 +7,6 @@
 .ffacts{font-size:var(--fs-sm);color:var(--fg);white-space:pre;margin:4px 0 0}
 .fcheck-err{font-size:var(--fs-sm);white-space:normal;margin:0}
 .plabel.fsweep{opacity:.8}
+.fway{display:grid;gap:4px}
+.fway .fsent{white-space:normal;overflow:visible}
+.fway p{font-size:var(--fs);line-height:20px;color:var(--fg2)}

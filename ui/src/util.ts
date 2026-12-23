@@ -1,10 +1,42 @@
 import { useEffect, useState } from "react";
 
+// One clock for the page, a tick a second. Everything that shows a time or counts collars redraws
+// on the same tick, so two places never say different things about the same moment. Positions
+// become visible to components on it too (store.ts, `onTick`).
+const ticking = new Set<(n: number, now: number) => void>();
+const before = new Set<() => void>();
+let timer: ReturnType<typeof setInterval> | undefined;
+let ticks = 0;
+
+function tick() {
+  ticks++;
+  const now = Date.now();
+  before.forEach((f) => f());
+  ticking.forEach((f) => f(ticks, now));
+}
+
+// Called on each tick, before anything redraws.
+export function onTick(f: () => void) {
+  before.add(f);
+  return () => void before.delete(f);
+}
+
+// The time, again every `ms` (whole seconds).
 export function useNow(ms = 1000) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), ms);
-    return () => clearInterval(t);
+    const every = Math.max(1, Math.round(ms / 1000));
+    const f = (n: number, t: number) => {
+      if (n % every === 0) setNow(t);
+    };
+    ticking.add(f);
+    timer ??= setInterval(tick, 1000);
+    return () => {
+      ticking.delete(f);
+      if (ticking.size) return;
+      clearInterval(timer);
+      timer = undefined;
+    };
   }, [ms]);
   return now;
 }

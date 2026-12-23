@@ -7,7 +7,7 @@ import "./api/p";
 import { onSlow, scoped } from "./api/http";
 import { loadMe } from "./store/me";
 import { applyAcks, applyCollar, applyPositions, indexById, labels } from "./store/live";
-import { perKey } from "./util";
+import { onTick, perKey } from "./util";
 
 export interface Store {
   ready: boolean;
@@ -30,6 +30,11 @@ export interface Store {
 }
 
 let s: Store = { ready: false, needToken: false, up: false, slow: false, state: null, collars: [], animals: [], boundary: {}, decisions: [], logs: {} };
+// What components read. A positions batch changes `s` without telling anyone (hundreds of collars
+// report several times a second), so it is shown on the page's clock instead: whatever redraws in
+// between still sees what everything else on screen does.
+let shown = s;
+onTick(() => void (shown = s));
 const subs = new Set<() => void>();
 type FixEvent = LiveEventOf<"fix">;
 const fixSubs = new Set<(e: FixEvent) => void>();
@@ -50,6 +55,7 @@ const handlers = new Map<string, Set<(e: LiveEvent) => void>>();
 
 function set(patch: Partial<Store>) {
   s = { ...s, ...patch };
+  shown = s;
   subs.forEach((f) => f());
 }
 
@@ -121,7 +127,7 @@ export function outOf(b: BoundaryStatus | undefined): Escape[] {
 }
 
 export function useStore<T>(sel: (s: Store) => T): T {
-  return useSyncExternalStore(store.subscribe, () => sel(s));
+  return useSyncExternalStore(store.subscribe, () => sel(shown));
 }
 
 // M: the farm as this browser last saw it (features/m/offline-run.ts), for a start without the server.
@@ -262,7 +268,7 @@ function onEvent(e: LiveEvent) {
     case "positions": {
       const collars = applyPositions(s.collars, collarIndex(), e.items);
       if (collars !== s.collars) {
-        s = { ...s, collars }; // no notify: the collar list ticks on its own clock
+        s = { ...s, collars }; // no notify: shown on the next tick (see `shown`)
         indexed = collars; // same rows, same index
       }
       positionSubs.forEach((f) => f(e.items, e.herd_id));

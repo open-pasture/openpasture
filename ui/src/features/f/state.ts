@@ -19,7 +19,7 @@ export const presendKey = (herdId: string, geometry: Polygon, opts: ToolFooterPr
 // Whether a send named `key` may go: its own check is in and nothing in it forbids it, or it
 // couldn't be had. For the send itself as well as its button: Try again has no button to disable.
 export const mayGo = (p: { key?: string; result?: CheckResult; error?: string }, key: string): boolean =>
-  p.key === key && (!!p.error || (!!p.result && !p.result.gate?.never.length));
+  p.key === key && (!!p.error || (!!p.result && !p.result.gate?.never.length && !p.result.sweep?.refused?.length));
 
 let map: OverlayCtx | null = null;
 let clear: ReturnType<typeof setTimeout> | undefined;

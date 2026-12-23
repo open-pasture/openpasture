@@ -61,7 +61,10 @@ const points = (g: GeoJSON.Geometry): LonLat[] =>
 // What the map draws for a check; empty without one.
 export function drawing(r?: CheckResult): Drawing {
   const out = { hatch: [], lines: [], water: [], waterAreas: [], weak: [], offline: [], back: [] } as Record<Exclude<keyof Drawing, "label">, GeoJSON.Feature[]>;
-  for (const f of r?.findings ?? []) {
+  const found = r?.findings ?? [];
+  // What stops the move on the way, unless the target's own finding draws it already.
+  const onTheWay = (r?.sweep?.refused ?? []).filter((w) => !found.some((f) => f.code === w.code && f.text === w.text));
+  for (const f of [...found, ...onTheWay]) {
     const g = f.geometry;
     if (!g) continue;
     if (HATCHED.has(f.code) && (g.type === "Polygon" || g.type === "MultiPolygon")) out.hatch.push(feat(g, { code: f.code }));

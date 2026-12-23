@@ -8,7 +8,7 @@ import { Suspense, useEffect, useRef, useState, type CSSProperties, type MouseEv
 import { guarded, keyOwner, shortcuts, sidebars, topbar, type ViewItem } from "../registry";
 import { store, useStore } from "../store";
 import { ackLine } from "../store/boundary";
-import { summarize } from "../store/live";
+import { summarize, undrawn } from "../store/live";
 import { useMe } from "../store/me";
 import { pageHash, pageKeys } from "../features/k-animals/herd";
 import { isPhone } from "../features/m/phone";
@@ -19,6 +19,7 @@ import { HerdPanel } from "../views/HerdPanel";
 import { ask, mapState } from "./bus";
 import { alerts, loadAlerts } from "../store/a-engine";
 import { asksOf } from "./asks";
+import { vitalsOf, type Vital } from "./pilot";
 import { asksPing, Desk, PilotStatus } from "./Desk";
 import { FarmHead, FarmSidebar, HerdSwitch } from "./Farm";
 import { closeDrawer, openPane, panes, showing, togglePane, type Pane } from "./panes";
@@ -349,11 +350,16 @@ function Status() {
   const collars = useStore((s) => s.collars);
   const bstat = useStore((s) => (s.herdId ? s.boundary[s.herdId] : undefined));
   const items = topbar.use().filter((t) => t.at === "status");
-  const now = useNow(15_000);
+  // The same second and the same collars as the herd's panel, so the counts agree.
+  const now = useNow(1000);
+  const off = undrawn(collars, useStore((s) => s.animals));
   const mine = collars.filter((c) => c.herd_id === herdId);
   const newest = mine.reduce<string | undefined>((m, c) => (c.last_seen && (!m || c.last_seen > m) ? c.last_seen : m), undefined);
   const line = ackLine(bstat, new Set(mine.filter((c) => !c.parked_at).map((c) => c.id)));
-  const sum = summarize(mine.filter((c) => !c.parked_at));
+  const on = mine.filter((c) => !off.has(c.id));
+  const low = summarize(on).low;
+  const at = (k: Vital["k"]) => vitalsOf(on, now).find((v) => v.k === k)?.ids ?? [];
+  const [outside, near] = [at("out"), at("near")];
   // The dot blinks as reports land, at most about once a second.
   const [beat, setBeat] = useState(0);
   const last = useRef(0);
@@ -372,9 +378,9 @@ function Status() {
       {allSimulated(collars) && <span className="bsim" title="Every collar on this farm is run by the simulator">Simulated collars</span>}
       {items.map((t) => guarded(t.id, <t.Item />))}
       {mine.length > 0 && <span>{collarCount(mine)}{newest && `, last report ${age(newest, now)} ago`}</span>}
-      {sum.outside.length > 0 && <button type="button" className="bwarn" onClick={() => focus(sum.outside)}>{sum.outside.length} out</button>}
-      {sum.warning.length > 0 && <button type="button" className="bwarn" onClick={() => focus(sum.warning)}>{sum.warning.length} near</button>}
-      {sum.low.length > 0 && <button type="button" className="bwarn" onClick={() => focus(sum.low)}>{sum.low.length} low battery</button>}
+      {outside.length > 0 && <button type="button" className="bwarn" onClick={() => focus(outside)}>{outside.length} out</button>}
+      {near.length > 0 && <button type="button" className="bwarn" onClick={() => focus(near)}>{near.length} near</button>}
+      {low.length > 0 && <button type="button" className="bwarn" onClick={() => focus(low)}>{low.length} low battery</button>}
       {line && <span className={line.n >= line.of ? "ok" : undefined} title={`Boundary version ${line.version}, as the collars confirmed it`}>{ackWords(line)}</span>}
       <span className="bgap" />
       {time && <span className="bclock" title={farm?.timezone}>{time}</span>}

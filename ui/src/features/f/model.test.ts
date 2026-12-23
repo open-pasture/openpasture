@@ -22,6 +22,14 @@ describe("sentences", () => {
   });
 });
 
+test("what would stop the move on the way is drawn too, once", () => {
+  const road = f("crosses_road", "critical", { geometry: { type: "LineString", coordinates: [[-96.48, 38.59], [-96.47, 38.59]] } });
+  const r = { findings: [], sweep: { back_lines: [], minutes: 12, refused: [road] } } as unknown as CheckResult;
+  expect(drawing(r).lines.features.map((x) => x.geometry)).toEqual([road.geometry!]);
+  // The same road inside the target itself is in both lists.
+  expect(drawing({ ...r, findings: [road] }).lines.features).toHaveLength(1);
+});
+
 describe("facts line", () => {
   const facts = { area_ha: 12.4, head: 250, m2_per_head: 496, grazing_days: 3.14, vertices: 4, holes: 0 };
   test("in the farm's units", () => {

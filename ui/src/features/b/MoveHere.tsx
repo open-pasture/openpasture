@@ -12,6 +12,7 @@ import { useDefaultWarn } from "../../store/h";
 import { Button } from "../../ui";
 import { useNow } from "../../util";
 import { mayGo, presend, presendKey } from "../f/state";
+import { WayBlocked } from "../f/Way";
 import { useGate } from "../rules";
 import { moveOffer } from "./move";
 import { DEFAULT_WARN_M, SendOptions } from "./sendopts";
@@ -63,6 +64,8 @@ function Confirm({ paddock, herdId, question, yes, onSent, onBack }: {
   const checked = presend.use((p) => p.key === asked && (!!p.result || !!p.error));
   const never = presend.use((p) => p.key === asked && !!p.result?.gate?.never.length);
   const busy = send.busy || gate.busy;
+  // Something on the way would stop the move, so it isn't offered.
+  const refused = presend.use((p) => (p.key === asked ? p.result?.sweep?.refused : undefined));
 
   // What went wrong was about the send as it was.
   useEffect(() => send.clear(), [asked]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -76,7 +79,12 @@ function Confirm({ paddock, herdId, question, yes, onSent, onBack }: {
       <p className="mvq">{question}</p>
       <fieldset className="mvopts" disabled={busy}><SendOptions opts={opts} onChange={setOpts} defaultWarn={defaultWarn} /></fieldset>
       <Sections of={toolFooter} props={{ tool: "boundary" as const, geometry, herdId, opts }} />
-      {gate.held ? gate.panel : (
+      {refused?.length ? (
+        <>
+          <WayBlocked refused={refused} to={paddock.name} />
+          <div className="acts mvacts"><Button kind="plain" disabled={busy} onClick={onBack}>Back</Button></div>
+        </>
+      ) : gate.held ? gate.panel : (
         <div className="acts mvacts">
           <Button kind="primary" disabled={busy || !checked || never} onClick={() => void send.run()}>{checked ? yes : "Checking"}</Button>
           <Button kind="plain" disabled={busy} onClick={onBack}>Not now</Button>

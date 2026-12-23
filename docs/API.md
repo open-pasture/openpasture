@@ -793,7 +793,7 @@ CheckResult  { sent: Polygon, legacy?: Polygon, facts: CheckFacts, findings: Fin
                gate: { confirm: string[], never: string[] } }
 CheckFacts   { area_ha, head, m2_per_head, grazing_days?, forage_kg_dm?, forage_source?: "ndvi" | "measured",
                rest_days?, sweep_minutes?, vertices, holes }
-SweepPreview { back_lines: LonLat[][], minutes }
+SweepPreview { back_lines: LonLat[][], minutes, refused?: Finding[] }
 Finding      { code, severity: "info" | "warning" | "critical", text, geometry?, targets?: [kind, id][] }
 ```
 
@@ -844,6 +844,7 @@ Findings, most severe first:
 | `collars_offline` | warning | herd collars (not parked) with no report for 20 min | their last fixes |
 | `collars_no_holes` | warning | it has holes and some collars can't hold them | |
 | `animals_in_new_holes` | warning | animals inside a hole the active boundary doesn't have | their positions |
+| `way_unknown` | warning | the previewed sweep couldn't be followed to its end | |
 | `animals_outside` | warning (info when a previewed sweep walks them in) | animals outside it | their positions |
 | `slots_full` | warning | staged, and some collars have no free slot or slot bytes for it yet | |
 | `simplified` | info | fitting to the collars changed the shape | |
@@ -860,7 +861,14 @@ interval for the first step to reach the collars. The pace is this herd's own ov
 finished sweeps (five at most, of five steps or more: length over minutes), else `13.1 ×
 head^-0.23` metres a minute (7.4 for 12 head, 4.9 for 72, 3.7 for 250; measured with collar-sim
 at the default 10 s fast intervals), slower in proportion when the fast intervals are longer. No
-preview when the herd is already inside, has no fresh positions, or the sweep can't finish.
+preview when the herd is already inside, has no fresh positions, or the sweep can't be followed to
+its end (then `way_unknown` says the way wasn't checked whole, unless it is `refused` before that).
+
+`refused` are the hard findings of the first step the safety gate would refuse on the way, the
+target included as the last step; absent when none would be. The steps are judged on the map as it is
+at `effective_at`, in every shape the herd's collars would enforce. A sweep step can't be confirmed
+past one, so the server won't start such a move, whoever sends it (see Safety gate), and the app
+doesn't offer it.
 
 MCP `check_boundary` (read) `{ herd_id?, geometry, warn_m?, effective_at?, sweep? }` returns the
 same `CheckResult`.
@@ -917,6 +925,12 @@ it is then, under what the boundary went out with: refused is 409 (logged `deliv
 - Every other sender, the app token included, is refused on any hard finding (409, the same body
   with `confirm: []`). A move's sweep steps are refused on any hard finding too; a step the gate
   refuses stops the move (`move.refused` activity) with the active boundary left as it is.
+- The whole way is judged before a move starts, as the pre-send check previews it: a send, an
+  approval, a timer or an automatic move with a step the gate would refuse is 409 with the findings
+  and `confirm: []`, and nothing is stored or sent. An approval refused so still waits; a decision on
+  a timer stops counting down and waits for a person. A move that waits for silent collars is judged
+  when its first step is due. The herd can still walk otherwise and the map can change, so each step
+  is judged again as it goes.
 - Sweep steps and escape pens are passing shapes: water isn't asked of them. A pen is judged
   whole: what the herd's own boundary takes in is no excuse. Refused, no pen goes and it is looked
   at again a minute later.

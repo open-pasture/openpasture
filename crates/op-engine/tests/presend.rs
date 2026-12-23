@@ -142,6 +142,58 @@ impl T {
     }
 }
 
+impl T {
+    /// Sending `body` is refused (409, nothing to confirm) for the road the
+    /// check found on the way, and leaves nothing behind: no move, no boundary.
+    async fn refuses_like_the_check(&self, mut body: Value) {
+        let before = self.status().await;
+        body.as_object_mut().unwrap().remove("sweep");
+        let (s, e) = self.req("POST", &format!("/api/herds/{}/boundary", self.herd), None, Some(body)).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{e}");
+        assert_eq!(e["findings"][0]["code"], "crosses_road", "{e}");
+        assert_eq!(e["confirm"], json!([]), "nobody can confirm a step on the way: {e}");
+        let after = self.status().await;
+        assert_eq!(after["active"]["version"], before["active"]["version"]);
+        assert_eq!(after["move"]["id"], before["move"]["id"]);
+        assert_eq!(after["staged"], before["staged"]);
+        let (n,): (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM moves WHERE herd_id = ? AND status = 'sweeping'").bind(&self.herd).fetch_one(self.ctx.db()).await.unwrap();
+        assert_eq!(n, 0, "no move started");
+    }
+
+    /// Six animals at x -200..-150 in P1, fenced in it, and a target east of x 60.
+    async fn herd_west_of_the_target(&self, v0: bool) -> Value {
+        self.send(json!({ "geometry": p1() })).await;
+        for (i, k) in self.collars(6, v0).await.iter().enumerate() {
+            self.fix(k, at(-200.0 + 10.0 * i as f64, 200.0)).await;
+        }
+        json!({ "geometry": rect(60.0, 0.0, 400.0, 400.0), "sweep": true })
+    }
+
+    fn road(x: f64) -> Value {
+        json!({ "type": "LineString", "coordinates": [at(x, -50.0), at(x, 450.0)] })
+    }
+
+    /// A MOVE to `g` waiting for an answer, or for its timer at `apply_at`.
+    async fn proposal(&self, g: &Value, apply_at: Option<DateTime<Utc>>) -> String {
+        let id = op_core::id::new_id(op_core::id::DECISION);
+        sqlx::query(
+            "INSERT INTO decisions (id, herd_id, source, status, action, to_paddock_id, geometry, reasoning, inputs, apply_at, created_at)
+             VALUES (?, ?, 'brain', 'proposed', 'MOVE', ?, ?, 'Grass is short.', '{}', ?, ?)",
+        )
+        .bind(&id)
+        .bind(&self.herd)
+        .bind(&self.p2)
+        .bind(g.to_string())
+        .bind(apply_at.as_ref().map(time::to_db))
+        .bind(time::to_db(&time::now()))
+        .execute(self.ctx.db())
+        .await
+        .unwrap();
+        id
+    }
+}
+
 /// A cached land report for the paddock with this mean NDVI.
 async fn ndvi_report(ctx: &Ctx, paddock_id: &str, ndvi: f64) {
     let now = time::to_db(&time::now());
@@ -229,6 +281,120 @@ async fn a_sweep_is_previewed_and_ends_on_what_the_check_sent() {
     let s = t.status().await;
     assert_eq!(s["move"]["status"], "done");
     assert_eq!(serde_json::to_string(&s["active"]["geometry"]).unwrap(), serde_json::to_string(&c["sent"]).unwrap());
+}
+
+/// A road between the herd and the target: the target is clear of it, so only
+/// the way there says no, and the send is refused as the check said.
+#[tokio::test]
+async fn a_sweep_across_a_road_is_refused_before_it_is_sent() {
+    let t = T::new().await;
+    t.send(json!({ "geometry": p1() })).await;
+    let keys = t.collars(6, true).await;
+    for (i, k) in keys.iter().enumerate() {
+        t.fix(k, at(-200.0 + 10.0 * i as f64, 200.0)).await;
+    }
+    let target = json!({ "geometry": rect(60.0, 0.0, 400.0, 400.0), "sweep": true });
+    let c = t.check(target.clone()).await;
+    assert!(c["sweep"]["minutes"].as_f64().is_some_and(|m| m > 0.0), "{c}");
+    assert!(c["sweep"].get("refused").is_none(), "nothing in the way: {}", c["sweep"]["refused"]);
+
+    let road = json!({ "type": "LineString", "coordinates": [at(30.0, -50.0), at(30.0, 450.0)] });
+    t.feature(json!({ "kind": "road", "name": "County road", "geometry": road })).await;
+    let c = t.check(target.clone()).await;
+    assert_eq!(c["gate"]["confirm"], json!([]), "the target itself is clear of the road");
+    let refused = c["sweep"]["refused"].as_array().expect("refused on the way");
+    assert_eq!(refused[0]["code"], "crosses_road");
+    assert_eq!(refused[0]["text"], "Crosses County road");
+    assert!(refused[0]["geometry"].is_object(), "the map can show where");
+    t.refuses_like_the_check(target).await;
+
+    // An exclusion or a no-go zone on the way is cut out of each step, so it doesn't stop one.
+    let clear = T::new().await;
+    clear.send(json!({ "geometry": p1() })).await;
+    for (i, k) in clear.collars(6, true).await.iter().enumerate() {
+        clear.fix(k, at(-200.0 + 10.0 * i as f64, 200.0)).await;
+    }
+    clear.feature(json!({ "kind": "no_go", "name": "Old well", "geometry": rect(-80.0, 20.0, -60.0, 40.0) })).await;
+    let c = clear.check(json!({ "geometry": p2(), "sweep": true })).await;
+    assert!(c["sweep"].is_object() && c["sweep"].get("refused").is_none(), "{}", c["sweep"]["refused"]);
+}
+
+/// The herd's fence has a hole round a lane. The first step keeps the hole, so
+/// it would go; a later one drops it as the sweep comes up behind it. The move
+/// is refused whole, before that first step.
+#[tokio::test]
+async fn a_road_only_a_later_step_meets_stops_the_move_before_its_first() {
+    let t = T::new().await;
+    let ring = |x0: f64, y0: f64, x1: f64, y1: f64| vec![at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1), at(x0, y0)];
+    let mut hole = ring(-110.0, 170.0, -70.0, 230.0);
+    hole.reverse();
+    t.send(json!({ "geometry": { "type": "Polygon", "coordinates": [ring(-413.0, 0.0, 0.0, 400.0), hole] } })).await;
+    for (i, k) in t.collars(6, true).await.iter().enumerate() {
+        t.fix(k, at(-300.0 + 10.0 * i as f64, 200.0)).await;
+    }
+    let lane = json!({ "type": "LineString", "coordinates": [at(-90.0, 190.0), at(-90.0, 210.0)] });
+    t.feature(json!({ "kind": "road", "name": "Lane", "geometry": lane })).await;
+    let target = json!({ "geometry": rect(-50.0, 0.0, 0.0, 400.0), "sweep": true });
+    assert_eq!(t.check(target.clone()).await["sweep"]["refused"][0]["code"], "crosses_road");
+    t.refuses_like_the_check(target).await;
+}
+
+/// The road is there only from when the move would start: the check and the
+/// send both judge the way by the map of then, not of now.
+#[tokio::test]
+async fn a_move_set_for_later_is_judged_by_the_map_of_then() {
+    let t = T::new().await;
+    let mut target = t.herd_west_of_the_target(true).await;
+    let now = Utc::now();
+    t.feature(json!({ "kind": "road", "name": "Haul road", "geometry": T::road(30.0), "active_from": ts(now + Duration::hours(1)) })).await;
+    assert!(t.check(target.clone()).await["sweep"].get("refused").is_none(), "clear now");
+    target["effective_at"] = json!(ts(now + Duration::hours(2)));
+    let c = t.check(target.clone()).await;
+    assert_eq!(c["sweep"]["refused"][0]["code"], "crosses_road", "{}", c["sweep"]);
+    t.refuses_like_the_check(target).await;
+}
+
+/// A collar that holds no holes fences the road in a hole of the target.
+#[tokio::test]
+async fn a_road_in_a_hole_stops_a_herd_with_a_collar_that_holds_no_holes() {
+    let ring = |x0: f64, y0: f64, x1: f64, y1: f64| vec![at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1), at(x0, y0)];
+    let mut hole = ring(200.0, 150.0, 260.0, 250.0);
+    hole.reverse();
+    let g = json!({ "type": "Polygon", "coordinates": [ring(60.0, 0.0, 400.0, 400.0), hole] });
+    let lane = json!({ "type": "LineString", "coordinates": [at(230.0, 180.0), at(230.0, 220.0)] });
+    for (v0, stopped) in [(true, false), (false, true)] {
+        let t = T::new().await;
+        t.herd_west_of_the_target(v0).await;
+        t.feature(json!({ "kind": "road", "name": "Lane", "geometry": lane })).await;
+        let c = t.check(json!({ "geometry": g, "sweep": true })).await;
+        assert_eq!(c["sweep"].get("refused").is_some(), stopped, "holds holes: {v0}: {}", c["sweep"]["refused"]);
+        let (s, e) = t.req("POST", &format!("/api/herds/{}/boundary", t.herd), None, Some(json!({ "geometry": g }))).await;
+        assert_eq!(s, if stopped { StatusCode::CONFLICT } else { StatusCode::CREATED }, "{e}");
+    }
+}
+
+/// Approving a move that would be stopped on the way is refused and the
+/// decision still waits; one on a timer stops counting down and says why.
+#[tokio::test]
+async fn a_proposal_that_cannot_get_there_waits_for_the_farmer() {
+    let t = T::new().await;
+    let target = t.herd_west_of_the_target(true).await;
+    t.feature(json!({ "kind": "road", "name": "County road", "geometry": T::road(30.0) })).await;
+
+    let id = t.proposal(&target["geometry"], None).await;
+    let (s, e) = t.req("POST", &format!("/api/decisions/{id}/respond"), None, Some(json!({ "action": "approve" }))).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{e}");
+    assert_eq!((e["findings"][0]["code"].as_str(), &e["confirm"]), (Some("crosses_road"), &json!([])), "{e}");
+    let d = t.req("GET", &format!("/api/decisions/{id}"), None, None).await.1;
+    assert_eq!(d["status"], "proposed", "{d}");
+    t.ok("POST", &format!("/api/decisions/{id}/respond"), json!({ "action": "reject" })).await;
+
+    let id = t.proposal(&target["geometry"], Some(time::now() - Duration::seconds(1))).await;
+    op_engine::cycle::apply_due(&t.ctx).await.unwrap();
+    let d = t.req("GET", &format!("/api/decisions/{id}"), None, None).await.1;
+    assert_eq!(d["status"], "proposed", "{d}");
+    assert!(d.get("apply_at").is_none_or(Value::is_null), "it no longer counts down: {d}");
+    assert_eq!(d["inputs"]["review"]["reasons"], json!(["Crosses County road on the way there"]), "{d}");
 }
 
 #[tokio::test]

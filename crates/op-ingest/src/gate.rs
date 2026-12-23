@@ -418,6 +418,77 @@ async fn exact_findings(
     Ok(out)
 }
 
+/// The hard findings that would stop a sweep whose boundaries are `steps`, in
+/// order: those of the first one the gate would refuse as a sweep step, or
+/// none when all of them would pass. Nothing is stored or logged. A person's
+/// confirmation doesn't count here, as it doesn't for a sweep step.
+///
+/// Each step is first looked at as planned, in every shape a collar of the
+/// herd would enforce for it, on the map read once. Preparing it only takes
+/// ground away (exclusions and no-go zones are cut out), so only a step that
+/// already has a hard finding is prepared and judged exactly. `at` is when the
+/// move takes effect.
+pub async fn sweep_refusal(ctx: &Ctx, herd_id: &str, steps: Vec<Polygon>, warn_m: f64, at: DateTime<Utc>) -> ApiResult<Vec<Finding>> {
+    let mut conn = ctx.db().acquire().await?;
+    let features = features_in(&mut conn, at).await?;
+    let caps = caps_in(&mut conn, herd_id, None).await?;
+    // Not held while a step is prepared, which reads through the pool.
+    drop(conn);
+    if features.is_empty() {
+        return Ok(vec![]);
+    }
+    let fits = caps.clone();
+    let suspect = tokio::task::spawn_blocking(move || {
+        let rules = MapRules { holeless: false, require_water: false };
+        steps
+            .into_iter()
+            .filter(|s| {
+                exact_shapes(s, warn_m, &fits)
+                    .iter()
+                    .any(|e| Local::new(e).is_some_and(|loc| !hard(&map_findings(&loc, e, &features, rules), SenderKind::Sweep).is_empty()))
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(anyhow::Error::from)?;
+    for step in suspect {
+        let opts = crate::SendOpts { warn_m: Some(warn_m), effective_at: Some(at), ..Default::default() };
+        let p = match crate::prepare(ctx, herd_id, &step, &opts).await {
+            Ok(p) => p,
+            // A shape that can't be sent isn't, but the driver plans it again as the herd moves.
+            Err(e) if e.status.is_client_error() => continue,
+            Err(e) => return Err(e),
+        };
+        let mut conn = ctx.db().acquire().await?;
+        let found = exact_findings(&mut conn, &p.geometry, p.warn_m, &p.findings, &caps, at).await?;
+        let v = judge(&found, &Sender::of(SenderKind::Sweep));
+        if !v.allowed {
+            return Ok(v.hard);
+        }
+    }
+    Ok(vec![])
+}
+
+/// A move whose way has hard findings ([`sweep_refusal`]) is refused before it
+/// starts: 409 with them, and nothing to confirm (a sweep step can't be).
+/// Logged against the move's target.
+pub(crate) async fn way_clear(ctx: &Ctx, herd_id: &str, decision_id: &str, target: &Polygon, refused: &[Finding]) -> ApiResult<()> {
+    if refused.is_empty() {
+        return Ok(());
+    }
+    let sender = Sender::of(SenderKind::Sweep);
+    let mut v = judge(refused, &sender);
+    v.reason = Some(format!("{} on the way there. Nobody can send the herd through that.", sentence(&v.hard)));
+    let mut conn = ctx.db().acquire().await?;
+    let revision = revision_in(&mut conn).await?;
+    let hash = geometry_hash(target);
+    let row =
+        LogRow { herd_id, collar_id: None, sender: &sender, decision_id: Some(decision_id), stage: Stage::Preview, geometry: target, revision, hash: &hash };
+    row.write(&mut conn, &v).await?;
+    tracing::warn!(herd = %herd_id, codes = ?v.hard.iter().map(|f| f.code.as_str()).collect::<Vec<_>>(), "move refused: the way there isn't clear");
+    Err(refusal(&v))
+}
+
 /// The stored shape and the shape each kind of collar in `caps` enforces for it.
 pub(crate) fn exact_shapes(g: &Polygon, warn_m: f64, caps: &[CollarCaps]) -> Vec<Polygon> {
     let mut seen: Vec<CollarLimits> = Vec::new();
