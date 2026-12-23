@@ -318,6 +318,22 @@ async fn a_timed_move_without_reasons_asks_until_it_goes_ahead() {
     assert_eq!(n["asks"], true);
 }
 
+/// Its time came while the message waited: only a phone that is on now hears of it.
+#[tokio::test]
+async fn a_question_past_its_time_is_not_kept_for_later() {
+    let f = Farm::new().await;
+    f.ctx.set_public_url(Some(PUBLIC_URL.into()));
+    let svc = Service::start().await;
+    let mia = f.person("Mia", Role::Manager, None, false, None).await;
+    subscribe(&f, &mia, Role::Manager, &Browser::new(), &svc.endpoint(1)).await;
+    // By the test's clock it is still ahead; by the sender's it has passed.
+    f.decision("MOVE", "proposed", t0() - mins(1), Some(t0() + mins(10))).await;
+    f.eval(t0()).await;
+    f.route(t0() + mins(3)).await;
+    send_all(&f).await;
+    assert_eq!(svc.got().iter().map(|p| p.header("ttl")).collect::<Vec<_>>(), [Some("0".to_owned())]);
+}
+
 /// Answered between the message being queued and sent: nobody is asked.
 #[tokio::test]
 async fn an_answered_move_is_not_asked_about() {

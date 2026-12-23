@@ -10,7 +10,7 @@ import { mapState } from "../../shell/bus";
 import { asksPing } from "../../shell/Desk";
 import { openPane } from "../../shell/panes";
 import { focus } from "../a-engine/focus";
-import { alertOfNotice, decisionOf, stillAsks } from "./answer";
+import { decisionOf, stillAsks, takeDown } from "./answer";
 import { alertOfHash } from "./links";
 import { isPhone } from "./phone";
 
@@ -83,12 +83,9 @@ function openAlert(id: string) {
 
 // A notification still up about something that is over comes down, as far as this browser can: when
 // the app hears of it, or next opens.
-async function takeDown(over: (alertId: string) => boolean) {
+async function takeDownMissing(missing: (alertId: string) => boolean) {
   const reg = await navigator.serviceWorker.getRegistration("/");
-  for (const n of (await reg?.getNotifications?.()) ?? []) {
-    const id = alertOfNotice(n.data);
-    if (id && over(id)) n.close();
-  }
+  await takeDown((await reg?.getNotifications?.()) ?? [], missing, alertsApi.get);
 }
 
 function startTakingDown() {
@@ -99,9 +96,8 @@ function startTakingDown() {
     const now = new Set(list.map((a) => a.id));
     const before = had;
     had = now;
-    // After the first load, only what was here and went: a new alert's notification can come before
-    // the alert itself does.
-    if (!before || [...before].some((id) => !now.has(id))) takeDown((id) => !now.has(id) && (!before || before.has(id))).catch(() => {});
+    // At the first load, and when one that was here went.
+    if (!before || [...before].some((id) => !now.has(id))) takeDownMissing((id) => !now.has(id)).catch(() => {});
   });
 }
 

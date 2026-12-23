@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { Alert, Decision } from "../../api";
-import { alertOfNotice, stillAsks } from "./answer";
+import { alertOfNotice, stillAsks, takeDown } from "./answer";
 
 const alert = { id: "alr_1", kind: "decision_waiting", herd_id: "h1", targets: [["decision", "d1"], ["paddock", "p2"]] } as unknown as Alert;
 const dec = (id: string, status = "proposed", herd_id = "h1") => ({ id, status, herd_id }) as Decision;
@@ -25,4 +25,16 @@ test("a shown notification names its alert by its link", () => {
   expect(alertOfNotice({ url: "/#/map?alert=alr_1" })).toBe("alr_1");
   expect(alertOfNotice({ url: "/#/map" })).toBeUndefined();
   expect(alertOfNotice(undefined)).toBeUndefined();
+});
+
+test("only a notification whose alert is resolved comes down", async () => {
+  const closed: string[] = [];
+  const up = (id: string) => ({ data: { url: `/#/map?alert=${id}` }, close: () => void closed.push(id) });
+  const farm: Record<string, string> = { over: "resolved", fresh: "open", listed: "resolved" };
+  // `fresh`: an escape newer than the list this app has. `lost`: the farm can't be asked.
+  await takeDown([up("over"), up("fresh"), up("lost"), up("listed"), { data: null, close: () => void closed.push("none") }], (id) => id !== "listed", async (id) => {
+    if (!farm[id]) throw new Error("offline");
+    return { id, status: farm[id] } as Alert;
+  });
+  expect(closed).toEqual(["over"]);
 });

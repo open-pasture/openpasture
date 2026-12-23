@@ -512,7 +512,9 @@ async fn waiting(ctx: &Ctx, alert_id: &str) -> anyhow::Result<Option<Waiting>> {
     let why = why.map(|w| w.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|w| !w.is_empty());
     let why = why.map(|w| if w.chars().count() > REASON_CHARS { format!("{}…", w.chars().take(REASON_CHARS - 1).collect::<String>().trim_end()) } else { w });
     let data: Value = serde_json::from_str(&data).unwrap_or_default();
-    Ok(Some(Waiting { why, until: crate::routing::deadline("decision_waiting", &data, now()) }))
+    // Past ones too: a timer due but not yet applied leaves nothing to keep the question for.
+    let until = crate::routing::deadline("decision_waiting", &data, DateTime::UNIX_EPOCH);
+    Ok(Some(Waiting { why, until }))
 }
 
 /// How long a push service keeps a message for a phone that is off: an

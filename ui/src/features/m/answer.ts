@@ -14,6 +14,18 @@ export function stillAsks(a: Alert, s: { herdId?: string; decisionsOf?: string; 
   return !!id && s.decisions.find((d) => d.herd_id === a.herd_id && d.status === "proposed")?.id === id;
 }
 
+// Takes down the notifications of alerts that are over. One missing from this app's list may be newer
+// than the list, or past its end, so the farm is asked about it: only "resolved" takes it down, and
+// no answer leaves it up.
+export async function takeDown(shown: readonly { data: unknown; close: () => void }[], missing: (alertId: string) => boolean, ask: (alertId: string) => Promise<Alert>) {
+  await Promise.all(shown.map(async (n) => {
+    const id = alertOfNotice(n.data);
+    if (!id || !missing(id)) return;
+    const a = await ask(id).catch(() => undefined);
+    if (a?.status === "resolved") n.close();
+  }));
+}
+
 // The alert a shown notification is about, from the link it opens (public/sw.js).
 export function alertOfNotice(data: unknown): string | undefined {
   const url = (data as { url?: unknown } | null | undefined)?.url;
