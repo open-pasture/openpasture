@@ -83,7 +83,7 @@ async fn one_collar_reports_at_most_thirty_times_a_minute_and_bodies_are_capped(
     assert!(r.headers().contains_key("retry-after"));
     // Astra 02 F16: the same key with other spaces or the scheme's case is the same collar.
     let bare = linked["key"].as_str().unwrap();
-    for spaced in [format!("Bearer  {bare}"), format!("bearer {bare}  "), format!("Bearer {bare}\t")] {
+    for spaced in [format!("Bearer  {bare}"), format!("bearer {bare}  "), format!("BEARER {bare}"), format!("  Bearer\t{bare}\t"), format!("Bearer {bare}\t")] {
         let r = send(&app, "POST", "/collar/v1/report", "100.64.0.1:4000", &[("authorization", &spaced)], Body::from(json!({ "fixes": [] }).to_string())).await;
         assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS, "{spaced:?}");
     }

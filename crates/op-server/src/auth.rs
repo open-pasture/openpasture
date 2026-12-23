@@ -78,13 +78,7 @@ fn query_token_route(path: &str) -> bool {
 }
 
 fn given_token(req: &Request) -> Option<String> {
-    let bearer = req
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")))
-        .map(|v| v.trim().to_owned())
-        .filter(|v| !v.is_empty());
+    let bearer = op_core::keys::bearer_token(req.headers()).map(str::to_owned);
     let query = || {
         query_token_route(req.uri().path())
             .then(|| req.uri().query().and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("token="))).map(str::to_owned))

@@ -21,7 +21,7 @@ pub mod inbox;
 // @M
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use op_core::users::normalize_phone;
@@ -100,9 +100,7 @@ async fn put_hosting(State(ctx): State<Ctx>, ApiJson(body): ApiJson<Value>) -> A
 /// The calling key's id: 401 without a key this server issued, 403 while
 /// relaying is off.
 pub async fn caller(ctx: &Ctx, headers: &HeaderMap) -> ApiResult<(String, HostingConfig)> {
-    let bearer =
-        headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).map(str::trim).filter(|k| !k.is_empty());
-    let Some(bearer) = bearer else { return Err(ApiError::unauthorized("Missing key.")) };
+    let Some(bearer) = op_core::keys::bearer_token(headers) else { return Err(ApiError::unauthorized("Missing key.")) };
     let Some(key_id) = op_brain::hosted::check_key(ctx, bearer).await? else { return Err(ApiError::unauthorized("Key not accepted.")) };
     let cfg = load(ctx).await?;
     if !cfg.enabled {

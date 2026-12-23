@@ -110,13 +110,7 @@ pub struct DecideBody {
 
 /// `POST /v1/decide`.
 pub async fn decide(State(ctx): State<Ctx>, headers: HeaderMap, ApiJson(body): ApiJson<DecideBody>) -> ApiResult<Json<DecisionOutput>> {
-    let bearer = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(str::trim)
-        .filter(|k| !k.is_empty());
-    let Some(bearer) = bearer else { return Err(ApiError::unauthorized("Missing key.")) };
+    let Some(bearer) = keys::bearer_token(&headers) else { return Err(ApiError::unauthorized("Missing key.")) };
     let Some(key_id) = check_key(&ctx, bearer).await? else { return Err(ApiError::unauthorized("Key not accepted.")) };
 
     let settings = ctx.settings().await?;
@@ -170,13 +164,7 @@ pub struct AskAnswer {
 /// the context it sent, with no tools (outside input never reaches this
 /// server's farm).
 pub async fn ask(State(ctx): State<Ctx>, headers: HeaderMap, ApiJson(body): ApiJson<AskBody>) -> ApiResult<Json<AskAnswer>> {
-    let bearer = headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(str::trim)
-        .filter(|k| !k.is_empty());
-    let Some(bearer) = bearer else { return Err(ApiError::unauthorized("Missing key.")) };
+    let Some(bearer) = keys::bearer_token(&headers) else { return Err(ApiError::unauthorized("Missing key.")) };
     let Some(key_id) = check_key(&ctx, bearer).await? else { return Err(ApiError::unauthorized("Key not accepted.")) };
     let question = body.question.trim().to_owned();
     if question.is_empty() {

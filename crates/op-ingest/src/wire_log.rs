@@ -151,15 +151,9 @@ async fn list(State(ctx): State<Ctx>, identity: Identity, Path(id): Path<String>
     Ok(Json(Listed { entries: entries(&id, limit), collar_id: id }))
 }
 
-fn bearer(headers: &HeaderMap) -> Option<&str> {
-    let v = headers.get(axum::http::header::AUTHORIZATION)?.to_str().ok()?;
-    let key = v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer "))?.trim();
-    (!key.is_empty()).then_some(key)
-}
-
 /// The collar a request's key belongs to, remembered after the first lookup.
 async fn collar_of(ctx: &Ctx, headers: &HeaderMap) -> Option<String> {
-    let hash = keys::hash_key(bearer(headers)?);
+    let hash = keys::hash_key(keys::bearer_token(headers)?);
     if let Some(id) = log().keys.get(&hash) {
         return Some(id.clone());
     }
