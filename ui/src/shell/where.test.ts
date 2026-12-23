@@ -98,6 +98,8 @@ test("a move sent for later starts when its first step does", () => {
   const b: BoundaryStatus = { acks: [], move: move(), staged: [bnd(both, { effective_at: start })] };
   expect(movesAt(b, now)).toBe(start);
   expect(movesAt(b, now + 7200_000)).toBeUndefined();
+  // Another boundary staged before it doesn't hide it.
+  expect(movesAt({ ...b, staged: [{ ...b.staged![0], id: "sooner", decision_id: "other", effective_at: iso(1000) }, ...b.staged!] }, now)).toBe(start);
   expect(movesAt({ ...b, move: move({ decision_id: "other" }) }, now)).toBeUndefined();
   expect(movesAt(sweep(), now)).toBeUndefined();
 });

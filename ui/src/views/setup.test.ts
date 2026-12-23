@@ -27,6 +27,11 @@ test("a retry finds what it saved itself, never what another screen did", () => 
   expect(savedByTry([theirs], [{ name: "P1", geometry: [3, 4] }])).toBeUndefined();
   expect(savedByTry([theirs, mine], [{ name: "P1", geometry: [3, 4] }, { name: "North", geometry: [3, 4] }])).toBe(mine);
   expect(savedByTry([theirs], [])).toBeUndefined();
+  // The same herd in another paddock is another screen's; of two just alike, neither is known to be this one's.
+  const sent = { name: "Herd 1", count: 12, paddock_id: "p1" };
+  expect(savedByTry([{ id: "h1", ...sent, paddock_id: "p2" }], [sent])).toBeUndefined();
+  expect(savedByTry([{ id: "h1", ...sent }, { id: "h2", ...sent }], [sent])).toBeUndefined();
+  expect(savedByTry([{ id: "h1", ...sent }], [sent])?.id).toBe("h1");
 });
 
 describe("hints", () => {

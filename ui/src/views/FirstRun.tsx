@@ -335,13 +335,12 @@ export function FirstRun() {
       return head.current?.focus();
     }
     void run(async () => {
-      const h = { name: herd.name.trim() || "Herd 1", species: herd.species, count };
-      const paddock_id = mine.current.paddock ?? state.paddocks[0]?.id;
+      const h = { name: herd.name.trim() || "Herd 1", species: herd.species, count, paddock_id: mine.current.paddock ?? state.paddocks[0]?.id };
       if (!mine.current.herd && tries.current.herds.length) mine.current.herd = savedByTry(await api.herds(), tries.current.herds)?.id;
-      if (mine.current.herd) await api.updateHerd(mine.current.herd, { ...h, paddock_id });
+      if (mine.current.herd) await api.updateHerd(mine.current.herd, h);
       else {
         tries.current.herds.push(h);
-        mine.current.herd = (await api.createHerd({ ...h, paddock_id })).id;
+        mine.current.herd = (await api.createHerd(h)).id;
       }
       // Out of setup, onto the map, which opens on the paddocks.
       location.hash = "/map";

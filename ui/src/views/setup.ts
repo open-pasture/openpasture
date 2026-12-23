@@ -82,9 +82,11 @@ export async function findPlace(q: string, lang: string, signal: AbortSignal, as
 }
 
 // The record an earlier try saved when its answer got lost: one that is exactly what a try sent. Any
-// other was made on another screen, and is not this setup's to change.
+// other was made on another screen, and is not this setup's to change; nor are two just alike, when
+// there is no telling which.
 export function savedByTry<T extends { id: string }>(saved: readonly T[], tries: readonly Partial<T>[]): T | undefined {
-  return saved.find((r) => tries.some((t) => (Object.keys(t) as (keyof T)[]).every((k) => JSON.stringify(r[k]) === JSON.stringify(t[k]))));
+  const same = saved.filter((r) => tries.some((t) => (Object.keys(t) as (keyof T)[]).every((k) => JSON.stringify(r[k]) === JSON.stringify(t[k]))));
+  return same.length === 1 ? same[0] : undefined;
 }
 
 // Why a token typed at sign-in didn't get in.

@@ -11,7 +11,7 @@ import { useAction } from "../../store/action";
 import { useDefaultWarn } from "../../store/h";
 import { Button } from "../../ui";
 import { useNow } from "../../util";
-import { presend, presendKey } from "../f/state";
+import { mayGo, presend, presendKey } from "../f/state";
 import { useGate } from "../rules";
 import { moveOffer } from "./move";
 import { DEFAULT_WARN_M, SendOptions } from "./sendopts";
@@ -51,17 +51,21 @@ function Confirm({ paddock, herdId, question, yes, onSent, onBack }: {
   const geometry = paddock.geometry;
   // The safety gate may hold it: its findings show here, to send anyway by name.
   const gate = useGate(JSON.stringify([herdId, geometry, opts]));
+  const asked = presendKey(herdId, geometry, opts);
   const send = useAction(() => gate.run(async (confirm, confirm_token) => {
+    if (!mayGo(presend.get(), asked)) throw new Error("This is still being checked. Try again in a moment.");
     await api.sendBoundary(herdId, { geometry, ...opts, confirm, confirm_token });
     onSent();
     await store.refresh();
   }));
   // Nothing goes before the check has had its say (or couldn't be had: the server's gate still stands).
   // Its answer counts only for the shape, distance and time on screen.
-  const asked = presendKey(herdId, geometry, opts);
   const checked = presend.use((p) => p.key === asked && (!!p.result || !!p.error));
   const never = presend.use((p) => p.key === asked && !!p.result?.gate?.never.length);
   const busy = send.busy || gate.busy;
+
+  // What went wrong was about the send as it was.
+  useEffect(() => send.clear(), [asked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The keyboard goes to the question, not to Move: pressing Enter twice sends nothing.
   const box = useRef<HTMLDivElement>(null);

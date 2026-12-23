@@ -4,7 +4,6 @@
 // React, no store.
 
 import { inside, interiorPoint } from "../geo";
-import { nextStaged } from "../store/boundary";
 import type { BoundaryStatus, Collar, Decision, Herd, LonLat, Paddock, Polygon } from "../api";
 
 // A paddock counts as part of a boundary that has at least this share of its ground in it, so a
@@ -55,8 +54,9 @@ export function placeWords(ids: readonly string[], paddocks: readonly Paddock[])
 // When a move sent for later starts: its first step is staged, and nothing has moved yet.
 export function movesAt(b: BoundaryStatus | undefined, now: number): string | undefined {
   if (b?.move?.status !== "sweeping") return undefined;
-  const next = nextStaged(b);
-  return next?.effective_at && next.decision_id === b.move.decision_id && Date.parse(next.effective_at) > now ? next.effective_at : undefined;
+  // Another boundary may be staged before it.
+  const { decision_id } = b.move;
+  return (b.staged ?? (b.pending ? [b.pending] : [])).find((s) => s.decision_id === decision_id && s.effective_at && Date.parse(s.effective_at) > now)?.effective_at;
 }
 
 export interface Whereabouts {
