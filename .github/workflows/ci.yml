@@ -53,7 +53,9 @@ jobs:
       - id: plan
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
-        run: python3 scripts/check.py --plan ${BASE:+--base "$BASE"} ${BASE:---all}
+        run: |
+          if [ -n "$BASE" ]; then python3 scripts/check.py --plan --base "$BASE"
+          else python3 scripts/check.py --plan --all; fi
 
   repo:
     needs: plan
