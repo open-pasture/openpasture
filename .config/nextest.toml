@@ -1,0 +1,11 @@
+# How `cargo nextest run` behaves here, locally and in CI: say nothing about
+# tests that pass, repeat every failure at the end, never retry (a flaky test
+# is a bug), and kill a test that hangs instead of the whole job.
+[profile.default]
+fail-fast = false
+retries = 0
+status-level = "fail"
+final-status-level = "fail"
+failure-output = "final"
+success-output = "never"
+slow-timeout = { period = "60s", terminate-after = 5 }

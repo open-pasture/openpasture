@@ -67,12 +67,5 @@ Before modeling, restate the requested orientation and dimensions in your own wo
 ## This repo
 
 - Package managers: cargo for the Rust workspace (toolchain from `rust-toolchain.toml`), bun for `ui/` and `scripts/shotdiff/` (version from `.bun-version`). Never npm or npx.
-- The gates CI runs (`.github/workflows/ci.yml`), in the order to run them locally:
-  - `cargo fmt --all --check`
-  - `cd ui && bun install --frozen-lockfile && bun run typecheck && bun run lint && bun run test && bun run build` (op-server embeds `ui/dist`, so build it before cargo)
-  - `cargo clippy --workspace --all-targets --locked -- -D warnings`
-  - `cargo test --workspace --locked`
-  - `python3 scripts/set-version.py --check`
-  - `cargo deny --locked check` and `python3 scripts/deny-ignores.py`
-  - `scripts/compare-vectors.sh <opencollar checkout at OPENCOLLAR_REF>`
+- Gates: `scripts/check.py` runs what the branch's changes can break, with CI's own commands. Run it before a push. AGENTS.md, "Checking your work", has the rest.
 - Local stack only: `cargo run -p op-cli -- serve` (127.0.0.1:7878, a real farm's port), `target/debug/collar-sim farm` (its own server on :7991), `cd ui && bun run dev` (:5173). The garage stack is `~/bin/opdev`. Never point a script, simulator or test at a staging or production host.

@@ -1,182 +1,72 @@
 name: CI
 
+# One job per check in scripts/check.py, which holds every command: a job that
+# fails here is `scripts/check.py <job>` on your machine.
+#
+# A pull request runs what its files can break (scripts/check.py --plan).
+# Everything runs on main, on a release, every day (advisories and dates move
+# without a commit), and by hand: gh workflow run ci.yml --ref <branch>
+#
+# `gate` is the one result to read or require.
+
 on:
+  pull_request:
   push:
     branches: [main]
-  pull_request:
+  schedule:
+    - cron: "17 10 * * *"
+  workflow_dispatch:
   # release.yml runs this whole workflow on the tagged commit and publishes
-  # nothing unless every required job here passes.
+  # nothing unless every job here passes.
   workflow_call:
 
+# A new push replaces a pull request's run. Every commit on main finishes its own.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || format('{0}-{1}-{2}', github.event_name, github.ref, github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 env:
   CARGO_TERM_COLOR: always
-# Actions are pinned to commit SHAs (Dependabot keeps them current). The Rust
-# toolchain comes from rust-toolchain.toml and bun from .bun-version.
+  # Backtraces keep their line numbers; builds and caches get smaller.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+# Actions are pinned to commit SHAs. The Rust toolchain comes from
+# rust-toolchain.toml and bun from .bun-version.
+#
+# Only main writes caches, and pull requests read them. When every pull request
+# wrote its own, they passed the repository's 10 GB and evicted main's, so
+# every run built from nothing.
 
 jobs:
-  fmt:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      checks: ${{ steps.plan.outputs.checks }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: plan
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/check.py --plan ${BASE:+--base "$BASE"} ${BASE:---all}
+
+  repo:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.checks), 'repo')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - run: rustup toolchain install --no-self-update
-      - run: cargo fmt --all --check
-
-  versions:
-    name: versions agree
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      # Cargo.toml, Cargo.lock, tauri.conf.json and ui/package.json.
-      - run: python3 scripts/set-version.py --check
-
-  ui:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: ui
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('ui/bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-
-      - run: bun install --frozen-lockfile
-      - run: bun run typecheck
-      - run: bun run lint
-      - run: bun run test
-      - run: bun run build
-      # Packages that ship in the bundle: any advisory fails.
-      - name: Audit shipped packages
-        run: bun audit --prod
-      # Dev tools (vite, typescript): high and critical fail.
-      - name: Audit dev packages
-        run: bun audit --audit-level=high
-
-  rust:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install --no-self-update
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-      - name: Linux packages for the desktop crate
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # op-server embeds ui/dist; build it once up front.
-      - name: Build UI
-        run: bun install --frozen-lockfile && bun run build
-        working-directory: ui
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo build --workspace --locked
-      - run: cargo test --workspace --locked
-
-  # The server and the Apache crates build on Windows; the desktop app is macOS-only for now.
-  windows:
-    name: windows (server)
-    runs-on: windows-2025
-    timeout-minutes: 60
-    # Not yet run green anywhere: a failure shows on the run but doesn't fail
-    # it (or block a release) until it has. Remove this line once it has, and
-    # add "windows (server)" to main's required checks.
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install --no-self-update
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Build UI
-        run: bun install --frozen-lockfile && bun run build
-        working-directory: ui
-      - run: cargo build --locked -p op-cli -p collar-sim
-      - run: cargo test --locked -p op-protocol -p op-geo
-
-  # Licences, advisories and banned crates (deny.toml); the Apache crates
-  # never reach AGPL code; the notices a release ships can be generated.
-  licences:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install --no-self-update
-      - uses: taiki-e/install-action@1e29709c0ec63babbe8f266397a465f29a825f91 # v2.87.31
-        with:
-          tool: cargo-deny@0.20.2,cargo-about@0.9.2
-      - run: cargo deny --locked check
-      # Every ignored advisory carries a review date; past it, this fails.
-      - run: python3 scripts/deny-ignores.py
-      - name: op-protocol and op-geo depend on no AGPL or GPL crate
-        run: |
-          for crate in op-protocol op-geo; do
-            tree=$(cargo tree --locked -p "$crate" -e normal,build --prefix none --format '{p} {l}')
-            echo "$tree"
-            if grep -E 'GPL' <<<"$tree"; then
-              echo "::error::$crate (Apache-2.0) depends on a GPL-family crate; see deny.toml"
-              exit 1
-            fi
-          done
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-      - run: bun install --frozen-lockfile
-        working-directory: ui
-      - run: python3 scripts/third-party-notices.py
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: third-party-notices
-          path: THIRD-PARTY-NOTICES
-          if-no-files-found: error
-
-  # op-protocol's test vectors are the collar firmware's and the spec's too:
-  # every copy in opencollar must be byte-identical to ours, v1 and v2.
-  vectors:
-    name: protocol vectors
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      # The pin lives beside the vectors (crates/op-protocol/OPENCOLLAR_REF) and
-      # moves only with scripts/sync-vectors.sh. Missing or empty fails here:
-      # the comparison is never skipped.
+          fetch-depth: 0
+      # The pin moves only with scripts/sync-vectors.sh. Missing or empty, there
+      # is no checkout and the comparison fails: it is never skipped.
       - name: Pinned opencollar commit
         id: pin
         run: |
@@ -189,32 +79,142 @@ jobs:
           ref: ${{ steps.pin.outputs.ref }}
           path: opencollar
           persist-credentials: false
-      - name: Compare vectors
-        run: scripts/compare-vectors.sh opencollar
+      - run: rustup toolchain install --no-self-update
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then BASE=HEAD^; fi
+          python3 scripts/check.py repo --base "$BASE" --opencollar opencollar
 
-  # Checks that make a repeated mistake impossible (AGENTS.md lists each rule
-  # and what enforces it). The same commands run locally.
-  rules:
-    name: repo rules
+  ui:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.checks), 'ui')
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - name: No future dates added to tests
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then BASE=HEAD^; fi
-          python3 scripts/check-test-dates.py --base "$BASE" --head HEAD
-      - name: Dev scripts drive this machine only
-        run: python3 scripts/check-local-only.py
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
-      - name: The local-only guards refuse staging and production
+      - run: python3 scripts/check.py ui
+
+  lint:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.checks), 'lint')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust
+      - run: python3 scripts/check.py lint
+
+  test:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.checks), 'test')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust
+      - run: python3 scripts/check.py test
+
+  smoke:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.checks), 'smoke')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust
+        with:
+          desktop: "false"
+      - run: python3 scripts/check.py smoke
+      # Screenshots, responses and server logs, for the reviewer or the fix.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: smoke-evidence
+          path: target/verify-openpasture/*/evidence
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Licences, advisories, banned crates and the notices a release ships.
+  deps:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.checks), 'deps')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install --no-self-update
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - uses: taiki-e/install-action@1e29709c0ec63babbe8f266397a465f29a825f91 # v2.87.31
+        with:
+          tool: cargo-deny@0.20.2,cargo-about@0.9.2
+      - run: python3 scripts/check.py deps
+      # edge.yml puts these in the image.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: third-party-notices
+          path: THIRD-PARTY-NOTICES
+          if-no-files-found: error
+
+  # The same checks as lint and test, where the desktop app ships.
+  macos:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.checks), 'macos')
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust
+      - run: python3 scripts/check.py lint test
+
+  # The server and the Apache crates; the desktop app is macOS-only for now.
+  windows:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.checks), 'windows')
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust
+      - run: python scripts/check.py windows
+        shell: bash
+
+  # Passes when every job the plan asked for passed. A job the plan left out
+  # may be skipped; any other skip, failure or cancellation fails.
+  gate:
+    if: always()
+    needs: [plan, repo, ui, lint, test, smoke, deps, macos, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          python3 -m unittest discover -s scripts -p 'test_*.py'
-          bun test scripts/local-only.test.mjs
+          jq -r '(.plan.outputs.checks // "[]" | fromjson) as $asked | to_entries[]
+            | .key as $job
+            | (.value.result == "success" or (.value.result == "skipped" and .key != "plan" and ($asked | index($job) | not))) as $ok
+            | "\(if $ok then "ok  " else "FAIL" end)  \(.key): \(.value.result)"' <<<"$NEEDS" | tee results
+          jq -e '.plan.result == "success"' <<<"$NEEDS" > /dev/null
+          ! grep -q '^FAIL' results
