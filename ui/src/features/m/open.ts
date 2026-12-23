@@ -47,10 +47,10 @@ async function show(a: Alert) {
   const mine = turn;
   if (!location.hash.startsWith("#/map")) location.hash = "#/map";
   answerFor.set({ herdId, until: Date.now() + ANSWER_MS });
-  if (store.get().herdId !== herdId) store.setHerd(herdId);
+  const refreshed = store.setHerd(herdId);
   sheet.patch({ state: "half" });
   // What is on screen can be from before the question was asked.
-  await store.refreshHerd();
+  await refreshed;
   if (mine !== turn) return;
   until(store.subscribe, () => {
     // Gone to another herd since: leave them there.
