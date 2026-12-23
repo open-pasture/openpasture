@@ -127,14 +127,15 @@ export function vitalsOf(collars: readonly Collar[], now: number): Vital[] {
 // ---- a move under way --------------------------------------------------------------------
 
 // The herd's collars by where the move has them: inside where it is going, still on the way, or
-// left behind (`behind`, counted once). One with no fix yet hasn't been seen across.
-export function crossing(move: Pick<Move, "target">, collars: readonly Collar[], behind: readonly string[]): { across: string[]; walking: string[] } {
-  const across: string[] = [], walking: string[] = [];
+// not known (`quiet`: no fix as fresh as the server moves the herd on). One left behind (`behind`)
+// or being walked back on its own (`away`) isn't in any of them: neither is with the move.
+export function crossing(move: Pick<Move, "target">, collars: readonly Collar[], behind: readonly string[], away: readonly string[], now: number): { across: string[]; walking: string[]; quiet: string[] } {
+  const across: string[] = [], walking: string[] = [], quiet: string[] = [];
   for (const c of collars) {
-    if (behind.includes(c.id)) continue;
-    (c.last_fix && inside(c.last_fix.point, move.target) ? across : walking).push(c.id);
+    if (behind.includes(c.id) || away.includes(c.id)) continue;
+    (!fixedWithin(c, FRESH_MS, now) ? quiet : inside(c.last_fix!.point, move.target) ? across : walking).push(c.id);
   }
-  return { across, walking };
+  return { across, walking, quiet };
 }
 
 // ---- when nothing is asked ---------------------------------------------------------------

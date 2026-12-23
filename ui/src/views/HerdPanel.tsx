@@ -6,7 +6,7 @@ import { behindOf, collarLabels, outOf, store, useStore } from "../store";
 import { useCan } from "../store/me";
 import { useWay, WayBlocked, WayUnknown } from "../features/f/Way";
 import { decisionAnswers, decisionAsk } from "../shell/asks";
-import { PilotStatus } from "../shell/Desk";
+import { PilotStatus, usePilot } from "../shell/Desk";
 import { vitalsOf, type Vital } from "../shell/pilot";
 import { MoveProgress } from "../shell/MoveProgress";
 import { ackLine } from "../store/boundary";
@@ -46,7 +46,8 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
   const [reply, setReply] = useState("");
   const [err, setErr] = useState<string>();
   // An approval the safety gate holds shows its findings, to send anyway by name.
-  const gate = useGate();
+  // Only for the decision on screen: a new one drops it.
+  const gate = useGate(decisions[0]?.id);
   // The herd menu entry open under the name, if any.
   const [openItem, setOpenItem] = useState<string>();
   const menu = herdMenu.use();
@@ -64,6 +65,8 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
   const asked = !desk && manage && decisions[0]?.status === "proposed" && decisions[0].action === "MOVE" ? decisions[0].geometry : undefined;
   const way = useWay(herdId ?? "", asked);
   const blocked = way.refused.length > 0;
+
+  const { pilot, begun } = usePilot(herdId ?? "", now);
 
   // Fix ages step every five seconds, so twelve rows don't tick at once.
   const calm = Math.ceil(now / 5000) * 5000;
@@ -130,8 +133,8 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
       </div>}
 
       <section className="dec">
-        {sweeping && (move.step > 0 ? (
-          <MoveProgress herdId={herd.id} move={move} collars={collars} behind={behind} paused={false} tend={tend} busy={busy}
+        {sweeping && (begun ? (
+          <MoveProgress herdId={herd.id} move={move} collars={collars} behind={behind} away={out.map((e) => e.collar_id)} paused={pilot.k === "moving" && pilot.paused} tend={tend} busy={busy}
             onStop={() => void act(() => api.stopMove(herd.id))} onFocus={onFocusCollars} />
         ) : tend && (
           <div className="acts">
@@ -179,7 +182,7 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
               <Button small kind="plain" disabled={busy || gate.busy} onClick={() => act(() => api.respond(live.id, { action: "reject" }))}>{answers!.no}</Button>
               {live.geometry && <Button small disabled={busy || gate.busy || changing} onClick={onChange}>Change</Button>}
               {!blocked && (live.action === "MOVE"
-                ? <HoldButton className="sm" disabled={busy || gate.busy || !way.checked} onHold={() => void approve()}>{way.checked ? `Hold to ${answers!.yes.toLowerCase()}` : "Checking"}</HoldButton>
+                ? <HoldButton key={live.id} className="sm" disabled={busy || gate.busy || !way.checked} onHold={() => void approve()}>{way.checked ? `Hold to ${answers!.yes.toLowerCase()}` : "Checking"}</HoldButton>
                 : <Button small kind="primary" disabled={busy || gate.busy || !way.checked} onClick={approve}>{way.checked ? answers!.yes : "Checking"}</Button>)}
             </div>}
             {!blocked && gate.panel}

@@ -6,46 +6,61 @@ import { useEffect, useState } from "react";
 import { b, type Weather, type WeatherDay } from "../../api/b";
 import { useStore } from "../../store";
 import { useUnits } from "../../units";
+import { ageText } from "../../features/a-engine/model";
+import { useNow } from "../../util";
 import { rain, temp, todayIn } from "./weather";
+
+// The server keeps a report for six hours; asked this often, the screen is never far behind it.
+const AGAIN_MS = 30 * 60_000;
+// Past this the temperature isn't "now": it says how old it is. Past the next, it isn't shown.
+const NOW_MS = 90 * 60_000;
+const STALE_MS = 8 * 3600_000;
 
 // A day worth naming its rain: at least a millimetre (as the weather lines).
 const WET_MM = 1;
 
 const weekday = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
 
-// The weather where the herd is.
-function useWeather(herdId?: string): Weather | undefined {
+// The weather where the herd is, and how long ago that was when it isn't from about now. Nothing
+// while another paddock's is on its way, or when the last report is too old to go by.
+function useWeather(herdId?: string): { w: Weather; old?: string } | undefined {
   // The herd's paddock, else the farm's first.
   const padId = useStore((s) => s.state?.herds.find((h) => h.id === herdId)?.paddock_id ?? s.state?.paddocks[0]?.id);
-  const [w, setW] = useState<Weather>();
+  const [got, setGot] = useState<{ of: string; at: string; w: Weather }>();
+  const now = useNow(60_000);
+  const again = Math.floor(now / AGAIN_MS);
   useEffect(() => {
     if (!padId) return;
     let live = true;
     b.land(padId).then(
       (l) => {
         const s = l.sections.weather;
-        if (live) setW(s?.status === "ok" ? (s as Weather) : undefined);
+        if (live) setGot(s?.status === "ok" ? { of: padId, at: l.as_of, w: s as Weather } : undefined);
       },
-      () => live && setW(undefined),
+      // Not to be had this time: the last one stands until it is too old.
+      () => {},
     );
     return () => {
       live = false;
     };
-  }, [padId]);
-  return w;
+  }, [padId, again]);
+  if (!got || got.of !== padId) return undefined;
+  const age = now - Date.parse(got.at);
+  if (age > STALE_MS) return undefined;
+  return { w: got.w, old: age > NOW_MS ? `${ageText(Date.parse(got.at), now)} ago` : undefined };
 }
 
 // Over the map, where the sidebar is put away: the temperature now, and today's rain if any comes.
 export function WeatherChip({ herdId }: { herdId?: string }) {
   const u = useUnits();
   const tz = useStore((s) => s.state?.farm?.timezone);
-  const w = useWeather(herdId);
+  const { w, old } = useWeather(herdId) ?? {};
   const now = w?.current?.air_temp_c;
   if (typeof now !== "number") return null;
   const wet = w?.forecast?.find((d) => d.date === todayIn(tz))?.precip_mm;
   return (
-    <span className="wchip mono" title="Where the herd is, now">
-      {temp(now, u.units)}{typeof wet === "number" && wet >= WET_MM && <span className="fwp">{rain(wet, u.units)} today</span>}
+    <span className="wchip mono" title={old ? `Where the herd is, ${old}` : "Where the herd is, now"}>
+      {temp(now, u.units)}{old && <span className="dim">{old}</span>}{typeof wet === "number" && wet >= WET_MM && <span className="fwp">{rain(wet, u.units)} today</span>}
     </span>
   );
 }
@@ -53,7 +68,7 @@ export function WeatherChip({ herdId }: { herdId?: string }) {
 export function FarmWeather({ herdId }: { herdId?: string }) {
   const u = useUnits();
   const tz = useStore((s) => s.state?.farm?.timezone);
-  const w = useWeather(herdId);
+  const { w, old } = useWeather(herdId) ?? {};
   if (!w) return null;
   const now = w.current?.air_temp_c;
   const today = todayIn(tz);
@@ -69,7 +84,7 @@ export function FarmWeather({ herdId }: { herdId?: string }) {
       {typeof now === "number" && (
         <p className="fwnow">
           <b>{temp(now, u.units)}</b>
-          <span className="mono">{wet !== undefined ? `${rain(wet, u.units)} last 24 h` : "now"}</span>
+          <span className="mono">{wet !== undefined ? `${rain(wet, u.units)} last 24 h` : old ?? "now"}</span>
         </p>
       )}
       <ul className="mono">

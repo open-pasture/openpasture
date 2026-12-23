@@ -70,7 +70,7 @@ function Pilot({ herdId, onFocusCollar, onFocusCollars }: DeskProps) {
   const now = useNow(1000);
   const u = useUnits();
   const tend = useCan("hand");
-  const { collars, pilot } = usePilot(herdId, now);
+  const { collars, pilot, begun } = usePilot(herdId, now);
   // Stop the move, Let go: busy while it goes, the reason in place if it doesn't.
   const act = useAction((f: () => Promise<unknown>) => f(), { after: () => store.refreshHerd() });
   const busy = act.busy;
@@ -87,14 +87,11 @@ function Pilot({ herdId, onFocusCollar, onFocusCollars }: DeskProps) {
   const failed = mine[0]?.status === "failed" ? mine[0].error : undefined;
   const log = running ? (logs[running.id] ?? []).slice(-3) : [];
 
-  // Walking: who is across says more than who is inside a line that is moving.
-  const begun = pilot.k === "moving" && pilot.begun && !pilot.at;
-
   return (
     <section className="pilot" data-tone={toneOf(pilot)} aria-label="openpasture">
       <p className="pline"><i className="pdot" aria-hidden="true" /><span><PilotLine pilot={pilot} herd={herd} move={move} now={now} /></span></p>
       {begun ? (
-        <MoveProgress herdId={herdId} move={move!} collars={collars} behind={behind} paused={pilot.paused} tend={tend} busy={busy}
+        <MoveProgress herdId={herdId} move={move!} collars={collars} behind={behind} away={out.map((e) => e.collar_id)} paused={pilot.k === "moving" && pilot.paused} tend={tend} busy={busy}
           onStop={() => void act.run(() => api.stopMove(herdId))} onFocus={onFocusCollars} />
       ) : <Vitals collars={collars} now={now} onFocus={onFocusCollars} />}
       <NextStep pilot={pilot} herd={herd} waiting={mine.some((d) => d.status === "proposed")} />
@@ -140,7 +137,9 @@ export function PilotStatus({ herdId, next }: { herdId: string; next?: boolean }
 
 // The herd's collars on duty (parked ones and removed animals' are not) and what can be said of
 // them, for the pilot and the line under it.
-function usePilot(herdId: string, now: number) {
+// The herd as openpasture has it now. `begun`: the move is walking, so who is across says more than
+// who is inside a line that is moving.
+export function usePilot(herdId: string, now: number) {
   const paddocks = useStore((s) => s.state?.paddocks ?? NONE);
   const boundary = useStore((s) => s.boundary[herdId]);
   const all = useStore((s) => s.collars);
@@ -155,7 +154,7 @@ function usePilot(herdId: string, now: number) {
   const record = useStore((s) => s.state?.herds.find((h) => h.id === herdId));
   const here = record ? whereabouts(record, paddocks, boundary, collars, decisions).here : [];
   const pilot = pilotState({ herdId, boundary, collarsRead, collars, parked, decisions, alerts: list, paddocks, here, now });
-  return { collars, boundary, pilot };
+  return { collars, boundary, pilot, begun: pilot.k === "moving" && pilot.begun && !pilot.at };
 }
 const NONE: Paddock[] = [];
 

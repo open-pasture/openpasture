@@ -108,10 +108,15 @@ test("an animal that is out without being brought back, or can't be heard, isn't
   expect(calm(moving, { collars: gone, boundary: { acks: [], escapes: [escape("c1")] } })).toBe("Can't hear 1's collar right now.");
 });
 
-test("a move counts each animal once: across, still walking, or left behind", () => {
-  const fix = (x: number) => ({ last_fix: { at: ago(0), point: [x, 38.5905] } as Collar["last_fix"] });
-  const cs = [collar("in", fix(-96.479)), collar("on", fix(-96.49)), collar("late", fix(-96.49)), collar("new")];
-  expect(crossing(move(), cs, ["late"])).toEqual({ across: ["in"], walking: ["on", "new"] });
+test("a move counts each animal once, and only where a fresh fix puts it", () => {
+  const fix = (x: number, min = 0) => ({ last_fix: { at: ago(min * MIN), point: [x, 38.5905] } as Collar["last_fix"] });
+  const cs = [collar("in", fix(-96.479)), collar("on", fix(-96.49)), collar("late", fix(-96.49))];
+  expect(crossing(move(), cs, ["late"], [], now)).toEqual({ across: ["in"], walking: ["on"], quiet: [] });
+  // No fix yet, or one from before it went quiet, says nothing of where the animal is now.
+  expect(crossing(move(), [...cs, collar("new"), collar("old-in", fix(-96.479, 11)), collar("old-on", fix(-96.49, 11))], ["late"], [], now))
+    .toEqual({ across: ["in"], walking: ["on"], quiet: ["new", "old-in", "old-on"] });
+  // One being walked back on its own isn't part of the move.
+  expect(crossing(move(), cs, ["late"], ["on"], now)).toEqual({ across: ["in"], walking: [], quiet: [] });
 });
 
 test("no calm line where the pilot itself says what is wrong or comes next", () => {

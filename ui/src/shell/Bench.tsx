@@ -181,9 +181,10 @@ function useAsks() {
 // The herd panel, opened if it was put away, at its asks. From a view without one, on the map.
 let asksNext = false;
 function showAsks(here: boolean) {
-  // On the map its card has them, unless the panel is open.
+  // On the map its card has them, unless the panel is open, or something being drawn has put the
+  // card away.
   if (here) {
-    if (!panes.get().map.on) openPane("side");
+    if (!panes.get().map.on || mapState.get().drawing) openPane("side");
   }
   else {
     asksNext = true;

@@ -476,12 +476,16 @@ export function MapView() {
 }
 
 // Room round what the map fits, clear of the desktop's card over its bottom left (shell/Home.tsx):
-// beside it on a wide map, above it on a narrow one. A phone's map keeps most of itself.
+// beside it in a wide window, above it in a narrow one, where it lies along the foot (home.css, at the
+// same width the panes go by, however wide the map itself is). Not drawn yet: the most it takes. A
+// phone's map keeps most of itself.
 function roomFor(el: HTMLElement) {
   const w = el.clientWidth, h = el.clientHeight;
   const even = Math.min(96, w * 0.12);
   if (isPhone() || showing(panes.get(), "side")) return { top: even, bottom: even, left: even, right: even };
-  return w >= 960 ? { top: 72, bottom: 48, left: 404, right: 72 } : { top: 64, bottom: Math.min(400, h * 0.46), left: 48, right: 48 };
+  if (!panes.get().narrow) return { top: 72, bottom: 48, left: 404, right: w >= 960 ? 72 : 24 };
+  const card = el.parentElement?.querySelector<HTMLElement>(".hcard")?.offsetHeight ?? h * 0.46;
+  return { top: 64, bottom: card + 48, left: 48, right: 48 };
 }
 
 // The tools in the order they are reached for: the ones for the herd, then what is on the ground.
