@@ -79,7 +79,8 @@ export const store = {
     return () => void set.delete(h);
   },
   setHerd(herdId: string) {
-    set({ herdId });
+    // The last herd's decisions go at once: should this one's not come, theirs must not be answered under its name.
+    set(herdId === s.herdId ? { herdId } : { herdId, decisions: [], decisionsOf: undefined });
     void refreshHerd();
   },
   refresh,
@@ -145,7 +146,7 @@ async function refresh() {
     const [state] = await scoped({ lane: "core" }, () => Promise.all([api.state(), loadMe()]));
     const herdId = s.herdId && state.herds.some((h) => h.id === s.herdId) ? s.herdId : state.herds[0]?.id;
     showingCopy = false;
-    set({ state, herdId, ready: true, error: undefined });
+    set({ state, herdId, ready: true, error: undefined, ...(herdId === s.herdId ? {} : { decisions: [], decisionsOf: undefined }) });
     await refreshHerd();
     void refreshOtherBoundaries();
   } catch (e) {

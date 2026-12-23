@@ -4,7 +4,7 @@
 .mvask{display:grid;gap:10px;padding:12px;border:1px solid var(--line2);border-radius:var(--r-lg);background:var(--hover)}
 .mvask:focus{outline:none}
 .mvq{font-size:15px;line-height:21px;font-weight:600;color:var(--fg)}
-.mvopts{display:flex;align-items:center;gap:4px;margin:-4px 0 -4px -8px}
+.mvopts{display:flex;align-items:center;gap:4px;margin:-4px 0 -4px -8px;padding:0;border:0;min-width:0}
 .mvopts .bopt{font-family:var(--mono);font-size:12px;font-weight:400;color:var(--fg2)}
 .mvopts span.bopt{display:inline-flex;align-items:center;gap:6px;padding-left:8px}
 .mvopts .input.btime{width:110px}

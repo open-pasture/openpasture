@@ -382,12 +382,11 @@ function DecisionAsk({ d, changing, onChange, onSaid }: DeskProps & { d: Decisio
   const to = d.action === "MOVE" ? pad(d.to_paddock_id) : undefined;
   const sched = scheduleNext(d);
 
-  // Said back only once the server took it: a held approval has sent nothing.
+  // Said back only once the server took it: a held approval, or one whose send failed, throws.
   const take = async (f: () => Promise<unknown>, said: string) => {
     await f();
     await store.refreshHerd();
-    // Approved, but the send itself failed: the pilot says why, so nothing is said to be moving.
-    if (store.get().decisions.find((x) => x.id === d.id)?.status !== "failed") onSaid(said);
+    onSaid(said);
   };
   const answer = (f: () => Promise<unknown>, said: string) => answering.run(() => take(f, said));
   const approve = () => answering.run(() => gate.run((confirm, confirm_token) => take(() => api.respond(d.id, { action: "approve", confirm, confirm_token }),

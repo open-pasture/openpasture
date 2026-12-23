@@ -107,6 +107,9 @@ test("a paddock's word follows the animals, not the send", () => {
   const moving = [w({ here: ["p1"], to: ["p2"] })];
   expect(paddockWord({ id: "p1", status: "resting" }, moving)).toBe("herd leaving");
   expect(paddockWord({ id: "p2", status: "grazing" }, moving)).toBe("herd on its way");
+  const later = [w({ here: ["p1"], to: ["p2"], later: true })];
+  expect(paddockWord({ id: "p1", status: "resting" }, later)).toBe("grazing");
+  expect(paddockWord({ id: "p2", status: "grazing" }, later)).toBe("herd due later");
   expect(paddockWord({ id: "p2", status: "grazing" }, [w({ here: ["p2"] })])).toBe("grazing");
   expect(paddockWord({ id: "p3", status: "resting" }, moving)).toBe("resting");
 });

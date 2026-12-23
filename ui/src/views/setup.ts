@@ -81,6 +81,12 @@ export async function findPlace(q: string, lang: string, signal: AbortSignal, as
   return [w, s, e, n];
 }
 
+// The record an earlier try saved when its answer got lost: one that is exactly what a try sent. Any
+// other was made on another screen, and is not this setup's to change.
+export function savedByTry<T extends { id: string }>(saved: readonly T[], tries: readonly Partial<T>[]): T | undefined {
+  return saved.find((r) => tries.some((t) => (Object.keys(t) as (keyof T)[]).every((k) => JSON.stringify(r[k]) === JSON.stringify(t[k]))));
+}
+
 // Why a token typed at sign-in didn't get in.
 export function tokenError(e: unknown): string {
   if (e instanceof ApiError && e.status === 401) return "That token wasn't accepted. Check it and try again.";

@@ -13,7 +13,7 @@ import { Story } from "../sim/Story";
 import { useUnits } from "../units";
 import { useKey } from "../util";
 import { drawHint } from "../map/hint";
-import { closerZoom, escapeDoes, farFrom, findPlace, firstStep, headCount, keysHint, PIN_ZOOM, placeHint, stepBefore, STEP_NAME, STEPS } from "./setup";
+import { closerZoom, escapeDoes, farFrom, findPlace, firstStep, headCount, keysHint, savedByTry, PIN_ZOOM, placeHint, stepBefore, STEP_NAME, STEPS } from "./setup";
 
 // Flint Hills, Kansas: open rangeland under the first question.
 const RANGE: LonLat = [-96.476, 38.59];
@@ -50,6 +50,9 @@ export function FirstRun() {
   const draw = useRef<Draw>(null);
   const pin = useRef<maplibregl.Marker>(null);
   const labels = useRef<Labels>(null);
+  // The records this setup made, or picked up from the server when it opened, and what it has sent.
+  const mine = useRef<{ paddock?: string; herd?: string }>({ paddock: state.paddocks[0]?.id });
+  const tries = useRef({ paddocks: [] as { name: string; geometry: Polygon }[], herds: [] as { name: string; species: Species; count: number }[] });
   const camera = useRef(COUNTRY); // where the place step was left
   const searching = useRef<AbortController>(null);
   const stepRef = useRef(step);
@@ -314,10 +317,13 @@ export function FirstRun() {
   const savePaddock = () => run(async () => {
     if (!shape) return;
     const p = { name: pname.trim() || "P1", geometry: shape };
-    // Asked, not remembered: a try whose answer got lost may have saved it.
-    const [saved] = await api.paddocks();
-    if (saved) await api.updatePaddock(saved.id, p);
-    else await api.createPaddock(p);
+    // A try whose answer got lost may have saved it.
+    if (!mine.current.paddock && tries.current.paddocks.length) mine.current.paddock = savedByTry(await api.paddocks(), tries.current.paddocks)?.id;
+    if (mine.current.paddock) await api.updatePaddock(mine.current.paddock, p);
+    else {
+      tries.current.paddocks.push(p);
+      mine.current.paddock = (await api.createPaddock(p)).id;
+    }
     await store.refresh();
     go("herd");
   });
@@ -329,11 +335,14 @@ export function FirstRun() {
       return head.current?.focus();
     }
     void run(async () => {
-      const paddock_id = (await api.paddocks())[0]?.id;
-      const h = { name: herd.name.trim() || "Herd 1", species: herd.species, count, paddock_id };
-      const [saved] = await api.herds();
-      if (saved) await api.updateHerd(saved.id, h);
-      else await api.createHerd(h);
+      const h = { name: herd.name.trim() || "Herd 1", species: herd.species, count };
+      const paddock_id = mine.current.paddock ?? state.paddocks[0]?.id;
+      if (!mine.current.herd && tries.current.herds.length) mine.current.herd = savedByTry(await api.herds(), tries.current.herds)?.id;
+      if (mine.current.herd) await api.updateHerd(mine.current.herd, { ...h, paddock_id });
+      else {
+        tries.current.herds.push(h);
+        mine.current.herd = (await api.createHerd({ ...h, paddock_id })).id;
+      }
       // Out of setup, onto the map, which opens on the paddocks.
       location.hash = "/map";
       await store.refresh();

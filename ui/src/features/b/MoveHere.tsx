@@ -11,7 +11,7 @@ import { useAction } from "../../store/action";
 import { useDefaultWarn } from "../../store/h";
 import { Button } from "../../ui";
 import { useNow } from "../../util";
-import { presend } from "../f/state";
+import { presend, presendKey } from "../f/state";
 import { useGate } from "../rules";
 import { moveOffer } from "./move";
 import { DEFAULT_WARN_M, SendOptions } from "./sendopts";
@@ -57,8 +57,11 @@ function Confirm({ paddock, herdId, question, yes, onSent, onBack }: {
     await store.refresh();
   }));
   // Nothing goes before the check has had its say (or couldn't be had: the server's gate still stands).
-  const checked = presend.use((p) => !!p.result || !!p.error);
-  const never = presend.use((p) => !!p.result?.gate?.never.length);
+  // Its answer counts only for the shape, distance and time on screen.
+  const asked = presendKey(herdId, geometry, opts);
+  const checked = presend.use((p) => p.key === asked && (!!p.result || !!p.error));
+  const never = presend.use((p) => p.key === asked && !!p.result?.gate?.never.length);
+  const busy = send.busy || gate.busy;
 
   // The keyboard goes to the question, not to Move: pressing Enter twice sends nothing.
   const box = useRef<HTMLDivElement>(null);
@@ -67,12 +70,12 @@ function Confirm({ paddock, herdId, question, yes, onSent, onBack }: {
   return (
     <div className="mvask" role="group" aria-label={question} tabIndex={-1} ref={box}>
       <p className="mvq">{question}</p>
-      <div className="mvopts"><SendOptions opts={opts} onChange={setOpts} defaultWarn={defaultWarn} /></div>
+      <fieldset className="mvopts" disabled={busy}><SendOptions opts={opts} onChange={setOpts} defaultWarn={defaultWarn} /></fieldset>
       <Sections of={toolFooter} props={{ tool: "boundary" as const, geometry, herdId, opts }} />
       {gate.held ? gate.panel : (
         <div className="acts mvacts">
-          <Button kind="primary" disabled={send.busy || !checked || never} onClick={() => void send.run()}>{checked ? yes : "Checking"}</Button>
-          <Button kind="plain" disabled={send.busy} onClick={onBack}>Not now</Button>
+          <Button kind="primary" disabled={busy || !checked || never} onClick={() => void send.run()}>{checked ? yes : "Checking"}</Button>
+          <Button kind="plain" disabled={busy} onClick={onBack}>Not now</Button>
         </div>
       )}
       <ActionError action={send} />

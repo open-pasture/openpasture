@@ -66,6 +66,8 @@ export interface Whereabouts {
   to: string[];
   // In its boundary, with none of the herd in them.
   open: string[];
+  // The move is set for later: until then the herd is where it was.
+  later?: boolean;
   // The paddock a running move took it from, when no collar is there any more.
   left?: string;
   // False while the herd's boundary hasn't loaded: `here` is then only the herd's own record.
@@ -125,8 +127,9 @@ export function whereabouts(herd: Herd, paddocks: readonly Paddock[], b: Boundar
 
 // A paddock's status in a word or two, given where every herd is.
 export function paddockWord(p: Pick<Paddock, "id" | "status">, herds: readonly Whereabouts[]): string {
-  if (herds.some((w) => w.here.includes(p.id) && !w.to.length)) return "grazing";
+  if (herds.some((w) => w.here.includes(p.id) && (w.later || !w.to.length))) return "grazing";
   if (herds.some((w) => w.here.includes(p.id))) return "herd leaving";
-  if (herds.some((w) => w.to.includes(p.id))) return "herd on its way";
+  if (herds.some((w) => !w.later && w.to.includes(p.id))) return "herd on its way";
+  if (herds.some((w) => w.to.includes(p.id))) return "herd due later";
   return p.status === "grazing" ? "no herd here" : p.status;
 }

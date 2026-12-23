@@ -163,7 +163,7 @@ export function StripTool({ map, herdId, ctx, done }: ToolProps) {
         <Button small kind="plain" onClick={done}>Cancel</Button>
         <Button small onClick={() => void save()} disabled={busy || !preview || !!layout}>{layout ? "Saved" : "Save layout"}</Button>
         {herdId && collarCount > 0 && (
-          <Button small kind="primary" type="submit" disabled={busy || !strip}>Send strip {sel + 1}</Button>
+          <Button small kind="primary" type="submit" disabled={busy || gate.busy || !strip}>Send strip {sel + 1}</Button>
         )}
       </form>
       <div className="cfoot">

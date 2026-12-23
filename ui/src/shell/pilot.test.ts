@@ -72,6 +72,14 @@ test("silent, moving and deciding come before what is held; most of the herd out
   expect(state({ collars: four.map((c, i) => (i ? { ...c, state: "outside" as const } : c)) })).toEqual({ k: "outside", n: 3 });
 });
 
+test("a collar that was with the herd when the move started still counts a day later, as the server counts it", () => {
+  // Heard 23 hours before a move that is now two hours old: silent, and still part of the herd.
+  const cs = fixedAt(0, 25 * 60);
+  const run = (started_at: string) => state({ collars: cs, boundary: { active: bnd(), acks: [], move: move({ started_at }) } });
+  expect(run(ago(120 * MIN))).toMatchObject({ k: "moving", paused: true });
+  expect(run(ago(MIN))).toMatchObject({ k: "moving", paused: false });
+});
+
 test("quiet is not heard from; reporting with nothing to be inside of is its own group", () => {
   const list = [collar("a", { state: "unknown" }), collar("b", { last_seen: undefined }), collar("c", { last_seen: ago(61 * MIN) }), collar("d", { state: "warning" })];
   expect(vitalsOf(list, now).map((g) => [g.k, g.ids])).toEqual([["near", ["d"]], ["heard", ["a"]], ["quiet", ["b", "c"]]]);

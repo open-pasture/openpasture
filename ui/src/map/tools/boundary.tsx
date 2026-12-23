@@ -50,7 +50,7 @@ export function BoundaryTool({ map, draw, herdId, ctx, done }: ToolProps) {
       <form className="toolform" onSubmit={(e) => { e.preventDefault(); void send(); }}>
         <SendOptions opts={opts} onChange={setOpts} defaultWarn={defaultWarn} />
         <Button small kind="plain" onClick={done}>Cancel</Button>
-        <Button small kind="primary" type="submit" disabled={busy}>Send</Button>
+        <Button small kind="primary" type="submit" disabled={busy || gate.busy}>Send</Button>
         {err && <span className="mono err ferr">{err}</span>}
       </form>
       {gate.panel}

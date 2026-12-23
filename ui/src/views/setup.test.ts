@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ApiError, type Farm, type Paddock, type Polygon } from "../api";
-import { cantBeToken, closerZoom, farFrom, escapeDoes, findPlace, firstStep, headCount, PIN_ZOOM, placeHint, stepBefore, tokenError } from "./setup";
+import { cantBeToken, savedByTry, closerZoom, farFrom, escapeDoes, findPlace, firstStep, headCount, PIN_ZOOM, placeHint, stepBefore, tokenError } from "./setup";
 
 describe("where setup is", () => {
   const farm = { center: [-96.535, 38.375] } as Farm;
@@ -20,6 +20,13 @@ describe("where setup is", () => {
     expect(escapeDoes("paddock", 2)).toBe("restart");
     expect(escapeDoes("paddock", 0)).toBe("back");
   });
+});
+
+test("a retry finds what it saved itself, never what another screen did", () => {
+  const theirs = { id: "a", name: "P1", geometry: [1, 2] }, mine = { id: "b", name: "P1", geometry: [3, 4] };
+  expect(savedByTry([theirs], [{ name: "P1", geometry: [3, 4] }])).toBeUndefined();
+  expect(savedByTry([theirs, mine], [{ name: "P1", geometry: [3, 4] }, { name: "North", geometry: [3, 4] }])).toBe(mine);
+  expect(savedByTry([theirs], [])).toBeUndefined();
 });
 
 describe("hints", () => {

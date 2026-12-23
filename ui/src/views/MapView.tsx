@@ -20,11 +20,11 @@ import { LayersMenu } from "../map/LayersMenu";
 import { interleave, PADDOCK_SHEET, paddockSheet, sectionNodes, useSections, views } from "../registry";
 import { Button, Input, Menu, Sheet } from "../ui";
 import { useUnits } from "../units";
-import { attempt, typing, useKey } from "../util";
+import { attempt, typing, useKey, useNow } from "../util";
 import { MoveHere } from "../features/b/MoveHere";
 import { PaddockCopy } from "../features/c/PaddockSections";
 import { pageHash, pageKeys } from "../features/k-animals/herd";
-import { paddockWord, whereabouts } from "../shell/where";
+import { movesAt, paddockWord, whereabouts } from "../shell/where";
 import { isPhone, touchUI, usePhone } from "../features/m/phone";
 import { pickAnimal } from "../features/m/select";
 import { picked } from "../store/m";
@@ -473,7 +473,11 @@ function usePaddockWord(p: Paddock): string {
   const boundary = useStore((s) => s.boundary);
   const collars = useStore((s) => s.collars);
   const decisions = useStore((s) => s.decisions);
-  return paddockWord(p, (herds ?? []).map((h) => whereabouts(h, paddocks ?? [], boundary[h.id], collars.filter((c) => c.herd_id === h.id && !c.parked_at), decisions)));
+  const now = useNow(15_000);
+  return paddockWord(p, (herds ?? []).map((h) => ({
+    ...whereabouts(h, paddocks ?? [], boundary[h.id], collars.filter((c) => c.herd_id === h.id && !c.parked_at), decisions),
+    later: !!movesAt(boundary[h.id], now),
+  })));
 }
 
 function PaddockSheet({ p, herdId, onReshape, onClose }: { p: Paddock; herdId?: string; onReshape: () => void; onClose: () => void }) {

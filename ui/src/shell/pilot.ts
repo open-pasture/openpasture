@@ -68,7 +68,9 @@ export function pilotState(f: PilotFacts): PilotState {
     // As the server counts them (op-ingest moves.rs): by position, over the collars still with the
     // move, without the ones it left behind or that are being walked back.
     const move = b.move;
-    const with_it = collars.filter((c) => !away.has(c.id) && !move.stragglers.includes(c.id) && fixedWithin(c, DAY_MS, now));
+    // With the move: a fix no older than a day when it started, however long ago that was.
+    const since = now - Date.parse(move.started_at) + DAY_MS;
+    const with_it = collars.filter((c) => !away.has(c.id) && !move.stragglers.includes(c.id) && fixedWithin(c, since, now));
     const quiet = with_it.filter((c) => !fixedWithin(c, FRESH_MS, now)).length;
     return { k: "moving", at: movesAt(b, now), begun: move.step > 0, paused: quiet > 0 && quiet * 2 >= with_it.length };
   }

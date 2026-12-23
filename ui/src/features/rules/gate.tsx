@@ -12,7 +12,9 @@ import { confirmable, heldBy, type Held } from "./model";
 // sends again confirming what it found, with the gate's token for what the farmer saw,
 // when they say so. `sends` is what the send would carry (its shape, time, warn): when it changes,
 // a hold on the old one is dropped, so "Send anyway" can never send what is no longer on screen.
-export function useGate(sends = ""): { run: (send: (confirm: string[], token?: string) => Promise<void>) => Promise<void>; panel: ReactNode; held?: Held } {
+// `busy` while a confirmed send is on its way: nothing else may go, and nothing about it change.
+export function useGate(sends = ""): { run: (send: (confirm: string[], token?: string) => Promise<void>) => Promise<void>; panel: ReactNode; held?: Held; busy: boolean } {
+  const [busy, setBusy] = useState(false);
   const [held, setHeld] = useState<Held>();
   const [again, setAgain] = useState<() => Promise<void>>();
   const current = useRef(sends);
@@ -32,16 +34,16 @@ export function useGate(sends = ""): { run: (send: (confirm: string[], token?: s
       if (h.findings[0]) flyToCause(h.findings[0]);
     }
   }, []);
-  const panel = held ? <GateHold held={held} onSend={again} onCancel={() => setHeld(undefined)} /> : null;
-  return { run, panel, held };
+  const panel = held ? <GateHold held={held} busy={busy} setBusy={setBusy} onSend={again} onCancel={() => setHeld(undefined)} /> : null;
+  return { run, panel, held, busy };
 }
 
-function GateHold({ held, onSend, onCancel }: { held: Held; onSend?: () => Promise<void>; onCancel: () => void }) {
-  const [busy, setBusy] = useState(false);
+function GateHold({ held, busy, setBusy, onSend, onCancel }: { held: Held; busy: boolean; setBusy: (b: boolean) => void; onSend?: () => Promise<void>; onCancel: () => void }) {
   const [err, setErr] = useState<string>();
   const send = async () => {
-    if (!onSend) return;
+    if (!onSend || busy) return;
     setBusy(true);
+    setErr(undefined);
     try {
       await onSend();
     } catch (e) {
@@ -61,7 +63,7 @@ function GateHold({ held, onSend, onCancel }: { held: Held; onSend?: () => Promi
         ) : (
           <span className="mono dim">{held.never.length ? "No boundary may take in a no-go zone." : held.error}</span>
         )}
-        <Button small kind="plain" onClick={onCancel}>Back</Button>
+        <Button small kind="plain" disabled={busy} onClick={onCancel}>Back</Button>
         {err && <span className="mono err">{err}</span>}
       </div>
     </div>

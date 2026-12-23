@@ -125,7 +125,7 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
               {behind.length > 0 && (
                 <button type="button" className="behind mono" onClick={() => onFocusCollars(behind)}>{behind.length} behind</button>
               )}
-              {tend && <Button small kind="plain" className="stop" disabled={busy} onClick={() => act(() => api.stopMove(herd.id))}>Stop</Button>}
+              {tend && <Button small kind="plain" className="stop" disabled={busy || gate.busy} onClick={() => act(() => api.stopMove(herd.id))}>Stop</Button>}
             </div>
           </>
         )}
@@ -150,9 +150,9 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
                 await api.decide(herd.id);
               });
             }}>
-              <Input className="sm" value={reply} onChange={(e) => setReply(e.target.value)} placeholder="Reply" aria-label="Reply" disabled={busy} />
+              <Input className="sm" value={reply} onChange={(e) => setReply(e.target.value)} placeholder="Reply" aria-label="Reply" disabled={busy || gate.busy} />
               <div className="acts">
-                <Button small kind="plain" disabled={busy} onClick={() => act(() => api.respond(live.id, { action: "reject" }))}>{answers!.no}</Button>
+                <Button small kind="plain" disabled={busy || gate.busy} onClick={() => act(() => api.respond(live.id, { action: "reject" }))}>{answers!.no}</Button>
                 <Button small kind="primary" type="submit" disabled={busy || !reply.trim()}>Send</Button>
               </div>
             </form>}
@@ -165,9 +165,9 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
             {live.apply_at && <p className="clock">{clock(Date.parse(live.apply_at) - now)}</p>}
             <Held inputs={live.inputs} />
             {manage && <div className="acts">
-              <Button small kind="plain" disabled={busy} onClick={() => act(() => api.respond(live.id, { action: "reject" }))}>{answers!.no}</Button>
-              {live.geometry && <Button small disabled={busy || changing} onClick={onChange}>Change</Button>}
-              <Button small kind="primary" disabled={busy} onClick={() => act(() => gate.run(async (confirm, confirm_token) => void (await api.respond(live.id, { action: "approve", confirm, confirm_token }))))}>
+              <Button small kind="plain" disabled={busy || gate.busy} onClick={() => act(() => api.respond(live.id, { action: "reject" }))}>{answers!.no}</Button>
+              {live.geometry && <Button small disabled={busy || gate.busy || changing} onClick={onChange}>Change</Button>}
+              <Button small kind="primary" disabled={busy || gate.busy} onClick={() => act(() => gate.run(async (confirm, confirm_token) => void (await api.respond(live.id, { action: "approve", confirm, confirm_token }))))}>
                 {answers!.yes}
               </Button>
             </div>}
@@ -183,7 +183,7 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
         {err && <p className="why err">{err}</p>}
         {!live && (manage || behind.length > 0) && (
           <div className="acts">
-            {manage && <Button small disabled={busy} onClick={() => act(() => api.decide(herd.id))}>Ask now</Button>}
+            {manage && <Button small disabled={busy || gate.busy} onClick={() => act(() => api.decide(herd.id))}>Ask now</Button>}
             {behind.length > 0 && (
               <button type="button" className="behind mono end" onClick={() => onFocusCollars(behind)}>{behind.length} behind</button>
             )}
@@ -201,7 +201,7 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
                 {byId.get(e.collar_id)?.label ?? "Collar"} out
               </button>
               {e.remaining_m >= 1 && <span className="rem mono" title="To the herd's boundary">{u.len(e.remaining_m)}</span>}
-              {tend && <Button small kind="plain" className="stop" disabled={busy} onClick={() => act(() => api.stopEscape(e.collar_id))}>Let go</Button>}
+              {tend && <Button small kind="plain" className="stop" disabled={busy || gate.busy} onClick={() => act(() => api.stopEscape(e.collar_id))}>Let go</Button>}
             </div>
           ))}
         </section>

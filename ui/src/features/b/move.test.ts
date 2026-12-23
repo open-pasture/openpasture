@@ -13,6 +13,7 @@ const bound = (geometry: Polygon, effective_at?: string): Boundary => ({ id: "b"
 const moving = (target: Polygon, step = 1): Move => ({ id: "m", herd_id: "h", decision_id: "d", target, status: "sweeping", step, remaining_m: 10, stragglers: [], started_at: iso(NOW), updated_at: iso(NOW) });
 const worn = (o: Partial<Collar> = {}): Collar => ({ id: "c", name: "c", herd_id: "h", state: "inside", ...o });
 const status = (b: Partial<BoundaryStatus>): BoundaryStatus => ({ acks: [], ...b });
+const applied = { herd_id: "h", collar_id: "c", version: 1, status: "applied", at: iso(NOW) } as BoundaryStatus["acks"][number];
 const facts = (o: Partial<MoveFacts> = {}): MoveFacts => ({
   paddock: p2, paddocks: [p1, p2], herd, many: false, collars: [worn()], collarsRead: true, boundary: status({ active: bound(g1) }), up: true, now: NOW, at: () => "07:00", ...o,
 });
@@ -43,7 +44,7 @@ test("says why there is nothing to do", () => {
   expect(why({ collars: [] })).toContain("no collars on");
   expect(why({ collars: [worn({ parked_at: iso(NOW) }), worn({ herd_id: "other" })] })).toContain("no collars on");
   expect(why({ up: false })).toStartWith("Offline.");
-  expect(why({ paddock: p1 })).toBe("Herd 1 is fenced in here.");
+  expect(why({ paddock: p1, boundary: status({ active: bound(g1), acks: [applied] }) })).toBe("Herd 1 is fenced in here.");
   expect(why({ boundary: status({ active: bound(g1), move: moving(g2) }) })).toBe("Herd 1 is being moved here now.");
   expect(why({ boundary: status({ active: bound(g1), move: moving(g2, 0) }) })).toBe("The move here starts when Herd 1's collars report.");
   expect(why({ paddock: p1, boundary: status({ active: bound(g1), move: moving(g2) }) })).toContain("on another move");
@@ -53,6 +54,13 @@ test("says why there is nothing to do", () => {
   expect(why({ boundary: status({ active: bound(g1), move: moving(g2), staged: [{ ...bound(g1, soon), decision_id: "old" }, bound(rect([-96.48, 38.588], 200, 400), soon)] }) })).toBe("Herd 1 is set to start moving here at 07:00.");
   const crossed: Polygon = { type: "Polygon", coordinates: [g2.coordinates[0], rect([-96.481, 38.59], 200, 50).coordinates[0]] };
   expect(why({ paddock: { ...p2, geometry: crossed } })).toContain("Reshape it first");
+});
+
+test("a fence is only called one once the collars apply it and the herd is in it", () => {
+  expect(why({ paddock: p1 })).toBe("Herd 1's fence here is sent. 0 of 1 collars have it on.");
+  const two = [worn(), worn({ id: "c2" })];
+  expect(why({ paddock: p1, collars: two, boundary: status({ active: bound(g1), acks: [applied] }) })).toBe("Herd 1's fence here is sent. 1 of 2 collars have it on.");
+  expect(why({ paddock: p1, collars: [worn({ state: "outside" })], boundary: status({ active: bound(g1), acks: [applied] }) })).toContain("most of the herd is outside");
 });
 
 test("a move that ended leaves the paddock open to send again", () => {
@@ -65,6 +73,9 @@ test("how much of a paddock a boundary takes in", () => {
   expect(covers(holed, g1)).toBe("all");
   expect(covers(g1, g2)).toBe("none");
   expect(covers(undefined, g1)).toBe("none");
+  // The same area and the same middle, but half the paddock is outside it.
+  expect(covers(rect([-96.4811487, 38.5884494], 400, 100), g1)).toBe("none");
+  expect(covers(rect([-96.48, 38.588], 200, 100), g1)).toBe("part");
   // Both paddocks in one boundary is not this paddock.
   expect(covers(rect([-96.48, 38.588], 200, 400), g1)).toBe("none");
 });
