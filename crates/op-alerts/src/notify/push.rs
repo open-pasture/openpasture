@@ -295,8 +295,8 @@ pub fn check_endpoint(endpoint: &str, id: &Identity) -> Result<(), &'static str>
         "https" => {
             let host = u.host_str().unwrap_or_default().to_ascii_lowercase();
             let public = match host.trim_start_matches('[').trim_end_matches(']').parse::<std::net::IpAddr>() {
-                Ok(ip) => is_public(ip),
-                Err(_) => host != "localhost" && !host.ends_with(".localhost"),
+                Ok(ip) => op_core::net::is_public(ip),
+                Err(_) => !op_core::net::is_private_hostname(&host),
             };
             if !public {
                 Err("endpoint must be a push service URL.")
@@ -311,54 +311,24 @@ pub fn check_endpoint(endpoint: &str, id: &Identity) -> Result<(), &'static str>
     }
 }
 
-/// An address on the internet: not this machine, a private or shared
-/// network, link-local, multicast, documentation or unspecified.
-pub fn is_public(ip: std::net::IpAddr) -> bool {
-    use std::net::IpAddr;
-    match ip {
-        IpAddr::V4(v) => {
-            let o = v.octets();
-            !(v.is_loopback()
-                || v.is_private()
-                || v.is_link_local()
-                || v.is_unspecified()
-                || v.is_broadcast()
-                || v.is_documentation()
-                || v.is_multicast()
-                || o[0] == 0
-                || (o[0] == 100 && (64..128).contains(&o[1]))
-                || (o[0] == 192 && o[1] == 0 && o[2] == 0)
-                || (o[0] == 198 && (18..20).contains(&o[1]))
-                || o[0] >= 240)
-        }
-        IpAddr::V6(v) => {
-            if let Some(v4) = v.to_ipv4_mapped() {
-                return is_public(IpAddr::V4(v4));
-            }
-            let s = v.segments();
-            !(v.is_loopback()
-                || v.is_unspecified()
-                || v.is_multicast()
-                || (s[0] & 0xfe00) == 0xfc00
-                || (s[0] & 0xffc0) == 0xfe80
-                || s[0] == 0x2001 && s[1] == 0x0db8)
-        }
-    }
-}
+pub use op_core::net::is_public;
 
-/// Resolves push services' names to public addresses only ([`is_public`]):
+/// Resolves push services' names to public addresses only ([`op_core::net::is_public`]):
 /// a name that points at this machine or the farm's network (set up after
-/// it was checked, say) is not reached. `localhost` resolves as usual, for
-/// a browser on this machine (only it may subscribe one).
-struct PublicOnly;
+/// it was checked, say) is not reached. Outside hosted mode, `localhost`
+/// resolves as usual for a browser on this machine (only it may subscribe one).
+struct PushResolver;
 
-impl reqwest::dns::Resolve for PublicOnly {
+impl reqwest::dns::Resolve for PushResolver {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         Box::pin(async move {
             let host = name.as_str().to_owned();
             let all: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
-            let keep: Vec<std::net::SocketAddr> =
-                if host.eq_ignore_ascii_case("localhost") { all } else { all.into_iter().filter(|a| is_public(a.ip())).collect() };
+            let keep: Vec<std::net::SocketAddr> = if !op_core::net::hosted() && host.trim_end_matches('.').eq_ignore_ascii_case("localhost") {
+                all
+            } else {
+                all.into_iter().filter(|a| op_core::net::is_public(a.ip())).collect()
+            };
             if keep.is_empty() {
                 return Err(format!("{host} has no public address").into());
             }
@@ -368,10 +338,10 @@ impl reqwest::dns::Resolve for PublicOnly {
 }
 
 /// The client push is sent with: [`crate::notify::http`]'s settings, names
-/// resolved by [`PublicOnly`].
+/// resolved by [`PushResolver`].
 fn public_only() -> &'static reqwest::Client {
     static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
-    CLIENT.get_or_init(|| crate::notify::client_builder().dns_resolver(std::sync::Arc::new(PublicOnly)).build().expect("HTTP client"))
+    CLIENT.get_or_init(|| crate::notify::client_builder().dns_resolver(std::sync::Arc::new(PushResolver)).build().expect("HTTP client"))
 }
 
 /// Store a browser's subscription for a person (the same endpoint again

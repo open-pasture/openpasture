@@ -499,10 +499,18 @@ async fn a_remote_subscription_must_be_a_public_push_service() {
     for endpoint in [
         "https://127.0.0.1/x",
         "https://localhost/x",
+        "https://localhost./x",
+        "https://sub.localhost/x",
+        "https://metadata.google.internal/x",
+        "https://printer.local/x",
         "https://10.0.0.5/x",
         "https://192.168.1.20/x",
         "https://169.254.169.254/latest",
         "https://[::1]/x",
+        "https://[64:ff9b::7f00:1]/x",
+        "https://[::127.0.0.1]/x",
+        "https://[2002:7f00:1::]/x",
+        "https://[fec0::1]/x",
         "https://fcm.googleapis.com:7878/fcm/send/x",
     ] {
         let (s, v) = f.api(remote.clone(), "POST", "/api/push/subscriptions", Some(Browser::new().subscription(endpoint))).await;
