@@ -14,6 +14,7 @@ export interface Action<A extends unknown[]> extends ActionState {
   run: (...args: A) => Promise<boolean>;
   // The last call again.
   retry: () => Promise<boolean>;
+  // Forgets the error. A call still on its way stays busy: it can't be taken back.
   clear: () => void;
 }
 
@@ -31,24 +32,31 @@ export function createAction<A extends unknown[], R>(
 ) {
   let last: A | undefined;
   let running = 0;
+  let busy = false;
   const run = async (...args: A): Promise<boolean> => {
     last = args;
     const mine = ++running;
-    onChange({ busy: true });
+    busy = true;
+    onChange({ busy });
+    const settle = (error?: string) => {
+      if (mine !== running) return;
+      busy = false;
+      onChange(error === undefined ? { busy } : { busy, error });
+    };
     try {
       const r = await f(...args);
       await after?.(r, ...args);
-      if (mine === running) onChange({ busy: false });
+      settle();
       return true;
     } catch (e) {
-      if (mine === running) onChange(isAbort(e) ? { busy: false } : { busy: false, error: errorText(e) });
+      settle(isAbort(e) ? undefined : errorText(e));
       return false;
     }
   };
   return {
     run,
     retry: () => (last ? run(...last) : Promise.resolve(false)),
-    clear: () => onChange({ busy: false }),
+    clear: () => onChange({ busy }),
   };
 }
 

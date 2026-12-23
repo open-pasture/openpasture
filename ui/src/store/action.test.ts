@@ -42,3 +42,17 @@ test("after runs once it worked, and its failure counts as the action's", async 
   expect(await b.run()).toBe(false);
   expect(states.at(-1)?.error).toBe("Saved, but the list didn't refresh.");
 });
+
+test("clearing the error doesn't make a call still on its way look done", async () => {
+  let s: ActionState = { busy: false };
+  let fail!: (e: Error) => void;
+  const a = createAction(() => new Promise<void>((_, no) => { fail = no; }), (x) => { s = x; });
+  const sent = a.run();
+  a.clear();
+  expect(s).toEqual({ busy: true });
+  fail(new Error("No signal."));
+  await sent;
+  expect(s).toEqual({ busy: false, error: "No signal." });
+  a.clear();
+  expect(s).toEqual({ busy: false });
+});
