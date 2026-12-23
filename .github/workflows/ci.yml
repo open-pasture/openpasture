@@ -127,6 +127,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/rust
+        with:
+          nextest: "true"
       - run: python3 scripts/check.py test
 
   smoke:
@@ -187,6 +189,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/rust
+        with:
+          nextest: "true"
       - run: python3 scripts/check.py lint test
 
   # The server and the Apache crates; the desktop app is macOS-only for now.

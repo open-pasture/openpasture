@@ -4,6 +4,9 @@ inputs:
   desktop:
     description: Install the Linux packages the desktop crate links.
     default: "true"
+  nextest:
+    description: Install cargo-nextest, for the jobs that run the Rust tests.
+    default: "false"
 runs:
   using: composite
   steps:
@@ -12,9 +15,12 @@ runs:
     - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       with:
         bun-version-file: .bun-version
+    # A version this install-action has checksums for; any other falls back to an
+    # unpinned installer.
     - uses: taiki-e/install-action@1e29709c0ec63babbe8f266397a465f29a825f91 # v2.87.31
+      if: inputs.nextest == 'true'
       with:
-        tool: cargo-nextest@0.9.151
+        tool: cargo-nextest@0.9.149
     - name: Linux packages for the desktop crate
       if: runner.os == 'Linux' && inputs.desktop == 'true'
       shell: bash
