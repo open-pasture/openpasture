@@ -10,6 +10,7 @@ Project skills live in `.claude/skills/`. Read the one that fits the task before
 - Before you push: `scripts/check.py`. It runs what your changes can break, prints one line per passing step, and for a failure prints the output and the command that reruns it.
 - On a pull request read one result, `gate`. When it is red, `gh run view <run> --log-failed` shows only the failures. Reproduce with `scripts/check.py <job>`.
 - macOS and Windows run on a pull request only when dependencies, the desktop app or the pipeline change; `main` always runs them. For code under `cfg(target_os)`, `cfg(windows)` or `cfg(unix)`, ask for them: `gh workflow run ci.yml --ref <branch>`.
+- `gate` passes with a warning when GitHub had no Mac to run `macos` on. Rerun it later with `gh run rerun <run> --failed`; a release needs it to pass.
 - No retries. A test that fails sometimes is a bug: fix it or delete it.
 
 ## Rules and what enforces them

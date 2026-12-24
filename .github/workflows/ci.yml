@@ -183,7 +183,9 @@ jobs:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.checks), 'macos')
     runs-on: macos-15
-    timeout-minutes: 60
+    # Above check.py's own limits (40 minutes a step), so a hang fails here and
+    # "cancelled" means GitHub had no Mac to give; see gate.
+    timeout-minutes: 130
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -208,7 +210,10 @@ jobs:
         shell: bash
 
   # Passes when every job the plan asked for passed. A job the plan left out
-  # may be skipped; any other skip, failure or cancellation fails.
+  # may be skipped; any other skip, failure or cancellation fails. One exception:
+  # GitHub cancels macos after 15 minutes when it has no Mac free, which says
+  # nothing about the code, so that is a warning. A release still stops on it:
+  # release.yml needs this whole workflow to succeed, not only gate.
   gate:
     if: always()
     needs: [plan, repo, ui, lint, test, smoke, deps, macos, windows]
@@ -221,6 +226,10 @@ jobs:
           jq -r '(.plan.outputs.checks // "[]" | fromjson) as $asked | to_entries[]
             | .key as $job
             | (.value.result == "success" or (.value.result == "skipped" and .key != "plan" and ($asked | index($job) | not))) as $ok
-            | "\(if $ok then "ok  " else "FAIL" end)  \(.key): \(.value.result)"' <<<"$NEEDS" | tee results
+            | (.key == "macos" and .value.result == "cancelled") as $no_mac
+            | "\(if $ok then "ok  " elif $no_mac then "WARN" else "FAIL" end)  \(.key): \(.value.result)"' <<<"$NEEDS" | tee results
+          if grep -q '^WARN' results; then
+            echo "::warning title=macOS did not run::GitHub had no Mac free. Run it later with: gh run rerun $GITHUB_RUN_ID --failed"
+          fi
           jq -e '.plan.result == "success"' <<<"$NEEDS" > /dev/null
           ! grep -q '^FAIL' results
