@@ -197,7 +197,7 @@ pub async fn derive(ctx: &Ctx, now_ms: i64) -> anyhow::Result<Pass> {
     let since = mark(ctx).await?;
     // The newest id and the new cues from one snapshot, so the mark never
     // passes a cue this pass didn't see.
-    let mut read = ctx.db().begin().await?;
+    let mut read = op_core::store::begin_read(ctx.db()).await?;
     let top: Option<i64> = sqlx::query_scalar("SELECT MAX(id) FROM cues").fetch_one(&mut *read).await?;
     let top = top.unwrap_or(0);
     let rows = sqlx::query("SELECT id, collar_id, t FROM cues WHERE id > ? AND id <= ? AND kind IS NULL ORDER BY id LIMIT ?")
