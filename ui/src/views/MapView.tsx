@@ -31,6 +31,9 @@ import { picked } from "../store/m";
 import { HerdPanel } from "./HerdPanel";
 import { mapWord } from "../sim";
 import { mapAsk, mapState } from "../shell/bus";
+import { HomeCard } from "../shell/Home";
+import { panes, showing, togglePane } from "../shell/panes";
+import { WeatherChip } from "../features/b/FarmWeather";
 
 type Mode =
   | { k: "idle" }
@@ -40,7 +43,7 @@ type Mode =
   | { k: "reshape"; save: (g: DrawGeometry) => Promise<unknown> };
 
 // The side sheet: a paddock's, or content an overlay opened.
-type SheetState = { k: "paddock"; id: string } | { k: "node"; node: ReactNode };
+type SheetState = { k: "paddock"; id: string; act?: boolean } | { k: "node"; node: ReactNode };
 
 export function MapView() {
   const state = useStore((s) => s.state)!;
@@ -103,7 +106,7 @@ export function MapView() {
         reshape: (g, kind, save) => startReshape.current(g, kind, save),
       };
       mounted.current = overlays.list().map((o) => mountOverlay(host.current!, o));
-      fitPolys(m, store.get().state?.paddocks.map((p) => p.geometry) ?? [], Math.min(96, m.getContainer().clientWidth * 0.12)); // a narrow map keeps most of itself for them
+      fitPolys(m, store.get().state?.paddocks.map((p) => p.geometry) ?? [], roomFor(m.getContainer()));
       setMap(m);
     });
     // An animal opens its page once there is a Herd view to open it in. On a touch screen a tap
@@ -186,12 +189,16 @@ export function MapView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // paddocks and labels
+  // paddocks and labels, each with its size and what is going on in it
+  const word = usePaddockWords();
+  const units = useUnits();
+  const subs = state.paddocks.map((p) => `${units.area(p.area_ha)}, ${word(p)}`);
   useEffect(() => {
     if (!map) return;
     setPaddocks(map, state.paddocks);
-    labels.current?.set(paddockLabels(state.paddocks, herd?.paddock_id, proposedPad));
-  }, [map, state.paddocks, herd?.paddock_id, proposedPad]);
+    labels.current?.set(paddockLabels(state.paddocks, herd?.paddock_id, proposedPad, (p) => subs[state.paddocks.indexOf(p)]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, state.paddocks, herd?.paddock_id, proposedPad, subs.join("|")]);
 
   // boundaries. While a move sweeps, the target shows dashed and the active line glides
   // toward it one step at a time; when they meet the dashed line goes.
@@ -380,8 +387,8 @@ export function MapView() {
     if (a.k === "paddock") {
       const p = store.get().state?.paddocks.find((x) => x.id === a.id);
       if (!p || modeRef.current.k !== "idle") return;
-      setSheet({ k: "paddock", id: p.id });
-      fitPolys(map, [p.geometry], isPhone() ? { top: 72, bottom: 220, left: 40, right: 40 } : { top: 96, bottom: 96, left: 96, right: 340 }, true);
+      setSheet({ k: "paddock", id: p.id, act: a.act });
+      fitPolys(map, [p.geometry], isPhone() ? { top: 72, bottom: 220, left: 40, right: 40 } : { ...roomFor(map.getContainer()), right: 340 }, true);
     } else if (a.k === "collar") focusCollar(a.id);
     else if (a.k === "collars") focusCollars(a.ids);
     else if (a.k === "hover") hover(a.id);
@@ -397,9 +404,9 @@ export function MapView() {
   }, [map, asked]);
   useEffect(() => {
     mapState.patch({ on: true });
-    return () => mapState.set({ on: false, changing: false });
+    return () => mapState.set({ on: false, changing: false, drawing: false });
   }, []);
-  useEffect(() => mapState.patch({ changing: mode.k === "change" }), [mode.k]);
+  useEffect(() => mapState.patch({ changing: mode.k === "change", drawing: mode.k !== "idle" }), [mode.k]);
   useEffect(() => mapState.patch({ paddock: sheet?.k === "paddock" ? sheet.id : undefined }), [sheet]);
 
   const sheetPad = sheet?.k === "paddock" ? state.paddocks.find((p) => p.id === sheet.id) : undefined;
@@ -412,17 +419,33 @@ export function MapView() {
   const folded = (t: ToolItem) => phone && t.group === "bar" && t.id !== "boundary";
   const bar = shown.filter((t) => t.group === "bar" && !folded(t));
   const drawGroup = [...shown.filter(folded), ...shown.filter((t) => t.group === "draw")];
+  const navOpen = panes.use((s) => showing(s, "nav"));
+  const sideOpen = panes.use((s) => showing(s, "side"));
   const barItems = [
     ...bar.map((t) => ({ order: t.order, node: <Button key={t.id} small onClick={() => begin(t)} title={t.key ? `${t.label} (${t.key.toUpperCase()})` : t.label}>{t.label}</Button> })),
     ...(drawGroup.length ? [{ order: DRAW_ORDER, node: <DrawGroup key="draw" items={drawGroup} onPick={begin} /> }] : []),
   ].sort((a, b) => a.order - b.order);
+
+  const layersMenu = map && host.current && (
+    <LayersMenu host={host.current} herdId={herdId} top={!phone}
+      note={simWord && <p className="mapsim mono" title="Collars run by the simulator, not on animals">{simWord}</p>} />
+  );
 
   return (
     <div className="mapview">
       <div className="mapwrap">
         <div ref={el} className="map" />
         <div className="tools">
-          {mode.k === "idle" && barItems.map((b) => b.node)}
+          {mode.k === "idle" && (phone ? barItems.map((b) => b.node) : (
+            <>
+              {/* Every tool in one place, each with what it is for. */}
+              {shown.length > 0 && <Menu trigger={<span className="btn quiet">Draw</span>} items={byUse(shown).map((t) => ({
+                label: <span className="dtool">{t.label}{t.key && <kbd className="mono dim">{t.key.toUpperCase()}</kbd>}{t.hint && <small>{t.hint}</small>}</span>,
+                onSelect: () => begin(t),
+              }))} />}
+              <Button aria-expanded={navOpen} title={navOpen ? "Hide the paddocks ([)" : "Show the paddocks ([)"} onClick={() => togglePane("nav")}>Paddocks</Button>
+            </>
+          ))}
           {active && activeCtx && draw.current && map && (
             <Suspense fallback={<>
               {active.mode ? <DrawHint label={active.label} kind={active.mode} /> : <span className="toolhint">{active.label}</span>}
@@ -439,12 +462,11 @@ export function MapView() {
             </form>
           )}
         </div>
-        {map && host.current && (
-          <LayersMenu host={host.current} herdId={herdId}
-            note={simWord && <p className="mapsim mono" title="Collars run by the simulator, not on animals">{simWord}</p>} />
-        )}
+        {map && host.current && (phone ? layersMenu : <div className="mapright"><WeatherChip herdId={herdId} />{layersMenu}</div>)}
+        {/* The herd panel's part of it, while that is put away. */}
+        {!phone && !sideOpen && <HomeCard onChange={change} onFocusCollar={focusCollar} onFocusCollars={focusCollars} />}
         <Sheet open={!!sheetPad || sheet?.k === "node"} onClose={() => setSheet(undefined)} label={sheetPad ? "Paddock" : "Details"}>
-          {sheetPad && <PaddockSheet key={sheetPad.id} p={sheetPad} herdId={herdId} onReshape={() => reshape(sheetPad)} onClose={() => setSheet(undefined)} />}
+          {sheetPad && <PaddockSheet key={`${sheetPad.id}:${sheet?.k === "paddock" && !!sheet.act}`} p={sheetPad} herdId={herdId} act={sheet?.k === "paddock" && sheet.act} onReshape={() => reshape(sheetPad)} onClose={() => setSheet(undefined)} />}
           {sheet?.k === "node" && sheet.node}
         </Sheet>
       </div>
@@ -452,6 +474,22 @@ export function MapView() {
     </div>
   );
 }
+
+// Room round what the map fits, clear of the desktop's card over its bottom left (shell/Home.tsx):
+// beside it in a wide window, above it in a narrow one, where it lies along the foot (home.css, at the
+// same width the panes go by, however wide the map itself is). Not drawn yet: the most it takes. A
+// phone's map keeps most of itself.
+function roomFor(el: HTMLElement) {
+  const w = el.clientWidth, h = el.clientHeight;
+  const even = Math.min(96, w * 0.12);
+  if (isPhone() || showing(panes.get(), "side")) return { top: even, bottom: even, left: even, right: even };
+  if (!panes.get().narrow) return { top: 72, bottom: 48, left: 404, right: w >= 960 ? 72 : 24 };
+  const card = el.parentElement?.querySelector<HTMLElement>(".hcard")?.offsetHeight ?? h * 0.46;
+  return { top: 64, bottom: card + 48, left: 48, right: 48 };
+}
+
+// The tools in the order they are reached for: the ones for the herd, then what is on the ground.
+const byUse = (l: ToolItem[]) => [...l.filter((t) => t.group === "bar"), ...l.filter((t) => t.group === "draw")];
 
 // One draw tool is a plain button; two or more are the Draw menu.
 function DrawGroup({ items, onPick }: { items: ToolItem[]; onPick: (t: ToolItem) => void }) {
@@ -467,26 +505,27 @@ function DrawGroup({ items, onPick }: { items: ToolItem[]; onPick: (t: ToolItem)
 
 // The paddock's status, by where the herds' collars are: the server's own turns the moment a move
 // is sent, while the animals are still in the paddock they are leaving.
-function usePaddockWord(p: Paddock): string {
+function usePaddockWords(): (p: Paddock) => string {
   const herds = useStore((s) => s.state?.herds);
   const paddocks = useStore((s) => s.state?.paddocks);
   const boundary = useStore((s) => s.boundary);
   const collars = useStore((s) => s.collars);
   const decisions = useStore((s) => s.decisions);
   const now = useNow(15_000);
-  return paddockWord(p, (herds ?? []).map((h) => ({
+  const at = (herds ?? []).map((h) => ({
     ...whereabouts(h, paddocks ?? [], boundary[h.id], collars.filter((c) => c.herd_id === h.id && !c.parked_at), decisions),
     later: !!movesAt(boundary[h.id], now),
-  })));
+  }));
+  return (p) => paddockWord(p, at);
 }
 
-function PaddockSheet({ p, herdId, onReshape, onClose }: { p: Paddock; herdId?: string; onReshape: () => void; onClose: () => void }) {
+function PaddockSheet({ p, herdId, act, onReshape, onClose }: { p: Paddock; herdId?: string; act?: boolean; onReshape: () => void; onClose: () => void }) {
   // Managers edit paddocks; everyone else reads them.
   const manage = useCan("manager");
   const props = { paddock: p, herdId };
   const added = sectionNodes(useSections(paddockSheet, props), props);
   const u = useUnits();
-  const status = usePaddockWord(p);
+  const status = usePaddockWords()(p);
   const [name, setName] = useState(p.name);
   const [notes, setNotes] = useState(p.notes ?? "");
   // A refused edit says why under the actions.
@@ -520,7 +559,7 @@ function PaddockSheet({ p, herdId, onReshape, onClose }: { p: Paddock; herdId?: 
       </form>
     ) },
     { key: "facts", order: PADDOCK_SHEET.facts, node: <p className="facts mono">{u.area(p.area_ha)}  {status}</p> },
-    { key: "move", order: PADDOCK_SHEET.facts + 5, node: manage && <MoveHere paddock={p} herdId={herdId} onSent={onClose} /> },
+    { key: "move", order: PADDOCK_SHEET.facts + 5, node: manage && <MoveHere paddock={p} herdId={herdId} onSent={onClose} start={act} /> },
     { key: "notes", order: PADDOCK_SHEET.notes, node: (manage || notes) && <AutoText value={notes} onChange={setNotes} onBlur={saveNotes} placeholder="Notes" aria-label="Notes" readOnly={!manage} /> },
     { key: "actions", order: PADDOCK_SHEET.actions, node: manage && (deleting ? (
       <div className="pddel" role="group" aria-label={`Delete ${p.name}?`}>

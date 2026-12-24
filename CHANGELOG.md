@@ -17,6 +17,14 @@ cut a release (see `docs/RELEASING.md`).
   collars are and the next paddock as "moving here".
 - Move a herd from the paddock sheet: Move herd here, or Fence herd here, with the same checks as
   drawing a boundary. Deleting a paddock asks first.
+- The map is the home screen on the desktop: the farm fills the window, and one card over it says
+  what openpasture is doing and asks what it needs. Paddocks ([) and the herd panel (]) open
+  beside it. Every drawing tool is in one Draw menu that says what each is for, and each paddock
+  shows its size and what is going on in it.
+- A move under way shows how many animals are across, who is still walking, who was left behind and
+  about how many minutes are left.
+- Approving a move takes a press held for a moment, so a stray click doesn't send the herd off.
+  Enter on the keyboard works as before.
 - A move whose way crosses a road, a no-go zone or another hard limit says what is in the way and
   isn't offered, and the server refuses to start it whoever sends it: a person, a timer, an
   automatic move or a program. Before, it could be sent and then stop part way. The time a move

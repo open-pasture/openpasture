@@ -40,17 +40,26 @@ try {
   check(true, "a fresh browser is asked for a token");
   await prompt.fill(token);
   await prompt.press("Enter");
-  // The desktop shell: the herd collar-sim made, its paddock, and the status bar's
-  // "Simulated collars" (every collar on the farm is simulated).
+  // The desktop shell opens on the map: the herd collar-sim made, marked as
+  // simulated. "Paddocks" opens the list with its paddock. The full status bar, with
+  // "Simulated collars" (every collar on the farm is simulated), is on the other views.
   const herd = page.getByText("Simulated herd").first();
   await herd.waitFor({ timeout: 30_000 }).catch(() => {});
   check(await herd.isVisible(), "after signing in the shell shows the herd (Simulated herd)");
-  const paddock = page.getByText("Sim 1", { exact: true }).first();
-  check(await paddock.isVisible().catch(() => false), "and its paddock (Sim 1)");
+  const mark = page.getByText("Simulated", { exact: true }).first();
+  await mark.waitFor({ timeout: 15_000 }).catch(() => {});
+  check(await mark.isVisible(), "and says it is Simulated");
+  await page.screenshot({ path: join(out, "app-shell-2-farm.png") });
+  await page.getByRole("button", { name: "Paddocks", exact: true }).click({ timeout: 15_000 });
+  const paddock = page.getByRole("list", { name: "Paddocks" }).getByText("Sim 1", { exact: true }).first();
+  await paddock.waitFor({ timeout: 15_000 }).catch(() => {});
+  check(await paddock.isVisible(), "Paddocks lists its paddock (Sim 1)");
+  await page.screenshot({ path: join(out, "app-shell-3-paddocks.png") });
+  await page.getByRole("navigation", { name: "Views" }).getByRole("link", { name: "Herd", exact: true }).click({ timeout: 15_000 });
   const sim = page.getByText("Simulated collars", { exact: true }).first();
   await sim.waitFor({ timeout: 15_000 }).catch(() => {});
   check(await sim.isVisible(), "the status bar says Simulated collars");
-  await page.screenshot({ path: join(out, "app-shell-2-farm.png") });
+  await page.screenshot({ path: join(out, "app-shell-4-herd.png") });
   check(errors.length === 0, `no uncaught page errors (${errors.length})`);
   writeFileSync(join(out, "app-shell.json"), JSON.stringify({ base, url: page.url(), errors, fails }, null, 2));
 } finally {

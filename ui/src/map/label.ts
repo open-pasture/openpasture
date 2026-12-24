@@ -4,9 +4,10 @@
 import type { LonLat, Polygon } from "../api";
 import { interiorPoint, ring } from "../geo";
 
-// Names hang this many px below their point; values (a layer's rest days, forage) go under the name.
+// Names hang this many px below their point, with the paddock's size and state on the line under;
+// values (a layer's rest days, forage) go under both.
 export const NAME_DY = 4;
-export const UNDER_NAME_DY = NAME_DY + 17;
+export const UNDER_NAME_DY = NAME_DY + 34;
 
 const LINES = 48;
 

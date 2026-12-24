@@ -19,7 +19,8 @@ import { DEFAULT_WARN_M, SendOptions } from "./sendopts";
 import { atLabel } from "./when";
 import "./move.css";
 
-export function MoveHere({ paddock, herdId, onSent }: { paddock: Paddock; herdId?: string; onSent: () => void }) {
+// `start`: with the question already open (the desk's "Fence it in Sim 1").
+export function MoveHere({ paddock, herdId, onSent, start }: { paddock: Paddock; herdId?: string; onSent: () => void; start?: boolean }) {
   const state = useStore((s) => s.state)!;
   const collars = useStore((s) => s.collars);
   const collarsRead = useStore((s) => !!s.collarsRead);
@@ -27,11 +28,15 @@ export function MoveHere({ paddock, herdId, onSent }: { paddock: Paddock; herdId
   const up = useStore((s) => s.up);
   const now = useNow(15_000);
   const tz = state.farm?.timezone ?? "UTC";
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState(!!start);
   // Back from the question: the keyboard is on the button again.
   const [back, setBack] = useState(false);
   // The herd changed under the question: ask again for the one now selected.
-  useEffect(() => setAsking(false), [herdId]);
+  const askedFor = useRef(herdId);
+  useEffect(() => {
+    if (askedFor.current !== herdId) setAsking(false);
+    askedFor.current = herdId;
+  }, [herdId]);
 
   const offer = moveOffer({
     paddock, paddocks: state.paddocks, herd: state.herds.find((h) => h.id === herdId), many: state.herds.length > 1,

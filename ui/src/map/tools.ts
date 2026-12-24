@@ -26,6 +26,8 @@ export interface ToolProps {
 export interface ToolItem {
   id: string;
   label: string;
+  // What it is for, under its name in the desktop's Draw menu.
+  hint?: string;
   key?: string;
   group: "bar" | "draw";
   order: number;

@@ -36,6 +36,12 @@ svg.px{fill:currentColor;flex:none}
 .btn:disabled{opacity:.45}
 .btn.danger{color:var(--red)}
 .btn:active:not(:disabled){transform:translateY(.5px)}
+/* held down to go (ui/HoldButton.tsx): the fill runs across while it is */
+.btn.hold{position:relative;overflow:hidden;touch-action:manipulation;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.btn.hold::before{content:"";position:absolute;inset:0;background:rgba(12,22,6,.28);transform:scaleX(0);transform-origin:left;transition:transform .15s}
+.btn.hold[data-down]::before{transform:none;transition:transform var(--hold) linear}
+.btn.hold>span{position:relative}
+@media (prefers-reduced-motion:reduce){.btn.hold::before,.btn.hold[data-down]::before{transition:none}}
 
 /* segmented */
 .seg{display:inline-flex;gap:2px;background:var(--bg);border:1px solid var(--line);border-radius:var(--r);padding:2px;box-shadow:inset 0 1px 2px rgba(0,0,0,.3)}

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { rect } from "../geo";
 import type { Alert, Boundary, BoundaryStatus, Collar, Decision, Escape, Move, Paddock } from "../api";
-import { calmLine, pilotState, toneOf, vitalsOf, type PilotFacts, type PilotState } from "./pilot";
+import { calmLine, crossing, pilotState, toneOf, vitalsOf, type PilotFacts, type PilotState } from "./pilot";
 
 const now = Date.now();
 const ago = (ms: number) => new Date(now - ms).toISOString();
@@ -106,6 +106,17 @@ test("an animal that is out without being brought back, or can't be heard, isn't
   expect(calm(moving, { collars: out })).toBe("1 is outside the boundary. openpasture is watching.");
   const gone = four.map((c) => (c.id === "c1" ? { ...c, last_seen: ago(30 * MIN) } : c));
   expect(calm(moving, { collars: gone, boundary: { acks: [], escapes: [escape("c1")] } })).toBe("Can't hear 1's collar right now.");
+});
+
+test("a move counts each animal once, and only where a fresh fix puts it", () => {
+  const fix = (x: number, min = 0) => ({ last_fix: { at: ago(min * MIN), point: [x, 38.5905] } as Collar["last_fix"] });
+  const cs = [collar("in", fix(-96.479)), collar("on", fix(-96.49)), collar("late", fix(-96.49))];
+  expect(crossing(move(), cs, ["late"], [], now)).toEqual({ across: ["in"], walking: ["on"], quiet: [] });
+  // No fix yet, or one from before it went quiet, says nothing of where the animal is now.
+  expect(crossing(move(), [...cs, collar("new"), collar("old-in", fix(-96.479, 11)), collar("old-on", fix(-96.49, 11))], ["late"], [], now))
+    .toEqual({ across: ["in"], walking: ["on"], quiet: ["new", "old-in", "old-on"] });
+  // One being walked back on its own isn't part of the move.
+  expect(crossing(move(), cs, ["late"], ["on"], now)).toEqual({ across: ["in"], walking: [], quiet: [] });
 });
 
 test("no calm line where the pilot itself says what is wrong or comes next", () => {

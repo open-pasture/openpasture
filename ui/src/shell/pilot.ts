@@ -2,7 +2,8 @@
 // server report. Holding needs a boundary in effect and every collar on duty applying it; anything
 // short of that has its own words. Pure: no React, no store.
 
-import type { Alert, BoundaryStatus, Collar, Decision, Paddock } from "../api";
+import type { Alert, BoundaryStatus, Collar, Decision, Move, Paddock } from "../api";
+import { inside } from "../geo";
 import { ackLine, nextStaged } from "../store/boundary";
 import { movesAt, spans } from "./where";
 
@@ -121,6 +122,20 @@ export function vitalsOf(collars: readonly Collar[], now: number): Vital[] {
   const at = { inside: 0, warning: 1, outside: 2, unknown: 3 } as const;
   for (const c of collars) out[heardWithin(c, QUIET_MS, now) ? at[c.state] : 4].ids.push(c.id);
   return out.filter((g) => g.ids.length > 0);
+}
+
+// ---- a move under way --------------------------------------------------------------------
+
+// The herd's collars by where the move has them: inside where it is going, still on the way, or
+// not known (`quiet`: no fix as fresh as the server moves the herd on). One left behind (`behind`)
+// or being walked back on its own (`away`) isn't in any of them: neither is with the move.
+export function crossing(move: Pick<Move, "target">, collars: readonly Collar[], behind: readonly string[], away: readonly string[], now: number): { across: string[]; walking: string[]; quiet: string[] } {
+  const across: string[] = [], walking: string[] = [], quiet: string[] = [];
+  for (const c of collars) {
+    if (behind.includes(c.id) || away.includes(c.id)) continue;
+    (!fixedWithin(c, FRESH_MS, now) ? quiet : inside(c.last_fix!.point, move.target) ? across : walking).push(c.id);
+  }
+  return { across, walking, quiet };
 }
 
 // ---- when nothing is asked ---------------------------------------------------------------

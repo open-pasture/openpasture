@@ -3,8 +3,8 @@ import { Menu } from "../ui";
 import { layers, mountOverlay, type LayerItem, type MapHost, type OverlayHandle } from "./overlays";
 
 // Bottom-left of the map: the layers that have data, each on or off (no button when none has),
-// and beside it `note`, the map's own word ("Simulated").
-export function LayersMenu({ host, herdId, note }: { host: MapHost; herdId?: string; note?: ReactNode }) {
+// (`top`: with the controls along the top right, on the desktop) and beside it `note`, the map's own word ("Simulated").
+export function LayersMenu({ host, herdId, note, top }: { host: MapHost; herdId?: string; note?: ReactNode; top?: boolean }) {
   const all = layers.use();
   const [on, setOn] = useState<string[]>([]);
   const mounted = useRef(new Map<string, OverlayHandle>());
@@ -36,8 +36,8 @@ export function LayersMenu({ host, herdId, note }: { host: MapHost; herdId?: str
   if (!avail.length && !note) return null;
   const toggle = (l: LayerItem) => setOn((cur) => (cur.includes(l.id) ? cur.filter((x) => x !== l.id) : [...cur, l.id]));
   return (
-    <div className="layersmenu maplow">
-      {avail.length > 0 && <Menu trigger={<span className="btn quiet sm">Layers</span>}
+    <div className={"layersmenu maplow" + (top ? " top" : "")}>
+      {avail.length > 0 && <Menu align={top ? "right" : "left"} trigger={<span className="btn quiet sm">Layers</span>}
         items={avail.map((l) => ({
           label: <><i className={"dot" + (on.includes(l.id) ? " ok" : "")} />{l.label}</>,
           current: on.includes(l.id),

@@ -21,13 +21,13 @@ sidebars.register({ id: "settings", Sidebar: OutlineSidebar });
 
 // Boundaries go to collars, so a herd without any has nothing to send one to.
 tools.register({
-  id: "boundary", label: "Boundary", key: "b", group: "bar", order: 10, minRole: "manager",
+  id: "boundary", label: "Boundary", hint: "Hold the herd in a shape you draw", key: "b", group: "bar", order: 10, minRole: "manager",
   when: (c) => c.collars.length > 0,
   mode: "boundary",
   Tool: lazyTool(() => import("../../map/tools/boundary").then((m) => m.BoundaryTool)),
 });
 tools.register({
-  id: "paddock", label: "Paddock", key: "p", group: "draw", order: 10, minRole: "manager",
+  id: "paddock", label: "Paddock", hint: "Add a paddock to the farm", key: "p", group: "draw", order: 10, minRole: "manager",
   mode: "paddock",
   Tool: lazyTool(() => import("../../map/tools/paddock").then((m) => m.PaddockTool)),
 });
