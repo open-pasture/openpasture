@@ -6,6 +6,8 @@ import { store } from "../../store";
 import { useDefaultWarn } from "../../store/h";
 import { Button } from "../../ui";
 import { attempt } from "../../util";
+import { presend, presendKey } from "../../features/f/state";
+import { WayBlocked } from "../../features/f/Way";
 import { useGate } from "../../features/rules";
 import { DrawHint } from "../DrawHint";
 import { current } from "../drawn";
@@ -27,6 +29,12 @@ export function BoundaryTool({ map, draw, herdId, ctx, done }: ToolProps) {
   useWarnBand(map, ctx, drawn ? polygon : undefined, opts.warn_m ?? defaultWarn);
   // The safety gate may hold it: its findings show under Send, to send anyway by name.
   const gate = useGate(JSON.stringify([herdId, polygon, opts]));
+
+  // Send waits for the check of what is on screen, or for word that it can't be had (the server
+  // checks again). Something on the way that would stop the move is said here, and it isn't sent.
+  const asked = herdId && polygon ? presendKey(herdId, polygon, opts) : undefined;
+  const checked = presend.use((p) => !!asked && p.key === asked && (!!p.result || !!p.error));
+  const refused = presend.use((p) => (p.key === asked ? p.result?.sweep?.refused : undefined));
 
   const send = () => {
     const g = current(draw);
@@ -50,10 +58,10 @@ export function BoundaryTool({ map, draw, herdId, ctx, done }: ToolProps) {
       <form className="toolform" onSubmit={(e) => { e.preventDefault(); void send(); }}>
         <SendOptions opts={opts} onChange={setOpts} defaultWarn={defaultWarn} />
         <Button small kind="plain" onClick={done}>Cancel</Button>
-        <Button small kind="primary" type="submit" disabled={busy || gate.busy}>Send</Button>
+        <Button small kind="primary" type="submit" disabled={busy || gate.busy || !checked || !!refused?.length}>{checked ? "Send" : "Checking"}</Button>
         {err && <span className="mono err ferr">{err}</span>}
       </form>
-      {gate.panel}
+      {refused?.length ? <WayBlocked refused={refused} /> : gate.panel}
       {herdId && <ToolFooter tool="boundary" geometry={polygon} herdId={herdId} opts={opts} />}
     </>
   );

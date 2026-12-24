@@ -21,6 +21,7 @@ import { clock, useNow } from "../util";
 import { targetPaddock, Why } from "../views/HerdPanel";
 import { alertWords, asksOf, decisionAnswers, decisionAsk, inWords, minutesToCall, scheduleNext, watched, type Ask } from "./asks";
 import { herdWord, SIMULATED, simulatedAlert } from "../sim";
+import { useWay, WayBlocked, WayUnknown } from "../features/f/Way";
 import { Held, useGate } from "../features/rules/gate";
 import { ActionError } from "./ActionError";
 import { addCollar, ask, mapState } from "./bus";
@@ -378,6 +379,9 @@ function DecisionAsk({ d, changing, onChange, onSaid }: DeskProps & { d: Decisio
   const pad = (id?: string) => state.paddocks.find((x) => x.id === id);
   const q = decisionAsk(d, herd?.name ?? "the herd", (id) => pad(id)?.name, herd?.paddock_id);
   const { yes, no } = decisionAnswers(d);
+  // A move something would stop on the way isn't offered: approving it could only fail.
+  const way = useWay(d.herd_id, d.action === "MOVE" && manage ? d.geometry : undefined);
+  const blocked = way.refused.length > 0;
   const from = pad(herd?.paddock_id);
   const to = d.action === "MOVE" ? pad(d.to_paddock_id) : undefined;
   const sched = scheduleNext(d);
@@ -417,7 +421,7 @@ function DecisionAsk({ d, changing, onChange, onSaid }: DeskProps & { d: Decisio
         </div>
       )}
       {d.reasoning && <Why key={d.id} text={d.reasoning} />}
-      {!gate.held && <Held inputs={d.inputs} />}
+      {!gate.held && !blocked && <Held inputs={d.inputs} />}
       {d.apply_at && (
         <div className="atimer">
           <p className="mono">{d.action === "MOVE" ? "Moves" : "Goes ahead"} in {clock(left)} unless you hold it</p>
@@ -433,12 +437,16 @@ function DecisionAsk({ d, changing, onChange, onSaid }: DeskProps & { d: Decisio
             <Button small kind="plain" disabled={busy} onClick={reject}>{no}</Button>
           </div>
         </form>
-      ) : manage && gate.held ? gate.panel : manage ? (
+      ) : manage && gate.held && !blocked ? gate.panel : manage ? (
+        <>
+        {blocked && <WayBlocked refused={way.refused} to={to?.name} />}
+        {way.failed && !blocked && <WayUnknown />}
         <div className="answers">
-          <Button small kind="primary" disabled={busy} onClick={approve}>{yes}</Button>
+          {!blocked && <Button small kind="primary" disabled={busy || !way.checked} onClick={approve}>{way.checked ? yes : "Checking"}</Button>}
           {d.geometry && <Button small disabled={busy || changing} onClick={onChange}>Change</Button>}
           <Button small kind="plain" disabled={busy} onClick={reject}>{no}</Button>
         </div>
+        </>
       ) : (
         <p className="aerr dim">A manager answers this one.</p>
       )}

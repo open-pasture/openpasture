@@ -12,9 +12,13 @@ export const xy = (p: LonLat, lat0: number): XY => [p[0] * K * Math.cos((lat0 * 
 export const ll = (q: XY, lat0: number): LonLat => [q[0] / (K * Math.cos((lat0 * Math.PI) / 180)), q[1] / K];
 export const dot = (a: XY, b: XY) => a[0] * b[0] + a[1] * b[1];
 
+// Above 0 when the ring runs counter-clockwise, closed or open. Measured from its first point: from
+// the coordinates' own origin (thousands of km off) an open ring's missing last edge outweighs
+// the whole area, and the sign came out by chance.
 export function signedArea(r: Ring) {
   let a = 0;
-  for (let i = 0; i < r.length - 1; i++) a += r[i][0] * r[i + 1][1] - r[i + 1][0] * r[i][1];
+  for (let i = 1; i < r.length - 1; i++)
+    a += (r[i][0] - r[0][0]) * (r[i + 1][1] - r[0][1]) - (r[i + 1][0] - r[0][0]) * (r[i][1] - r[0][1]);
   return a / 2;
 }
 

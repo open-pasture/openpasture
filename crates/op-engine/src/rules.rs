@@ -827,6 +827,11 @@ pub async fn review(ctx: &Ctx, d: &Decision, herd: &Herd, automatic: bool) -> an
                 if !v.allowed {
                     out.reasons.extend(v.hard.iter().map(|f| f.text.clone()));
                     out.gate = v.hard;
+                } else {
+                    // The target passes; so must the way there.
+                    let way = op_ingest::route::check(ctx, &herd.id, &p.geometry, p.warn_m, now()).await.map_err(|e| anyhow::anyhow!(e.message))?;
+                    out.reasons.extend(way.refused.iter().map(op_ingest::route::reason));
+                    out.gate = way.refused;
                 }
             }
             Err(e) => out.reasons.push(format!("It can't go to the collars: {}", e.message)),

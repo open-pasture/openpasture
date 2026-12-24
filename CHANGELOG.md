@@ -17,6 +17,12 @@ cut a release (see `docs/RELEASING.md`).
   collars are and the next paddock as "moving here".
 - Move a herd from the paddock sheet: Move herd here, or Fence herd here, with the same checks as
   drawing a boundary. Deleting a paddock asks first.
+- A move whose way crosses a road, a no-go zone or another hard limit says what is in the way and
+  isn't offered, and the server refuses to start it whoever sends it: a person, a timer, an
+  automatic move or a program. Before, it could be sent and then stop part way. The time a move
+  takes shows for collars that have been reporting a while, too.
+- The arrows on a running move point the way the herd is going, and the herd panel and the status
+  bar always count the same animals out and near.
 - Ask now: have openpasture decide without waiting for the daily call.
 - Desktop: a move the safety gate holds shows why, and can be confirmed there.
 - Half-screen windows keep the map full width; the sidebar and herd panel slide over it, and what

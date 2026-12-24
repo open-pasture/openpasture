@@ -12,4 +12,5 @@ test("a send goes only on its own check", () => {
   // It couldn't be had: the server's own gate still stands.
   expect(mayGo({ key: "a", error: "offline" }, "a")).toBe(true);
   expect(mayGo({ key: "a", result: result({ gate: { never: ["no_go"] } }) }, "a")).toBe(false);
+  expect(mayGo({ key: "a", result: result({ sweep: { refused: [{ code: "crosses_road" }] } }) }, "a")).toBe(false);
 });

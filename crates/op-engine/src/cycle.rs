@@ -583,7 +583,9 @@ async fn gate_preview(ctx: &Ctx, herd_id: &str, decision_id: &str, g: &Polygon, 
         stage: gate::Stage::Preview,
         inherited: false,
     };
-    gate::preview(ctx, &check).await
+    gate::preview(ctx, &check).await?;
+    // Nor is one that would be stopped on the way claimed: it still waits.
+    op_ingest::route::clear(ctx, herd_id, decision_id, &prepared.geometry, prepared.warn_m, check.at).await
 }
 
 /// The timer's turn: the decision is reviewed again first (the map and the
