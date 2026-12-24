@@ -262,6 +262,99 @@ async fn an_alert_reaches_a_subscribed_phone_signed_and_encrypted() {
     assert!(last_ok.is_some());
 }
 
+/// A waiting move is a question on the lock screen: what, why, no reply code, and it opens at the answer.
+#[tokio::test]
+async fn a_waiting_move_asks_its_question_with_its_reasons() {
+    let f = Farm::new().await;
+    f.ctx.set_public_url(Some(PUBLIC_URL.into()));
+    let svc = Service::start().await;
+    let mia = f.person("Mia", Role::Manager, None, false, None).await;
+    let phone = Browser::new();
+    subscribe(&f, &mia, Role::Manager, &phone, &svc.endpoint(1)).await;
+    let d = f.decision("MOVE", "proposed", t0() - mins(31), None).await;
+    let why = format!("P1 is grazed to 2 inches.\nP2 has rested 40 days. {}", "More to say. ".repeat(30));
+    sqlx::query("UPDATE decisions SET reasoning = ? WHERE id = ?").bind(&why).bind(&d).execute(f.ctx.db()).await.unwrap();
+    f.eval(t0()).await;
+    let alert = f.open_kind("decision_waiting").await.remove(0);
+    // A warning waits for others like it first.
+    f.route(t0() + mins(3)).await;
+    send_all(&f).await;
+
+    let got = svc.got();
+    assert_eq!(got.len(), 1, "{got:#?}");
+    let n = phone.decrypt(&got[0].body);
+    let (title, body) = (n["title"].as_str().unwrap(), n["body"].as_str().unwrap());
+    assert!(title.contains("move to P2") && title.ends_with('?'), "{title}");
+    assert!(body.starts_with("P1 is grazed to 2 inches. P2 has rested 40 days."), "{body}");
+    assert!(body.chars().count() <= 180 && body.ends_with('…'), "{body}");
+    let code = alert.data["code"].as_str().unwrap();
+    assert!(!n.to_string().contains(code), "the reply code is for texts: {n}");
+    assert_eq!(n["asks"], true);
+    assert_eq!(n["url"], format!("/#/map?alert={}", alert.id));
+}
+
+/// A move with no reasons given is as much a question, and one that goes ahead by itself isn't kept past then.
+#[tokio::test]
+async fn a_timed_move_without_reasons_asks_until_it_goes_ahead() {
+    let f = Farm::new().await;
+    f.ctx.set_public_url(Some(PUBLIC_URL.into()));
+    let svc = Service::start().await;
+    let mia = f.person("Mia", Role::Manager, None, false, None).await;
+    let phone = Browser::new();
+    subscribe(&f, &mia, Role::Manager, &phone, &svc.endpoint(1)).await;
+    f.decision("MOVE", "proposed", t0() - mins(1), Some(op_core::time::now() + mins(10))).await;
+    f.eval(t0()).await;
+    f.route(t0() + mins(3)).await;
+    send_all(&f).await;
+
+    let got = svc.got();
+    assert_eq!(got.len(), 1, "{got:#?}");
+    let ttl: u32 = got[0].header("ttl").unwrap().parse().unwrap();
+    assert!((500..=600).contains(&ttl), "{ttl}");
+    let n = phone.decrypt(&got[0].body);
+    let title = n["title"].as_str().unwrap();
+    assert!(title.contains("move to P2") && title.ends_with('?'), "{title}");
+    assert_eq!(n["body"], "Test farm");
+    assert_eq!(n["asks"], true);
+}
+
+/// Its time came while the message waited: only a phone that is on now hears of it.
+#[tokio::test]
+async fn a_question_past_its_time_is_not_kept_for_later() {
+    let f = Farm::new().await;
+    f.ctx.set_public_url(Some(PUBLIC_URL.into()));
+    let svc = Service::start().await;
+    let mia = f.person("Mia", Role::Manager, None, false, None).await;
+    subscribe(&f, &mia, Role::Manager, &Browser::new(), &svc.endpoint(1)).await;
+    // By the test's clock it is still ahead; by the sender's it has passed.
+    f.decision("MOVE", "proposed", t0() - mins(1), Some(t0() + mins(10))).await;
+    f.eval(t0()).await;
+    f.route(t0() + mins(3)).await;
+    send_all(&f).await;
+    assert_eq!(svc.got().iter().map(|p| p.header("ttl")).collect::<Vec<_>>(), [Some("0".to_owned())]);
+}
+
+/// Answered between the message being queued and sent: nobody is asked.
+#[tokio::test]
+async fn an_answered_move_is_not_asked_about() {
+    let f = Farm::new().await;
+    f.ctx.set_public_url(Some(PUBLIC_URL.into()));
+    let svc = Service::start().await;
+    let mia = f.person("Mia", Role::Manager, None, false, None).await;
+    let phone = Browser::new();
+    subscribe(&f, &mia, Role::Manager, &phone, &svc.endpoint(1)).await;
+    let d = f.decision("MOVE", "proposed", t0() - mins(31), None).await;
+    f.eval(t0()).await;
+    f.route(t0() + mins(3)).await;
+    assert_eq!(f.messages_to(&mia).await.len(), 1);
+    f.decision_status(&d, "applied").await;
+    send_all(&f).await;
+
+    assert!(svc.got().is_empty(), "{:#?}", svc.got());
+    let m = f.messages_to(&mia).await;
+    assert_eq!((m[0].status.as_str(), m[0].error.as_deref()), ("failed", Some("Resolved before it could be sent.")));
+}
+
 #[tokio::test]
 async fn push_is_offered_only_over_https_and_once_a_browser_subscribed() {
     let f = Farm::new().await;

@@ -14,3 +14,11 @@ export const picked = createSlice<string | null>(null);
 
 // Your position while "you" is on: point and accuracy (m), or the error that stopped it.
 export const you = createSlice<{ on: boolean; at?: LonLat; accuracy_m?: number; error?: string }>({ on: false });
+
+// A notification asked for an answer about this herd: until that time (ms) the sheet opens up to it,
+// even when it is only now being put on the page, which otherwise starts it at its peek.
+export const answerFor = createSlice<{ herdId: string; until: number } | undefined>(undefined);
+
+// What a tapped notification asked, once its herd's decisions are in: the decision that still waits,
+// or none when it has been answered.
+export const opened = createSlice<{ herdId: string; decision?: string } | undefined>(undefined);

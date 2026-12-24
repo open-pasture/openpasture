@@ -423,14 +423,24 @@ pub struct Notice {
     pub alert_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub herd_id: Option<String>,
+    /// A call waiting for this person's answer: it stays up until they look.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asks: bool,
+    /// When the question answers itself: no use to a phone that is off until then.
+    #[serde(skip)]
+    pub until: Option<DateTime<Utc>>,
 }
+
+/// The longest reason under a question; a lock screen shows a few lines.
+const REASON_CHARS: usize = 180;
 
 /// A text's words for a notification: the texting instructions go, since a
 /// notification is answered in the app ("… 6m. Reply OK to ack" → "… 6m";
 /// "Reply Y or N. Code 4821" and "Reply Y to keep, N to hold. Code 4821" at the
 /// end; a brief's "Reply Y or N." line; "unless you reply N" → the time alone).
 pub fn notice_text(text: &str) -> String {
-    let code = |s: &str| s.len() == 4 && s.bytes().all(|b| b.is_ascii_digit());
+    // Six digits; four from before.
+    let code = |s: &str| matches!(s.len(), 4 | 6) && s.bytes().all(|b| b.is_ascii_digit());
     let lines: Vec<String> = text
         .lines()
         .filter(|l| l.trim() != "Reply Y or N.")
@@ -455,35 +465,68 @@ pub fn notice_text(text: &str) -> String {
 }
 
 /// The notification for a message: the farm's name over the text; an alert
-/// opens the map on its herd.
+/// opens the map on its herd. A waiting decision reads as the question it is,
+/// over its reasons, so it can be judged from the lock screen; tapping it opens
+/// the app at the answer.
 pub async fn notice(ctx: &Ctx, msg: &MessageLog) -> anyhow::Result<Notice> {
     let farm = ctx.store().get_farm().await?.map(|f| f.name).unwrap_or_else(|| "openpasture".into());
     let herd_id: Option<String> = match &msg.alert_id {
         Some(a) => sqlx::query_scalar("SELECT herd_id FROM alerts WHERE id = ?").bind(a).fetch_optional(ctx.db()).await?.flatten(),
         None => None,
     };
+    let waiting = match &msg.alert_id {
+        Some(a) => waiting(ctx, a).await?,
+        None => None,
+    };
+    let text = notice_text(&msg.text);
+    let (title, body, asks, until) = match waiting {
+        Some(w) => (text, w.why.unwrap_or(farm), true, w.until),
+        None => (farm, text, false, None),
+    };
     let url = match (&msg.alert_id, &herd_id) {
         (Some(a), _) => format!("/#/map?alert={a}"),
         _ => "/#/map".to_owned(),
     };
-    Ok(Notice {
-        title: farm,
-        body: notice_text(&msg.text),
-        tag: msg.alert_id.clone().unwrap_or_else(|| msg.id.clone()),
-        url,
-        alert_id: msg.alert_id.clone(),
-        herd_id,
-    })
+    Ok(Notice { title, body, tag: msg.alert_id.clone().unwrap_or_else(|| msg.id.clone()), url, alert_id: msg.alert_id.clone(), herd_id, asks, until })
+}
+
+/// A decision waiting for an answer.
+struct Waiting {
+    /// Its reasons, if it gives any.
+    why: Option<String>,
+    /// When it goes ahead without an answer.
+    until: Option<DateTime<Utc>>,
+}
+
+/// The decision an alert says is waiting; `None` for any other alert, and once
+/// the decision is answered.
+async fn waiting(ctx: &Ctx, alert_id: &str) -> anyhow::Result<Option<Waiting>> {
+    let row: Option<(Option<String>, String)> = sqlx::query_as(
+        "SELECT d.reasoning, a.data FROM alerts a JOIN decisions d ON a.key = 'decision_waiting:' || d.id
+         WHERE a.id = ? AND a.kind = 'decision_waiting' AND d.status = 'proposed'",
+    )
+    .bind(alert_id)
+    .fetch_optional(ctx.db())
+    .await?;
+    let Some((why, data)) = row else { return Ok(None) };
+    let why = why.map(|w| w.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|w| !w.is_empty());
+    let why = why.map(|w| if w.chars().count() > REASON_CHARS { format!("{}…", w.chars().take(REASON_CHARS - 1).collect::<String>().trim_end()) } else { w });
+    let data: Value = serde_json::from_str(&data).unwrap_or_default();
+    // Past ones too: a timer due but not yet applied leaves nothing to keep the question for.
+    let until = crate::routing::deadline("decision_waiting", &data, DateTime::UNIX_EPOCH);
+    Ok(Some(Waiting { why, until }))
 }
 
 /// How long a push service keeps a message for a phone that is off: an
-/// alert matters for hours, the brief for the morning, a test briefly.
-pub fn ttl(kind: &str) -> u32 {
-    match kind {
+/// alert matters for hours, the brief for the morning, a test briefly, and a
+/// question no longer than it can be answered (`until`).
+pub fn ttl(kind: &str, until: Option<DateTime<Utc>>, now: DateTime<Utc>) -> u32 {
+    let most = match kind {
         "alert" => 4 * 3600,
         "brief" => 12 * 3600,
         _ => 3600,
-    }
+    };
+    until.map_or(most, |t| u32::try_from((t - now).num_seconds().max(0)).unwrap_or(most).min(most))
 }
 
 pub struct Push {
@@ -522,7 +565,7 @@ impl Push {
             .header("authorization", auth_header)
             .header("content-encoding", "aes128gcm")
             .header("content-type", "application/octet-stream")
-            .header("ttl", ttl(kind).to_string())
+            .header("ttl", ttl(kind, notice.until, now()).to_string())
             .header("urgency", if kind == "alert" { "high" } else { "normal" });
         // A topic is at most 32 base64url characters (RFC 8030 §5.4); alert ids are.
         if let Some(a) = notice.alert_id.as_deref().filter(|a| a.len() <= 32 && a.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')) {
@@ -761,6 +804,16 @@ async fn test_subscription(State(ctx): State<Ctx>, id: Identity, Path(sub_id): P
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_question_is_kept_no_longer_than_it_can_be_answered() {
+        let at = now();
+        let after = |m| Some(at + chrono::Duration::minutes(m));
+        assert_eq!(ttl("alert", None, at), 4 * 3600);
+        assert_eq!(ttl("alert", after(20), at), 20 * 60);
+        assert_eq!(ttl("alert", after(600), at), 4 * 3600);
+        assert_eq!(ttl("alert", after(-1), at), 0);
+    }
+
     /// RFC 8291 Appendix A.
     #[test]
     fn sealing_matches_the_rfc_8291_example() {
@@ -794,6 +847,8 @@ mod tests {
         assert_eq!(notice_text("214 outside P3, 200 ft N of east gate, 6m. Reply OK to ack"), "214 outside P3, 200 ft N of east gate, 6m");
         assert_eq!(notice_text("31 outside P3 since 06:12. Reply OK to ack"), "31 outside P3 since 06:12");
         assert_eq!(notice_text("Cows: move to P4 (30.6 ac, 3 d)? Reply Y or N. Code 4821"), "Cows: move to P4 (30.6 ac, 3 d)?");
+        assert_eq!(notice_text("Cows: move to P4 (30.6 ac, 3 d)? Reply Y or N. Code 482193"), "Cows: move to P4 (30.6 ac, 3 d)?");
+        assert_eq!(notice_text("Cows: strip 5 of 12 opens 07:00. Reply Y to keep, N to hold. Code 482193"), "Cows: strip 5 of 12 opens 07:00");
         assert_eq!(notice_text("Cows: strip 4 of 12 opens 07:00. Reply Y to keep, N to hold. Code 0042"), "Cows: strip 4 of 12 opens 07:00");
         assert_eq!(notice_text("Cows: MOVE to P4 (30.6 ac).\nReply Y or N.\nBattery low: 031 14%."), "Cows: MOVE to P4 (30.6 ac).\nBattery low: 031 14%.");
         assert_eq!(notice_text("Cows: MOVE to P4 (30.6 ac).\nSends 07:40 unless you reply N."), "Cows: MOVE to P4 (30.6 ac).\nSends 07:40.");

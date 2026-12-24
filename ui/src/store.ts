@@ -87,7 +87,7 @@ export const store = {
   setHerd(herdId: string) {
     // The last herd's decisions go at once: should this one's not come, theirs must not be answered under its name.
     set(herdId === s.herdId ? { herdId } : { herdId, decisions: [], decisionsOf: undefined });
-    void refreshHerd();
+    return refreshHerd();
   },
   refresh,
   refreshHerd,
@@ -168,21 +168,23 @@ async function refresh() {
   }
 }
 
+// A tap can switch A → B → A while the first read is still waiting for a boundary.
+let herdRead = 0;
 async function refreshHerd() {
+  const read = ++herdRead;
   const herd = s.herdId;
   let collarsRead = s.collarsRead;
-  let decisionsOf = s.decisionsOf;
   // Each part stands alone, so one missing route doesn't blank the rest.
   const [collars, animals, decisions, boundary] = await scoped({ lane: "core" }, () =>
     Promise.all([
       api.collars().then((l) => ((collarsRead = true), l), () => s.collars),
       api.animals().catch(() => s.animals),
-      herd ? api.decisions(herd, 20).then((l) => ((decisionsOf = herd), l), () => s.decisions) : Promise.resolve([] as Decision[]),
+      herd ? api.decisions(herd, 20).catch(() => undefined) : undefined,
       herd ? api.boundary(herd).catch(() => undefined) : Promise.resolve(undefined),
     ]),
   );
-  // Another herd picked meanwhile reads its own decisions.
-  const mine = herd === s.herdId ? { decisions, decisionsOf } : {};
+  // A failed read leaves the current decisions alone, even if another herd was selected when it failed.
+  const mine = read === herdRead && herd === s.herdId && decisions ? { decisions, decisionsOf: herd } : {};
   set({ collars, animals, collarsRead, ...mine, boundary: herd && boundary ? { ...s.boundary, [herd]: boundary } : s.boundary });
 }
 

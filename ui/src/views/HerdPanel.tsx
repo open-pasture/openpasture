@@ -3,6 +3,7 @@ import { api, type Autonomy, type Decision, type Herd, type NewCollar, type Padd
 import { areaHa, inside, interiorPoint } from "../geo";
 import { guarded, HERD_PANEL, herdMenu, herdPanel, interleave, sectionNodes, useSections } from "../registry";
 import { behindOf, collarLabels, outOf, store, useStore } from "../store";
+import { Answered } from "../features/m/Answered";
 import { useCan } from "../store/me";
 import { useWay, WayBlocked, WayUnknown } from "../features/f/Way";
 import { decisionAnswers, decisionAsk } from "../shell/asks";
@@ -133,6 +134,7 @@ export function HerdPanel({ onChange, changing, onFocusCollar, onFocusCollars, o
       </div>}
 
       <section className="dec">
+        {!desk && <Answered herdId={herd.id} />}
         {sweeping && (begun ? (
           <MoveProgress herdId={herd.id} move={move} collars={collars} behind={behind} away={out.map((e) => e.collar_id)} paused={pilot.k === "moving" && pilot.paused} tend={tend} busy={busy}
             onStop={() => void act(() => api.stopMove(herd.id))} onFocus={onFocusCollars} />

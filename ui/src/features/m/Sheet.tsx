@@ -5,12 +5,14 @@
 
 import { addCollar } from "../../shell/bus";
 import { useEffect, useLayoutEffect, useRef } from "react";
-import { sheet } from "../../store/m";
+import { answerFor, opened, sheet } from "../../store/m";
 import { usePhone } from "./phone";
 import { nextState, settle, stops } from "./sheet-model";
 
 // The blocks the peek shows (with the herd name above them), in the panel's order.
 const PEEK = [".ph", ".says", ".esc.alerts", ".dec", ".sched"];
+// The sheet has come up by then.
+const SETTLE_MS = 400;
 // Presses on these are for them, not for dragging the sheet.
 const CONTROLS = "button, a, input, select, textarea, label, [role=slider], [role=radio], [contenteditable]";
 
@@ -20,8 +22,17 @@ export function SheetGrab({ herdId }: { herdId: string }) {
   const state = sheet.use((s) => s.state);
   const dragged = useRef(false);
   useEffect(() => {
-    sheet.patch({ state: "peek" });
+    const a = answerFor.get();
+    sheet.patch({ state: a?.herdId === herdId && Date.now() < a.until ? "half" : "peek" });
   }, [herdId]);
+  // Opened up to an answer, with the buttons in sight however much is above them.
+  const asked = opened.use((o) => o);
+  useEffect(() => {
+    const a = answerFor.get();
+    if (asked?.herdId !== herdId || a?.herdId !== herdId || Date.now() > a.until) return;
+    const t = setTimeout(() => ref.current?.closest("aside.panel")?.querySelector(".dec")?.scrollIntoView({ block: "end" }), SETTLE_MS);
+    return () => clearTimeout(t);
+  }, [asked, herdId]);
   // "Add a collar" opens a form at the panel's foot: the sheet comes up so it shows.
   useEffect(() => addCollar.subscribe(() => sheet.patch({ state: "full" })), []);
 
