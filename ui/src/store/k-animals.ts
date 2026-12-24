@@ -15,6 +15,10 @@ export interface KAnimals {
 
 export const kAnimalsSlice = createSlice<KAnimals>({ batches: {} });
 
+// What the Herd view is filtered by: one filter for the table and the desktop sidebar's list, kept
+// from one to the other.
+export const herdFilter = createSlice("");
+
 export function keepBatch(id: string, collars: LinkedCollar[]) {
   kAnimalsSlice.patch({ batches: { ...kAnimalsSlice.get().batches, [id]: collars } });
 }

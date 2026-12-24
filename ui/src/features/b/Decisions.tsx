@@ -3,7 +3,7 @@ import { api, type Decision, type Polygon } from "../../api";
 import type { DataSectionProps } from "../../registry";
 import { useStore } from "../../store";
 import { showGhost } from "../../store/b";
-import { day, detail, hhmm, sentence, since } from "./timeline";
+import { day, detail, hhmm, sentence, since, statusWord } from "./timeline";
 
 // Data > Decisions: every call for the herd in the range, newest first. An entry with a shape
 // opens the map with that shape drawn faint (Esc clears it).
@@ -40,7 +40,7 @@ export function Decisions({ herdId, from }: DataSectionProps) {
           <>
             <span className="mono dim when">{day(d.created_at, tz)} {hhmm(d.created_at, tz)}</span>
             <span className="what">{sentence(d, name)}</span>
-            <span className="mono st" data-status={d.status}>{d.status}</span>
+            <span className="mono st" data-status={d.status}>{statusWord(d)}</span>
             <span className="mono dim how">{detail(d, tz)}</span>
             {d.reasoning && <span className="why">{d.reasoning}</span>}
           </>

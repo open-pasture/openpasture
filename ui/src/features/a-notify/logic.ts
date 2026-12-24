@@ -4,11 +4,11 @@ import type { Me, MessageLog, User } from "../../api";
 import type { ChannelKind, Channels, ChannelsPatch, NotifySecret, Tls } from "../../api/a-notify";
 
 export type Segment = "twilio" | "email" | "webhook" | "relay";
-export const SEGMENTS: { value: Segment; label: string }[] = [
-  { value: "twilio", label: "Twilio" },
-  { value: "email", label: "Email" },
-  { value: "webhook", label: "Webhook" },
-  { value: "relay", label: "Relay" },
+export const SEGMENTS: { value: Segment; label: string; about: string }[] = [
+  { value: "twilio", label: "Twilio", about: "Texts and WhatsApp through your own Twilio account." },
+  { value: "email", label: "Email", about: "Email through your own mail server." },
+  { value: "webhook", label: "Webhook", about: "Posts each alert to a web address, for software of your own." },
+  { value: "relay", label: "Relay", about: "Texts through another openpasture server, with a key from whoever runs it." },
 ];
 
 // The channels a segment sets up.
@@ -35,7 +35,7 @@ export function defaultTo(seg: Segment, me: Me | null): string {
 export interface Field {
   id: string;
   label: string;
-  // Placeholder while nothing is stored (else the label).
+  // Placeholder while nothing is stored: an example or the default.
   hint?: string;
   // Settings value at [section, key], or a secret (never shown, only whether it is set).
   path?: [keyof ChannelsPatch, string];
@@ -48,13 +48,13 @@ export const FIELDS: Record<Segment, Field[]> = {
   twilio: [
     { id: "sid", label: "Account SID", secret: "twilio_account_sid" },
     { id: "token", label: "Auth token", secret: "twilio_auth_token" },
-    { id: "sms", label: "SMS number", path: ["sms", "from"] },
-    { id: "wa", label: "WhatsApp number", path: ["whatsapp", "from"] },
-    { id: "template", label: "WhatsApp template SID", path: ["whatsapp", "template_sid"] },
+    { id: "sms", label: "SMS number", hint: "+15155550100", path: ["sms", "from"] },
+    { id: "wa", label: "WhatsApp number, if you have one", path: ["whatsapp", "from"] },
+    { id: "template", label: "WhatsApp template SID", hint: "HX…", path: ["whatsapp", "template_sid"] },
   ],
   email: [
     { id: "host", label: "Mail server", path: ["email", "host"] },
-    { id: "port", label: "Port", path: ["email", "port"], numeric: true },
+    { id: "port", label: "Port", hint: "587", path: ["email", "port"], numeric: true },
     { id: "user", label: "User", path: ["email", "user"] },
     { id: "password", label: "Password", secret: "smtp_password" },
     { id: "from", label: "From address", path: ["email", "from"] },
@@ -80,8 +80,8 @@ function current(c: Channels, f: Field): string {
 
 export const isSet = (c: Channels, name: NotifySecret) => c.secrets.some((s) => s.name === name && s.set);
 
-// What an empty input says: a stored secret says so under its name.
-export const placeholder = (f: Field, c: Channels) => (f.secret && isSet(c, f.secret) ? `${f.label}  saved` : (f.hint ?? f.label));
+// What an empty input says under its label: a stored secret says so.
+export const placeholder = (f: Field, c: Channels) => (f.secret && isSet(c, f.secret) ? "••••••••  saved" : (f.hint ?? ""));
 
 // What the form shows first: stored values; secrets empty (their placeholder says saved).
 export function initialDraft(seg: Segment, c: Channels): Draft {

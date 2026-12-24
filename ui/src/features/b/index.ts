@@ -46,7 +46,8 @@ function lazySection<P extends object>(load: () => Promise<ComponentType<P>>): C
 // ---- settings ---------------------------------------------------------------------------------
 
 settingsSections.register({
-  id: "b-units", group: "Farm", label: "Units", order: 5, minRole: "owner",
+  id: "b-units", group: "Farm", label: "Units", order: 10, minRole: "owner",
+  about: "For every number in the app, the reports and the texts.",
   Section: lazySection(() => import("./Farm").then((m) => m.UnitsSetting)),
 });
 
@@ -84,8 +85,8 @@ overlays.register(lazyOverlay("b-focus", "slot-plan", () => import("./focus").th
 // ---- data and the animal page -------------------------------------------------------------------
 
 dataSections.register({ id: "b-decisions", label: "Decisions", order: 40, Section: lazySection(() => import("./Decisions").then((m) => m.Decisions)) });
-dataSections.register({ id: "b-behaviour", label: "Behaviour", order: 50, Section: lazySection(() => import("./Behaviour").then((m) => m.Behaviour)) });
-animalPage.register({ id: "b-behaviour", order: 60, Section: lazySection(() => import("./Behaviour").then((m) => m.AnimalBehaviour)) });
+dataSections.register({ id: "b-behaviour", label: "Behaviour", order: 50, about: "How far each animal walks and how often it meets the boundary. A cue is the collar's warning tone there.", Section: lazySection(() => import("./Behaviour").then((m) => m.Behaviour)) });
+animalPage.register({ id: "b-behaviour", label: "Last 7 days", order: 60, Section: lazySection(() => import("./Behaviour").then((m) => m.AnimalBehaviour)) });
 
 // ---- search -----------------------------------------------------------------------------------------
 

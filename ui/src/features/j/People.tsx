@@ -8,7 +8,7 @@ import { peopleRow, Sections } from "../../registry";
 import { loadMe } from "../../store/me";
 import { Button, Copy, Input, Segmented } from "../../ui";
 import { Field } from "./Field";
-import { fieldChange, formatPhone, ROLE_LABEL, ROLES } from "./signin";
+import { fieldChange, formatPhone, ROLE_ABOUT, ROLE_LABEL, ROLES } from "./signin";
 
 const roleOptions = ROLES.map((r) => ({ value: r, label: ROLE_LABEL[r] }));
 
@@ -93,7 +93,7 @@ function PersonRow({ p, open, link, onToggle, onLink, onChanged, onRemoved }: {
         <span className="pn">{p.name}</span>
         <span className="mono dim">{p.role}</span>
         <span className="mono">{formatPhone(p.phone)}</span>
-        {p.tokens > 0 && <i className="dot ok" title="Signed in" aria-label="signed in" />}
+        {p.tokens > 0 && <span className="psigned">signed in</span>}
       </button>
       {open && (
         <div className="more">
@@ -101,6 +101,7 @@ function PersonRow({ p, open, link, onToggle, onLink, onChanged, onRemoved }: {
             <Field value={p.name} label="Name" onSave={save("name")} className="pname" />
             <Segmented label="Role" value={p.role} options={roleOptions} onChange={setRole} />
           </div>
+          <p className="shint">{ROLE_ABOUT[p.role]}</p>
           <div className="line">
             <Field value={formatPhone(p.phone)} label="Phone" mono inputMode="tel" onSave={save("phone")} />
             <Field value={p.email ?? ""} label="Email" type="email" onSave={save("email")} />
@@ -112,13 +113,13 @@ function PersonRow({ p, open, link, onToggle, onLink, onChanged, onRemoved }: {
                 const made = await people.link(p.id);
                 onLink(made.url);
                 onChanged({ ...p, invite_until: made.expires_at });
-              })}>Sign-in link</Button>
+              })}>Make a sign-in link</Button>
             )}
             {(p.tokens > 0 || p.invite_until) && (
               <Button small kind="plain" disabled={busy} onClick={() => run(async () => {
                 onChanged(await people.revoke(p.id));
                 onLink("");
-              })}>Revoke</Button>
+              })}>Sign out everywhere</Button>
             )}
             {disabled && (
               <Button small disabled={busy} onClick={() => run(async () => onChanged(await people.update(p.id, { disabled: false })))}>Enable</Button>
@@ -152,12 +153,13 @@ function AddPerson({ onAdded, onCancel }: { onAdded: (p: Person) => void; onCanc
     <form className="padd" onSubmit={(e) => { e.preventDefault(); void add(); }}
       onKeyDown={(e) => e.key === "Escape" && onCancel()}>
       <div className="line">
-        <Input autoFocus className="sm" placeholder="Name" aria-label="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+        <label className="tnamed"><span>Name</span><Input autoFocus className="sm" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
         <Segmented label="Role" value={f.role} options={roleOptions} onChange={(role) => setF({ ...f, role })} />
       </div>
+      <p className="shint">{ROLE_ABOUT[f.role]}</p>
       <div className="line">
-        <Input mono className="sm" placeholder="Phone" aria-label="Phone" inputMode="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />
-        <Input className="sm" placeholder="Email" aria-label="Email" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} />
+        <label className="tnamed"><span>Phone</span><Input mono className="sm" inputMode="tel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></label>
+        <label className="tnamed"><span>Email</span><Input className="sm" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></label>
       </div>
       <div className="line">
         <Button small kind="plain" onClick={onCancel}>Cancel</Button>

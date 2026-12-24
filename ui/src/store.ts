@@ -22,6 +22,10 @@ export interface Store {
   animals: Animal[];
   boundary: Record<string, BoundaryStatus>;
   decisions: Decision[];
+  // Whether the collars have been read, and the herd the decisions were read for: an empty list
+  // before that isn't "none".
+  collarsRead?: boolean;
+  decisionsOf?: string;
   logs: Record<string, string[]>;
 }
 
@@ -75,7 +79,8 @@ export const store = {
     return () => void set.delete(h);
   },
   setHerd(herdId: string) {
-    set({ herdId });
+    // The last herd's decisions go at once: should this one's not come, theirs must not be answered under its name.
+    set(herdId === s.herdId ? { herdId } : { herdId, decisions: [], decisionsOf: undefined });
     void refreshHerd();
   },
   refresh,
@@ -141,8 +146,9 @@ async function refresh() {
     const [state] = await scoped({ lane: "core" }, () => Promise.all([api.state(), loadMe()]));
     const herdId = s.herdId && state.herds.some((h) => h.id === s.herdId) ? s.herdId : state.herds[0]?.id;
     showingCopy = false;
-    set({ state, herdId, ready: true, error: undefined });
+    set({ state, herdId, ready: true, error: undefined, ...(herdId === s.herdId ? {} : { decisions: [], decisionsOf: undefined }) });
     await refreshHerd();
+    void refreshOtherBoundaries();
   } catch (e) {
     // The server out of reach (no network, or a proxy saying it's gone) before anything loaded:
     // the last copy, if any, until the live feed comes back and this runs again.
@@ -158,16 +164,39 @@ async function refresh() {
 
 async function refreshHerd() {
   const herd = s.herdId;
+  let collarsRead = s.collarsRead;
+  let decisionsOf = s.decisionsOf;
   // Each part stands alone, so one missing route doesn't blank the rest.
   const [collars, animals, decisions, boundary] = await scoped({ lane: "core" }, () =>
     Promise.all([
-      api.collars().catch(() => s.collars),
+      api.collars().then((l) => ((collarsRead = true), l), () => s.collars),
       api.animals().catch(() => s.animals),
-      herd ? api.decisions(herd, 20).catch(() => s.decisions) : Promise.resolve([] as Decision[]),
+      herd ? api.decisions(herd, 20).then((l) => ((decisionsOf = herd), l), () => s.decisions) : Promise.resolve([] as Decision[]),
       herd ? api.boundary(herd).catch(() => undefined) : Promise.resolve(undefined),
     ]),
   );
-  set({ collars, animals, decisions, boundary: herd && boundary ? { ...s.boundary, [herd]: boundary } : s.boundary });
+  // Another herd picked meanwhile reads its own decisions.
+  const mine = herd === s.herdId ? { decisions, decisionsOf } : {};
+  set({ collars, animals, collarsRead, ...mine, boundary: herd && boundary ? { ...s.boundary, [herd]: boundary } : s.boundary });
+}
+
+// The other herds' boundary status, one at a time behind the herd showing: the paddock list says
+// where every herd is, and a herd's record alone names the paddock a move is still heading for.
+// Live events keep them current after this.
+let othersRun = 0;
+async function refreshOtherBoundaries() {
+  const run = ++othersRun;
+  for (const h of s.state?.herds ?? []) {
+    if (h.id === s.herdId) continue;
+    try {
+      const b = await scoped({ lane: "core" }, () => api.boundary(h.id));
+      if (run !== othersRun) return;
+      set({ boundary: { ...s.boundary, [h.id]: b } });
+    } catch {
+      if (run !== othersRun) return;
+      /* its next event, or the next refresh, reads it */
+    }
+  }
 }
 
 let herdTimer: ReturnType<typeof setTimeout> | undefined;

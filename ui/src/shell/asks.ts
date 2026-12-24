@@ -45,8 +45,8 @@ export interface AlertWords { ask: string; take: string; done: string; show?: st
 const WORDS: Record<string, AlertWords> = {
   herd_silent: { ask: "No collar has reported. The base station or its power is the usual cause. Can you check?", take: "I'll check", done: "Fixed" },
   silent: { ask: "These collars stopped reporting. Can you look them over?", take: "I'll check", done: "Fixed", show: "Show" },
-  outside: { ask: "Their collars are cueing them back. Do you want to go and look?", take: "I'm going", done: "They're back", show: "Show" },
-  escaped: { ask: "Their collars are cueing them back. Do you want to go and look?", take: "I'm going", done: "They're back", show: "Show" },
+  outside: { ask: "Do you want to go and look?", take: "I'm going", done: "They're back", show: "Show" },
+  escaped: { ask: "Do you want to go and look?", take: "I'm going", done: "They're back", show: "Show" },
   stragglers: { ask: "The move left them behind. Can you walk them up?", take: "I'm going", done: "They're with the herd", show: "Show" },
   move_stalled: { ask: "The herd stopped short of the new boundary. Can you take a look?", take: "I'll look", done: "Sorted", show: "Show" },
   low_battery: { ask: "Can you charge or swap these batteries?", take: "I'll do it", done: "Done" },
@@ -58,7 +58,12 @@ const WORDS: Record<string, AlertWords> = {
 };
 const DEFAULT_WORDS: AlertWords = { ask: "", take: "Noted", done: "Resolved", show: "Show" };
 
-export const alertWords = (kind: string): AlertWords => WORDS[kind] ?? DEFAULT_WORDS;
+// `returning`: every animal it is about is being brought back on a boundary of its own. One that
+// went too far, or that was let go, isn't cued, so nothing is said of its collar.
+export function alertWords(kind: string, returning = false): AlertWords {
+  const w = WORDS[kind] ?? DEFAULT_WORDS;
+  return returning && (kind === "outside" || kind === "escaped") ? { ...w, ask: `Their collars are cueing them back. ${w.ask}` } : w;
+}
 
 // A decision as the question openpasture asks: "Move Herd 1 to P2?", "Keep Herd 1 in P1?", or
 // the brain's own question when it needs to know something.

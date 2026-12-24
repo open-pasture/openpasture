@@ -6,9 +6,11 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Collar } from "../../api";
 import type { HerdRow } from "../../registry";
 import { useStore } from "../../store";
+import { herdFilter } from "../../store/k-animals";
 import { LOW_BATTERY } from "../../store/live";
 import { SIMULATED } from "../../sim";
 import { Input } from "../../ui";
+import { filterRows } from "../../ui/rows";
 import { battery, herdRows, pageHash, pageKeys, rowLabel, rowText } from "./herd";
 
 type Filter = "all" | "out" | "near" | "low";
@@ -24,7 +26,8 @@ export function AnimalsSidebar({ rest }: { rest: string }) {
   const collars = useStore((s) => s.collars);
   const herdId = useStore((s) => s.herdId);
   const [filter, setFilter] = useState<Filter>("all");
-  const [q, setQ] = useState("");
+  // On the table the page's own filter narrows both; on an animal's page it is here.
+  const q = herdFilter.use((v) => v);
   const rows = useMemo(
     () => herdRows(animals, collars, herdId, "active").sort((a, b) => rowLabel(a).localeCompare(rowLabel(b), undefined, { numeric: true })),
     [animals, collars, herdId],
@@ -34,8 +37,7 @@ export function AnimalsSidebar({ rest }: { rest: string }) {
   const open = rest && !rest.startsWith("?") ? decodeURIComponent(rest.split("/")[0]) : undefined;
   const counts = Object.fromEntries(FILTERS.map((f) => [f.id, rows.filter((r) => f.test(r.collar)).length])) as Record<Filter, number>;
   const test = FILTERS.find((f) => f.id === filter)!.test;
-  const needle = q.trim().toLowerCase();
-  const shown = rows.filter((r) => test(r.collar) && (!needle || rowText(r).toLowerCase().includes(needle)));
+  const shown = filterRows(rows.filter((r) => test(r.collar)), q, rowText);
 
   // The open animal stays in sight as pages change.
   const list = useRef<HTMLUListElement>(null);
@@ -46,8 +48,7 @@ export function AnimalsSidebar({ rest }: { rest: string }) {
   return (
     <div className="alistside">
       <div className="afilter">
-        <Input className="sm" placeholder="Filter" aria-label="Filter animals" value={q} onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => e.key === "Escape" && (setQ(""), (e.target as HTMLInputElement).blur())} />
+        {open !== undefined && <FilterInput />}
         <div className="achips" role="tablist" aria-label="Show">
           {FILTERS.filter((f) => f.id === "all" || counts[f.id] > 0 || filter === f.id).map((f) => (
             <button key={f.id} type="button" role="tab" aria-selected={filter === f.id} data-f={f.id} onClick={() => setFilter(f.id)}>
@@ -58,9 +59,23 @@ export function AnimalsSidebar({ rest }: { rest: string }) {
       </div>
       <ul className="arows" ref={list} aria-label="Animals">
         {shown.map((r) => <Row key={r.id} row={r} href={`#${pageHash(keyOf(r.animal, r.collar))}`} on={open !== undefined && (open === r.animal?.tag || open === r.animal?.id || open === r.collar?.id)} />)}
-        {shown.length === 0 && <li className="anone mono">{needle ? "No match" : "None"}</li>}
+        {shown.length === 0 && <li className="anone mono">{q.trim() ? "No match" : "None"}</li>}
       </ul>
     </div>
+  );
+}
+
+// The box keeps its own text: the shared filter tells its readers a frame later, which would lose
+// the caret.
+function FilterInput() {
+  const [v, setV] = useState(herdFilter.get());
+  const set = (t: string) => {
+    setV(t);
+    herdFilter.set(t);
+  };
+  return (
+    <Input className="sm" placeholder="Filter" aria-label="Filter animals" value={v} onChange={(e) => set(e.target.value)}
+      onKeyDown={(e) => e.key === "Escape" && (set(""), (e.target as HTMLInputElement).blur())} />
   );
 }
 

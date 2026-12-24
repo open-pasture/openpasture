@@ -7,13 +7,14 @@ import { useDefaultWarn } from "../../store/h";
 import { Button } from "../../ui";
 import { attempt } from "../../util";
 import { useGate } from "../../features/rules";
+import { DrawHint } from "../DrawHint";
 import { current } from "../drawn";
 import { ToolFooter, useDrawing, type ToolProps } from "../tools";
 
 // Draw a boundary and send it to the herd's collars. The server sweeps the active
 // boundary toward it; toolFooter sections (checks, schedules) show under the form.
 export function BoundaryTool({ map, draw, herdId, ctx, done }: ToolProps) {
-  const { drawn, geometry } = useDrawing(draw, "boundary");
+  const { drawn, geometry, corners } = useDrawing(draw, "boundary");
   // warn_m and effective_at, when set, go with the boundary and to the footer.
   const [opts, setOpts] = useState<ToolFooterProps["opts"]>({});
   const [busy, setBusy] = useState(false);
@@ -25,7 +26,7 @@ export function BoundaryTool({ map, draw, herdId, ctx, done }: ToolProps) {
   const defaultWarn = useDefaultWarn(herdId) ?? DEFAULT_WARN_M;
   useWarnBand(map, ctx, drawn ? polygon : undefined, opts.warn_m ?? defaultWarn);
   // The safety gate may hold it: its findings show under Send, to send anyway by name.
-  const gate = useGate();
+  const gate = useGate(JSON.stringify([herdId, polygon, opts]));
 
   const send = () => {
     const g = current(draw);
@@ -40,7 +41,7 @@ export function BoundaryTool({ map, draw, herdId, ctx, done }: ToolProps) {
   if (!drawn)
     return (
       <>
-        <span className="toolhint">Boundary</span>
+        <DrawHint label="Boundary" kind="boundary" corners={corners} />
         <Button small kind="plain" onClick={done}>Cancel</Button>
       </>
     );
@@ -49,7 +50,7 @@ export function BoundaryTool({ map, draw, herdId, ctx, done }: ToolProps) {
       <form className="toolform" onSubmit={(e) => { e.preventDefault(); void send(); }}>
         <SendOptions opts={opts} onChange={setOpts} defaultWarn={defaultWarn} />
         <Button small kind="plain" onClick={done}>Cancel</Button>
-        <Button small kind="primary" type="submit" disabled={busy}>Send</Button>
+        <Button small kind="primary" type="submit" disabled={busy || gate.busy}>Send</Button>
         {err && <span className="mono err ferr">{err}</span>}
       </form>
       {gate.panel}

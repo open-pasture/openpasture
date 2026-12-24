@@ -43,8 +43,13 @@ layers.register({
 });
 watchCoverage(() => layers.changed());
 
-herdColumns.register({ id: "g-trend", label: "trend", order: 85, width: 132, sort: (a, b) => byDaysLeft(fleet.get().rows)(a, b), Cell: TrendCell });
-herdColumns.register({ id: "g-fit", label: "fit check", order: 95, width: 100, sort: (a, b) => byFitDue(fleet.get().rows)(a, b), Cell: FitCell });
+// Two days of readings make a line.
+const hasTrend = (r: HerdRow) => (r.collar ? (fleet.get().rows[r.collar.id]?.daily ?? []).filter((v) => v !== null).length > 1 : false);
+herdColumns.register({
+  id: "g-trend", label: "battery, 2 weeks", order: 85, width: 150, has: (rows) => rows.some(hasTrend), load: () => void loadFleet(),
+  sort: (a, b) => byDaysLeft(fleet.get().rows)(a, b), Cell: TrendCell,
+});
+herdColumns.register({ id: "g-fit", label: "fit check", order: 95, width: 100, has: (rows) => rows.some((r) => r.collar), sort: (a, b) => byFitDue(fleet.get().rows)(a, b), Cell: FitCell });
 herdBulk.register({ id: "g-fit", label: "Checked fit", order: 50, minRole: "hand", run: checkedFit });
 animalPage.register({ id: "g-care", order: 30, when: (p) => !!p.collar, Section: Care });
-settingsSections.register({ id: "g-fit-days", group: "Collars", label: "Fit checks", order: 85, minRole: "manager", Section: FitDays });
+settingsSections.register({ id: "g-fit-days", group: "Collars", label: "Fit checks", order: 20, minRole: "manager", about: "How often to feel that each collar still sits right. The Herd table and the animal's page show when one is due.", Section: FitDays });

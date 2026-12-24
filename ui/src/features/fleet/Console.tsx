@@ -10,8 +10,8 @@ import { useUnits } from "../../units";
 import { age, useNow } from "../../util";
 import { addWire, duration, fenceLine, FW_WORDS, qualityLine, wireLine } from "./model";
 
-// Animal page, managers and up: one collar's console for the bench and the field. First
-// contact, the fence live, raw health, receiver quality, every boundary it holds or refused,
+// Animal page > Collar diagnostics, managers and up: one collar's console for the bench and the
+// field. First contact, the fence live, raw health, receiver quality, every boundary it holds or refused,
 // acks with their codes, cues (with or without an animal), firmware, its link, and the wire log.
 export function Console({ collar }: { animal?: Animal; collar?: Collar }) {
   const id = collar?.id;
@@ -41,11 +41,11 @@ export function Console({ collar }: { animal?: Animal; collar?: Collar }) {
     return () => void (live = false);
   }, [id, collar?.last_seen, collar?.boundary_version, bump]);
   if (!collar) return null;
-  if (err) return <section className="fcon"><h3>Console</h3><p className="err">{err}</p></section>;
+  if (err) return <section className="fcon"><p className="err">{err}</p></section>;
   if (!c) return null;
   return (
     <section className="fcon">
-      <h3>Console{collar.simulated && <i className="sim">{SIMULATED}</i>}</h3>
+      {collar.simulated && <p className="dim">{SIMULATED}</p>}
       <Contact c={c} collar={collar} />
       <Fence collar={collar} />
       <Health c={c} />

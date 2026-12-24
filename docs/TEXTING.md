@@ -16,13 +16,13 @@ All of this is in Settings, as the owner.
 3. Settings > People: add each person with a phone and a role. Someone who only texts needs no
    sign-in. Verify texts them a 6-digit code; they text it back, or you type it in. Nobody gets a
    text, or can text a command, until their phone is verified.
-4. Each person picks what reaches them in You > Alerts (severity, herds, quiet hours, on duty).
+4. Each person picks what reaches them in Settings > Your alerts (severity, herds, quiet hours, on duty).
 
 ### How replies come in
 
 Replies (Y, N, OK, questions) reach the server one of two ways. Settings > Texting shows which.
 
-- **Webhook**, when the server has a public https URL (Settings > Server > Public URL). Settings
+- **Webhook**, when the server has a public https URL (Settings > Server > Public address). Settings
   > Texting shows "Replies by webhook" and the URL to copy. In Twilio: Phone Numbers > your number
   > Messaging > "A message comes in": Webhook, that URL, HTTP POST. Every request is checked
   against Twilio's signature over the public URL.
@@ -78,12 +78,12 @@ printf '%s.%s' "$t" "$body" | openssl dgst -sha256 -hmac "$secret"
 
 ## Web Push
 
-Free, with no Twilio: on a phone that opened the app over https, You > Alerts on this phone. On an
+Free, with no Twilio: on a phone that opened the app over https, Settings > On this device. On an
 iPhone, add the app to the Home Screen first (iOS 16.4+).
 
 ## The morning brief
 
-Settings > Daily > Brief and a time (farm time). Turn it on per person in People. Each herd's
+Settings > Farm > Morning brief and a time (farm time). Turn it on per person in People. Each herd's
 brief is one text of at most 480 characters; one that asks takes `Y` and its code, or a bare N
 (only managers and owners are asked; hands and viewers get where the decision stands).
 
@@ -110,6 +110,7 @@ Worth knowing:
 
 ### Running your own relay
 
-Any openpasture server can relay for other farms from its own Twilio: Settings > Hosting > New key
-for each farm, then check Relay texts. The farm puts this server's https URL and its key in Relay. Each key is limited to 30 texts a minute and
-500 a day, and texts only phones verified for it.
+Any openpasture server can relay for other farms from its own Twilio: Settings > Keys for other
+farms > Make a key for each farm, then check Relay texts. The farm puts this server's https URL and
+its key in Relay. Each key is limited to 30 texts a minute and 500 a day, and texts only phones
+verified for it.

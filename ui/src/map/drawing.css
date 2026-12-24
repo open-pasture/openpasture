@@ -1,0 +1,10 @@
+/* Drawing on the map: the tool's name with its next step, and the "Simulated" word by Layers. */
+.drawhint{color:var(--fg2)}
+.drawhint b{font-weight:600;color:var(--fg);margin-right:6px}
+.drawnote{font-size:12px}
+/* By the Layers button, wherever a layout puts it, not under it. */
+.maplow{display:flex;align-items:center;gap:10px}
+.maplow .mapsim{position:static}
+@media (max-width:759px){
+  .maplow{flex-direction:column-reverse;align-items:flex-start;gap:6px}
+}

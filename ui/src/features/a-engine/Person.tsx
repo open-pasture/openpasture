@@ -88,16 +88,20 @@ function Prefs({ p, channels, quiet, save, err }: {
 }) {
   const toggle = (c: PersonChannel, on: boolean) => save({ channels: on ? [...p.channels, c] : p.channels.filter((x) => x !== c) });
   return (
-    <div className="aprefs">
-      {channels.map((c) => <Check key={c} checked={p.channels.includes(c)} onChange={(on) => toggle(c, on)}>{LABEL[c]}</Check>)}
-      <Segmented label="Least severity" value={p.min_severity === "critical" ? "critical" : "warning"}
+    <div className="aprefs named">
+      <span className="slabel">Send alerts by</span>
+      <span className="aset">{channels.map((c) => <Check key={c} checked={p.channels.includes(c)} onChange={(on) => toggle(c, on)}>{LABEL[c]}</Check>)}</span>
+      <span className="slabel">Which ones</span>
+      <Segmented label="Which alerts" value={p.min_severity === "critical" ? "critical" : "warning"}
         onChange={(min_severity) => save({ min_severity })}
-        options={[{ value: "warning", label: "Warning" }, { value: "critical", label: "Critical" }]} />
+        options={[{ value: "warning", label: "Warnings and critical" }, { value: "critical", label: "Critical only" }]} />
+      <span className="slabel">Quiet from, to</span>
       <span className="aquiet">
         <TimeField value={p.quiet_start} placeholder={quiet?.[0]} label="Quiet from" onChange={(t) => save({ quiet_start: t, quiet_end: t === null ? null : p.quiet_end ?? quiet?.[1] ?? "06:00" })} />
         <TimeField value={p.quiet_end} placeholder={quiet?.[1]} label="Quiet to" onChange={(t) => save({ quiet_end: t, quiet_start: t === null ? null : p.quiet_start ?? quiet?.[0] ?? "22:00" })} />
       </span>
-      <Check checked={p.on_duty} onChange={(on_duty) => save({ on_duty })}>On duty</Check>
+      <span className="slabel">On duty</span>
+      <Check checked={p.on_duty} onChange={(on_duty) => save({ on_duty })}>Told first, before anyone who isn't</Check>
       {err && <span className="mono err">{err}</span>}
     </div>
   );

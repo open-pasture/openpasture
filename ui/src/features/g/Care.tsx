@@ -8,6 +8,7 @@ import { fleet, loadFleet, useFleetRow } from "../../store/g";
 import { useCan } from "../../store/me";
 import { Button } from "../../ui";
 import { Spark } from "../../ui/Spark";
+import { LOW_BATTERY } from "../../store/live";
 import { useNow } from "../../util";
 import { daysText, dueText, percent, shortDay, sparkDomain, trendText } from "./model";
 
@@ -39,7 +40,7 @@ export function Care({ collar }: { animal?: Animal; collar?: Collar }) {
   const now = useNow(60_000);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
-  if (!collar || !r) return null;
+  if (!collar) return null;
   const check = async () => {
     setBusy(true);
     setErr(undefined);
@@ -52,30 +53,34 @@ export function Care({ collar }: { animal?: Animal; collar?: Collar }) {
       setBusy(false);
     }
   };
-  const due = dueText(r.fit_due_at, now);
-  const hasBattery = r.battery !== undefined || r.daily.some((v) => v !== null);
+  const due = r && dueText(r.fit_due_at, now);
+  // The collar's own last word, ahead of the fleet's (read every few minutes).
+  const level = collar.battery ?? r?.battery;
+  const days = r?.daily.filter((v) => v !== null).length ?? 0;
   return (
     <section className="gcare">
       <ul className="kv">
-        {hasBattery && (
+        {(level !== undefined || days > 0) && (
           <li>
             <span>battery</span>
-            <b className="gline">
-              <Spark values={r.daily} domain={sparkDomain(r.daily)} width={64} height={16} label="Battery by day" />
-              {[r.battery !== undefined && percent(r.battery), r.trend_pct_day !== undefined && trendText(r.trend_pct_day), r.days_left !== undefined && `${daysText(r.days_left)} left`]
+            <b className={"gline" + (level !== undefined && level < LOW_BATTERY ? " glate" : "")}>
+              {r && days > 1 && <Spark values={r.daily} domain={sparkDomain(r.daily)} width={64} height={16} label="Battery by day" />}
+              {[level !== undefined && percent(level), r?.trend_pct_day !== undefined && trendText(r.trend_pct_day), r?.days_left !== undefined && `${daysText(r.days_left)} left`]
                 .filter(Boolean)
                 .join("  ")}
             </b>
           </li>
         )}
-        <li>
-          <span>fit check</span>
-          <b className={due.late ? "glate" : undefined}>{(r.fit_checked_at ? shortDay(r.fit_checked_at) + "  " : "") + "due " + due.text}</b>
-        </li>
+        {r && due && (
+          <li>
+            <span>fit check</span>
+            <b className={due.late ? "glate" : undefined}>{(r.fit_checked_at ? "done " + shortDay(r.fit_checked_at) + ", " : "") + (due.late ? due.text : "due " + due.text)}</b>
+          </li>
+        )}
       </ul>
-      {canCheck && (
+      {canCheck && r && (
         <div className="acts">
-          <Button small disabled={busy} onClick={() => void check()}>Checked fit</Button>
+          <Button small disabled={busy} onClick={() => void check()}>Fit checked today</Button>
           {err && <span className="mono err">{err}</span>}
         </div>
       )}

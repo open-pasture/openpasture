@@ -1,13 +1,12 @@
 // Stream D: exclusions and farm infrastructure. Draw-group tools (with Paddock they make the
 // Draw menu), the map overlay, and the features store kept current by live events.
 
-import { lazy } from "react";
 import type { FeatureKind } from "../../api";
 import { overlays, type OverlayHandle } from "../../map/overlays";
-import { tools } from "../../map/tools";
+import { lazyTool, tools } from "../../map/tools";
 import { features, startFeatures } from "../../store/d";
 import "../../styles/d.css";
-import { KINDS } from "./kinds";
+import { KINDS, modeFor } from "./kinds";
 
 startFeatures();
 
@@ -21,12 +20,13 @@ features.subscribe(() => {
   }
 });
 
-const toolOf = (kind: FeatureKind) => lazy(() => import("./tool").then((m) => ({ default: m.toolFor(kind) })));
+const toolOf = (kind: FeatureKind) => lazyTool(() => import("./tool").then((m) => m.toolFor(kind)));
 
 for (const k of KINDS)
   tools.register({
     id: `feature-${k.kind}`, label: k.label, key: k.key, group: "draw", order: k.order, minRole: "manager",
     when: k.kind === "farm_boundary" ? () => !hasFarmBoundary() : undefined,
+    mode: modeFor(k.kind, k.shapes[0]),
     Tool: toolOf(k.kind),
   });
 

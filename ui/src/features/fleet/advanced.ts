@@ -1,4 +1,5 @@
-// Settings > Advanced: whether the Fleet view is in the rail. Kept per browser.
+// Settings > Advanced > Builder tools: whether the Fleet view is in the rail and the SQL console
+// in Data. Kept per browser.
 
 import { createSlice } from "../../store/slice";
 

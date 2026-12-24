@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ApiError } from "./api/http";
-import { attempt, perKey } from "./util";
+import { attempt, perKey, searchKey } from "./util";
 
 describe("a form's request", () => {
   test("a refused save gives the server's sentence and never rejects", async () => {
@@ -32,4 +32,11 @@ describe("timers per key", () => {
     await Bun.sleep(30);
     expect(ran.sort()).toEqual(["cows again", "heifers"]);
   });
+});
+
+test("Ctrl+K and Cmd+K search, whatever the case; more modifiers, or none, don't", () => {
+  const key = (k: string, mods: Partial<Record<"ctrlKey" | "metaKey" | "altKey" | "shiftKey", boolean>> = {}) =>
+    searchKey({ key: k, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods });
+  expect([key("k", { ctrlKey: true }), key("K", { ctrlKey: true }), key("k", { metaKey: true })]).toEqual([true, true, true]);
+  expect([key("k"), key("k", { ctrlKey: true, shiftKey: true }), key("k", { metaKey: true, altKey: true }), key("j", { ctrlKey: true })]).toEqual([false, false, false, false]);
 });

@@ -10,7 +10,7 @@
 .tgrid .input.port{width:96px}
 .tgrid select.input{justify-self:start;padding-right:32px}
 .tfields .line .input.to{width:200px;flex:none}
-.tfields .line span.mono,.verify span.mono{font-size:11.5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tfields .line span.mono,.verify span.mono{font-size:var(--fs-sm);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 .verify{display:flex;align-items:center;gap:8px}
 .verify .input.code{width:96px;letter-spacing:.2em;flex:none}

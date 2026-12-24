@@ -192,7 +192,7 @@ export function mountYou(ctx: OverlayCtx): OverlayHandle {
     update: ring,
     destroy() {
       offs.forEach((f) => f());
-      root.unmount();
+      setTimeout(() => root.unmount(), 0); // not while React is drawing
       el.remove();
       try {
         map.setPadding({ top: 0, left: 0, right: 0, bottom: 0 });

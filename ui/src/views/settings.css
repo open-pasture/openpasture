@@ -1,0 +1,70 @@
+/* Settings: plain groups of rows, each row its name and what it is for beside its controls
+   (stacked when there isn't the width). Tokens from tokens.css; .srow, .line, .brains from app.css. */
+.settings{container-type:inline-size}
+.setg{max-width:880px;margin:0 auto 40px;scroll-margin-top:16px}
+.setg>h2{font-size:20px;font-weight:600;letter-spacing:-.015em;line-height:28px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+/* A row with nothing to show hides, and a group of only such rows with it. */
+.setg .srow:has(>.setbody:empty),.setg:not(:has(>.srow>.setbody:not(:empty))){display:none}
+.setg .srow{grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:32px;max-width:none;margin:0;padding:22px 0;scroll-margin-top:16px}
+.sethead h3{font-size:14.5px;font-weight:550;line-height:22px}
+.sethead p{font-size:var(--fs-sm);line-height:19px;color:var(--fg2);max-width:46ch;text-wrap:pretty}
+.setbody{min-width:0;display:grid;gap:16px;align-content:start}
+.setbody .line{font-size:var(--fs-sm);color:var(--fg2)}
+@container (max-width:640px){
+  .setg .srow{grid-template-columns:minmax(0,1fr);gap:12px;padding:18px 0}
+  .sethead p{max-width:60ch}
+}
+
+/* a control under its name */
+.snamed{display:grid;gap:5px;min-width:0}
+.snamed>label,.slabel,.tnamed>span,.field>label{font-size:var(--fs-sm);line-height:18px;color:var(--fg2)}
+.snamed select.input{justify-self:start}
+.shint{font-size:var(--fs-sm);line-height:18px;color:var(--fg3);max-width:60ch}
+.server{gap:16px}
+.saddrs{align-items:flex-end}
+.saddrs .snamed:first-child:not(:last-child){flex:1}
+.setbody .caddr{gap:6px}
+
+/* the decision engine: which one is deciding, and whether the others could, in words */
+.engines{display:grid;gap:2px}
+.engines li{border-radius:var(--r-lg)}
+.engines li.on{background:var(--panel);box-shadow:inset 0 0 0 1px var(--line2)}
+.engines li>button{display:grid;grid-template-columns:16px minmax(0,1fr) auto;column-gap:12px;row-gap:2px;align-items:center;padding:10px 14px;border-radius:var(--r-lg)}
+.engines li.on>button{background:transparent}
+.engines li>button:hover{background:var(--hover)}
+.epick{width:16px;height:16px;border-radius:50%;border:1.5px solid var(--fg3);display:grid;place-items:center}
+.engines li.on .epick{border-color:var(--grass)}
+.engines li.on .epick::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--grass)}
+.ename{font-weight:550;color:var(--fg)}
+.estate{font-size:var(--fs-sm);color:var(--fg3);text-align:right}
+.estate[data-tone=ok]{color:var(--grass)}
+.estate[data-tone=warn]{color:var(--warn)}
+.eabout{grid-column:2/4;font-size:var(--fs-sm);line-height:19px;color:var(--fg3)}
+.engines li.on .eabout{color:var(--fg2)}
+.engines .more{gap:14px;padding:4px 14px 14px 42px}
+.etest{flex-wrap:wrap}
+.etest span{font-size:var(--fs-sm);line-height:19px;flex:1 1 200px}
+.engines li>button .estate{max-width:26ch}
+
+/* rows features register */
+.tnamed{display:grid;gap:5px;min-width:0;align-content:start}
+.tgrid{gap:12px;align-items:end}
+.tstate{max-width:none}
+.setbody .fwset p{font-size:var(--fs-sm)}
+.rules .radd{flex-wrap:wrap;row-gap:5px}
+.rules .radd .slabel{flex-basis:100%}
+.rules .check+.shint{margin:4px 0 0 23px}
+.people .line{align-items:flex-end}
+.people .padd .tnamed{flex:1;min-width:140px}
+.people .psigned{margin-left:auto;font-size:var(--fs-sm);color:var(--grass)}
+.you .yrole{font-size:var(--fs-sm);line-height:26px;color:var(--fg2)}
+.aprefs.named{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:10px 16px;align-items:center;justify-items:start}
+.aprefs.named .aset{display:flex;flex-wrap:wrap;gap:8px 16px}
+.aprefs.named .err{grid-column:1/-1}
+@container (max-width:460px){
+  .aprefs.named{grid-template-columns:minmax(0,1fr);gap:4px}
+  .aprefs.named .slabel:not(:first-child){margin-top:8px}
+}
+/* A box whose words run over a line keeps them to the left, the box by the first. */
+.settings .check{align-items:flex-start;text-align:left}
+.settings .check .box{flex:none;margin-top:2px}

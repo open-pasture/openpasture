@@ -7,7 +7,7 @@ import { fApi, type CheckResult } from "../../api/f";
 import type { ToolFooterProps } from "../../registry";
 import { useUnits } from "../../units";
 import { factsLine, sentences } from "./model";
-import { flyToCause, presend } from "./state";
+import { flyToCause, presend, presendKey } from "./state";
 
 export const DEBOUNCE_MS = 250;
 
@@ -15,7 +15,7 @@ export function PresendCheck({ tool, geometry, herdId, opts }: ToolFooterProps) 
   const u = useUnits();
   const [result, setResult] = useState<CheckResult>();
   const [error, setError] = useState<string>();
-  const key = geometry ? JSON.stringify([herdId, geometry.coordinates, opts.warn_m ?? null, opts.effective_at ?? null]) : "";
+  const key = geometry ? presendKey(herdId, geometry, opts) : "";
 
   useEffect(() => {
     if (!geometry) {
@@ -31,13 +31,13 @@ export function PresendCheck({ tool, geometry, herdId, opts }: ToolFooterProps) 
           if (!live) return;
           setResult(r);
           setError(undefined);
-          presend.set({ result: r });
+          presend.set({ key, result: r });
         },
         (e: Error) => {
           if (!live) return;
           setResult(undefined);
           setError(e.message);
-          presend.set({});
+          presend.set({ key, error: e.message });
         },
       );
     }, DEBOUNCE_MS);

@@ -85,7 +85,7 @@ sudo -u openpasture OPENPASTURE_DATA_DIR=/var/lib/openpasture /opt/openpasture/o
 ## A public https address
 
 Collars, Twilio's webhook, Web Push and installing the app on a phone all need an https address.
-Set it in Settings > Server > Public URL once you have one, and as the collar address (below).
+Set it in Settings > Server > Public address once you have one, and as the collar address (below).
 Pick one way that keeps the same name for good:
 
 - **Reverse proxy** on a machine with a public IP and a domain. Caddy gets the certificate itself:

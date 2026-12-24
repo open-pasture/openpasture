@@ -14,38 +14,41 @@
 .mhost{display:contents}
 .mlocate{position:absolute;right:12px;top:12px;z-index:3;width:44px;height:44px;border-radius:12px;border:1px solid var(--line2);background:var(--glass);backdrop-filter:blur(14px) saturate(1.3);-webkit-backdrop-filter:blur(14px) saturate(1.3);color:var(--fg2);display:grid;place-items:center}
 .mlocate[aria-pressed=true]{color:var(--blaze);border-color:var(--fg3)}
-.mline{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(var(--m-sheet,0px) + 36px);z-index:3;max-width:calc(100% - 140px);min-height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--line2);background:var(--glass);backdrop-filter:blur(14px) saturate(1.3);-webkit-backdrop-filter:blur(14px) saturate(1.3);color:var(--fg);font-size:13px;line-height:42px;white-space:pre;overflow:hidden;text-overflow:ellipsis;transition:bottom .22s cubic-bezier(.2,.8,.2,1);animation:fade .15s both}
+.mline{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(var(--m-sheet,0px) + 36px);z-index:3;max-width:calc(100% - 140px);min-height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--line2);background:var(--glass);backdrop-filter:blur(14px) saturate(1.3);-webkit-backdrop-filter:blur(14px) saturate(1.3);color:var(--fg);font-size:var(--fs);line-height:42px;white-space:pre;overflow:hidden;text-overflow:ellipsis;transition:bottom .22s cubic-bezier(.2,.8,.2,1);animation:fade .15s both}
 .mline.err{color:var(--red);white-space:normal;line-height:18px;padding:12px 14px}
-.tright .mage{order:2;font-size:11.5px;color:var(--fg3)}
+.tright .mage{order:2;font-size:var(--fs-sm);color:var(--fg3)}
 .mpush{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.mpush .mono{font-size:11.5px}
+.mpush .mono{font-size:var(--fs-sm)}
 
 @media (max-width:759px){
   html{-webkit-text-size-adjust:100%}
   body{overscroll-behavior:none}
   button,a,[role=button],[role=checkbox],[role=radio]{touch-action:manipulation}
   /* 16 px: iOS zooms into anything smaller when it takes focus */
-  .input,.input.sm,.input.mono,textarea.input{font-size:16px}
+  .input,.input.sm,.input.mono,textarea.input{font-size:var(--fs-lg)}
 
-  /* ---- shell: the top bar clears the notch; every view is one column of the screen's width ---- */
-  .shell{grid-template-rows:calc(44px + env(safe-area-inset-top)) minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
+  /* ---- shell: the top bar clears the notch, the tab bar the home bar; between them every view
+     is one column of the screen's width ---- */
+  .shell{grid-template-rows:calc(48px + env(safe-area-inset-top)) minmax(0,1fr) auto;grid-template-columns:minmax(0,1fr)}
   .shell>main{min-width:0;overflow:hidden}
+  .mtabs{display:flex;padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);border-top:1px solid var(--line2);background:var(--bg)}
+  .mtabs a{position:relative;flex:1 1 0;min-width:0;height:56px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:var(--fg3);font-size:var(--fs-xs);font-weight:500;line-height:16px}
+  .mtabs a[aria-current]{color:var(--fg)}
+  .mtabs a[aria-current]::before{content:"";position:absolute;top:-1px;width:32px;height:2px;border-radius:0 0 2px 2px;background:var(--grass)}
+  .mtabs a:focus-visible{outline-offset:-3px}
   .topbar{gap:12px;padding:env(safe-area-inset-top) max(10px,env(safe-area-inset-right)) 0 max(10px,env(safe-area-inset-left));min-width:0}
-  .brand{font-size:0;gap:0;min-height:44px;flex:none}
-  .topbar nav{gap:0;font-size:13.5px;min-width:0;flex:1;justify-content:space-between;max-width:248px}
-  .topbar nav a{display:flex;align-items:center;min-height:44px;padding:0 6px}
-  .tright{gap:4px;flex:none}
-  .bfind,.atrigger{min-width:36px;min-height:44px;justify-content:center}
+  .brand{min-height:44px;flex:0 1 auto;padding-left:4px;font-size:var(--fs-md)}
+  .tright{gap:0;flex:none}
+  .bfind,.atrigger{min-height:44px;justify-content:center}
   .atrigger{margin:0}
   .offline{margin-left:4px}
-  .alist{position:fixed;top:calc(44px + env(safe-area-inset-top) + 6px);left:8px;right:8px;width:auto;max-height:70vh}
+  .alist{position:fixed;top:calc(48px + env(safe-area-inset-top) + 6px);left:8px;right:8px;width:auto;max-height:70vh}
   .bsearch{position:fixed;top:calc(env(safe-area-inset-top) + 4px);left:8px;right:8px;width:auto;z-index:40}
   .bsearch .input{height:40px}
   .bhits button{min-height:44px;align-items:center}
 
   /* ---- 44 px targets ---- */
   .brand{min-width:44px}
-  .topbar nav a{min-width:44px;justify-content:center}
   .bfind,.atrigger{min-width:44px}
   .menutrigger{min-height:44px}
   .input,.input.sm,select.input{min-height:44px}
@@ -58,32 +61,33 @@
   .check{min-width:44px}
   .sorth{min-width:44px}
   .back{min-width:44px}
-  .atag .editv{min-height:44px}
+  .atag .editv{min-height:44px;min-width:44px}
   /* table rows are 44 px on touch (ui/Table.tsx): the cells give their height to what's in them */
   .tblw .tbl td{padding-top:0;padding-bottom:0}
   .tblw .tbl td .editv,.tblw .tbl td .tagl{min-height:44px}
   .btn,.btn.sm{min-height:44px;padding-left:14px;padding-right:14px}
   .btn.plain,.btn.sm.plain{padding-left:10px;padding-right:10px}
   .seg button{min-height:44px;padding-left:.9rem;padding-right:.9rem}
-  .menu button{min-height:44px;display:flex!important;align-items:center;font-size:14px}
+  .menu button{min-height:44px;display:flex!important;align-items:center;font-size:var(--fs-md)}
   .menu{max-width:calc(100vw - 16px)}
   .menu kbd,.tools .menu kbd{display:none}
+  .acks{min-height:32px}
   .check{min-height:44px}
   .go{width:44px;height:44px}
 
   /* ---- the map: full screen, the herd panel a sheet over it ---- */
-  .mapview{display:block;position:relative;height:100%}
-  .mapwrap{position:absolute;inset:0}
-  .maplibregl-ctrl-bottom-right,.maplibregl-ctrl-bottom-left{bottom:var(--m-sheet,0px)}
-  .maplibregl-ctrl-attrib{font-size:9px}
+  .mapview .maplibregl-ctrl-bottom-right,.mapview .maplibregl-ctrl-bottom-left{bottom:var(--m-sheet,0px);transition:bottom .22s cubic-bezier(.2,.8,.2,1)}
+  /* the credit has to fit beside the simulator's word */
+  .maplibregl-ctrl-attrib.maplibregl-ctrl,.mapsim{font-size:12px}
+  .mapsim{left:max(12px,env(safe-area-inset-left));bottom:calc(var(--m-sheet,0px) + 8px);transition:bottom .22s cubic-bezier(.2,.8,.2,1)}
 
-  .mgrab{display:block;flex:none;order:-3;position:sticky;top:0;z-index:2;width:100%;height:32px;padding:0!important;background:var(--bg);touch-action:none;cursor:grab}
+  .mgrab{display:block;flex:none;order:-3;position:sticky;top:0;z-index:2;width:100%;height:44px;padding:0!important;background:var(--bg2);touch-action:none;cursor:grab}
   .mgrab::before{content:"";display:block;width:36px;height:4px;margin:10px auto 0;border-radius:2px;background:var(--line2)}
   .mgrab:focus-visible{outline:none}
   .mgrab:focus-visible::before{background:var(--fg3)}
 
   .panel{position:absolute;left:0;right:0;bottom:0;height:var(--m-sheet,120px);max-height:100%;z-index:4;border-left:0;border-top:1px solid var(--line2);border-radius:14px 14px 0 0;
-    overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding-bottom:env(safe-area-inset-bottom);box-shadow:0 -12px 40px rgba(0,0,0,.45);
+    overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;box-shadow:0 -12px 40px rgba(0,0,0,.45);
     transition:height .22s cubic-bezier(.2,.8,.2,1)}
   .panel.mdrag{transition:none}
   .panel>*{padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}
@@ -93,7 +97,7 @@
   .panel[data-m-sheet=peek]{overflow:hidden;touch-action:none}
   .panel[data-m-sheet=peek]>.auto,.panel[data-m-sheet=peek] .dec .why:not(.err){display:none}
   .dec{max-height:none;min-height:0;overflow:visible;padding-top:12px;padding-bottom:12px}
-  .dec .call{font-size:17px}
+  .dec .call{font-size:var(--fs-lg)}
   .dec .acts{flex-wrap:wrap}
   .collars{flex:none;overflow:visible;-webkit-mask-image:none;mask-image:none}
   .collars button{min-height:44px;align-items:center}
@@ -120,7 +124,7 @@
   .toolform{flex-wrap:wrap;max-width:100%;row-gap:4px}
   .toolform .input{width:auto;flex:1 1 120px;min-width:0}
   .toolform .ferr,.toolform .cerr,.toolform .dmsg{max-width:none;flex-basis:100%;white-space:normal}
-  .toolfoot,.cfoot{position:absolute;left:0;right:0;width:auto;max-height:calc(100vh - 220px);overflow:auto}
+  .toolfoot,.cfoot{position:absolute;left:0;right:0;width:auto;max-height:calc(100dvh - 280px);overflow:auto}
   .cfoot .toolfoot{max-height:none}
   .toolhint{min-height:44px;display:inline-flex;align-items:center}
   .mlocate{top:auto;bottom:calc(var(--m-sheet,0px) + 36px);transition:bottom .22s cubic-bezier(.2,.8,.2,1)}
@@ -139,11 +143,11 @@
 
   /* the side sheet (paddock, a feature, alerts, a knowledge entry) rises from the bottom */
   .sheet,.sheet:has(.cpicked){top:auto;left:0;right:0;bottom:0;width:auto;max-height:78%;overflow:auto;border-radius:14px 14px 0 0;border-bottom:0;
-    padding:0 max(16px,env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));z-index:6;box-shadow:0 -12px 40px rgba(0,0,0,.5)}
-  .sheet .sgrab{display:block;position:sticky;top:0;z-index:1;height:32px;margin:0 -16px -4px;background:var(--glass2)}
+    padding:0 max(16px,env(safe-area-inset-right)) 16px max(16px,env(safe-area-inset-left));z-index:6;box-shadow:0 -12px 40px rgba(0,0,0,.5)}
+  .sheet .sgrab{display:block;position:sticky;top:0;z-index:1;height:44px;margin:0 -16px -4px;background:var(--glass2)}
   .sheet .sgrab::before{content:"";display:block;width:36px;height:4px;margin:12px auto 0;border-radius:2px;background:var(--line2)}
   .sheet .asheet{max-height:none}
-  .sheet .input.title{font-size:17px}
+  .sheet .input.title{font-size:var(--fs-lg)}
   .lease .lrow{flex-wrap:wrap}
 
   /* ---- herd view and animal pages ---- */
@@ -154,6 +158,7 @@
   .hline{flex-wrap:wrap}
   .tblw{-webkit-overflow-scrolling:touch}
   .tbl th{padding-top:12px;padding-bottom:12px}
+  .tblw .tbl th{padding-top:0;padding-bottom:0}
   .tblfilter{max-width:none}
   .apage{display:block;overflow:auto;height:100%}
   .aside{border-right:0;overflow:visible;padding:12px max(16px,env(safe-area-inset-left)) 24px}
@@ -181,9 +186,8 @@
   .ahistory{padding:4px 12px 16px;overflow-x:auto}
 
   /* ---- settings: label over its content ---- */
-  .settings{padding:8px max(16px,env(safe-area-inset-left)) calc(48px + env(safe-area-inset-bottom))}
+  .settings{padding:8px max(16px,env(safe-area-inset-left)) 48px}
   .srow{grid-template-columns:minmax(0,1fr);gap:10px;padding:18px 0}
-  .srow h2{padding-top:0}
   .srow .line{flex-wrap:wrap}
   .srow .grow{white-space:normal}
   .brains li>button{min-height:44px;flex-wrap:wrap}
@@ -208,19 +212,8 @@
   .htraining{row-gap:4px}
 
   /* ---- first run, sign-in ---- */
-  .q.top{width:calc(100vw - 24px);top:calc(env(safe-area-inset-top) + 12px)}
-  .q.bottom{bottom:calc(24px + env(safe-area-inset-bottom));flex-wrap:wrap;justify-content:center;width:calc(100vw - 24px)}
-  .q.herd{flex-wrap:wrap;justify-content:center}
-  .q.herd .input{width:auto;flex:1 1 160px}
   .corner{top:calc(env(safe-area-inset-top) + 12px)}
   .boot .token{width:calc(100vw - 48px)}
-}
-
-/* 760 to 1023 px (a tablet, a narrow window): the map is narrow beside the panel, so the time rail
-   sits above the Layers button and fits between the map's edges */
-@media (min-width:760px) and (max-width:1023px){
-  .srail-host{bottom:60px}
-  .strack{width:min(380px,calc(100vw - 304px - 150px))}
 }
 
 /* a touch screen of any size: bigger things to put a finger on */

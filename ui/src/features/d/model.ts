@@ -4,14 +4,9 @@
 import type { FeatureKind, LonLat, MapFeature, Paddock, Polygon } from "../../api";
 import { areaHa, centroid, fromXY, inside, toXY } from "../../geo";
 import type { Fmt } from "../../units";
-import type { DrawKind } from "../../map/draw";
-import { spec, type Shape } from "./kinds";
+import { spec } from "./kinds";
 
-export { KINDS, spec, upsert, withPaddocks, type KindSpec, type Shape } from "./kinds";
-
-// Which terra-draw mode draws (and reshapes) each shape: exclusions and no-go zones in red, other areas in fg.
-export const modeFor = (kind: FeatureKind, shape: Shape): DrawKind =>
-  shape === "Point" ? "point" : shape === "LineString" ? "line" : kind === "exclusion" || kind === "no_go" ? "exclusion" : "paddock";
+export { KINDS, modeFor, spec, upsert, withPaddocks, type KindSpec, type Shape } from "./kinds";
 
 // A hazard point with no radius yet starts at this many metres.
 export const HAZARD_RADIUS_M = 10;

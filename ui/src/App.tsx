@@ -1,15 +1,17 @@
-import { lazy, Suspense, useEffect, useState } from "react";
-import { getToken, setToken } from "./api";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { ApiError, getToken, setToken } from "./api";
+import { req } from "./api/http";
 import "./features";
+import "./styles/setup.css";
 import { joinCode } from "./features/j/signin";
 import { guarded, shortcuts, topbar, views } from "./registry";
 import { start, store, useStore } from "./store";
-import { useCan, useMe } from "./store/me";
-import { Icon, Input, Mark } from "./ui";
+import { useCan } from "./store/me";
+import { Button, Icon, Input, Mark } from "./ui";
 import { typing, useHash, useKey } from "./util";
 import { usePhone } from "./features/m/phone";
-import { Bench } from "./shell/Bench";
-import { UpdateButton } from "./shell/UpdateButton";
+import { Bench, You } from "./shell/Bench";
+import { cantBeToken, tokenError } from "./views/setup";
 
 const FirstRun = lazy(() => import("./views/FirstRun").then((m) => ({ default: m.FirstRun })));
 const Print = lazy(() => import("./views/Print").then((m) => ({ default: m.Print })));
@@ -56,27 +58,16 @@ export function App() {
   // An unknown view shows the first one (the map).
   const cur = nav.find((v) => v.id === view) ?? nav[0];
   if (!phone) return <Bench nav={nav} cur={cur} view={view} rest={rest} />;
+  // The phone: the farm and its alerts on top, the view, and the views along the bottom where a
+  // thumb reaches. The herd sheet and everything on the map live inside the view, above the tabs.
   return (
     <div className="shell">
-      <header className="topbar side">
+      <header className="topbar">
         <a className="brand" href="#/map"><Mark /><span className="bname">{state.farm.name}</span></a>
-        <nav aria-label="Views">
-          {nav.map((v) => (
-            <a key={v.id} href={`#/${v.id}`} aria-current={cur?.id === v.id ? "page" : undefined}>
-              {v.icon && <Icon name={v.icon} size={14} accent="currentColor" className="nicon" />}
-              <span className="nlabel">{v.label}</span>
-              <kbd>{v.key.toUpperCase()}</kbd>
-            </a>
-          ))}
-        </nav>
-        <Herds onPick={() => { if (cur && cur.id !== "map" && cur.id !== "herd") go("map"); }} />
         <div className="tright">
           {bar.map((t) => guarded(t.id, <t.Item />))}
-          {!up && <span className="offline mono">offline</span>}
-        </div>
-        <div className="sfoot">
+          {!up && <span className="offline">offline</span>}
           <You />
-          <UpdateButton />
         </div>
       </header>
       <main>
@@ -84,42 +75,15 @@ export function App() {
           {cur && guarded(cur.id, <cur.View rest={cur.id === view ? rest : ""} />)}
         </Suspense>
       </main>
+      <nav className="mtabs" aria-label="Views">
+        {nav.map((v) => (
+          <a key={v.id} href={`#/${v.id}`} aria-current={cur?.id === v.id ? "page" : undefined}>
+            {v.icon && <Icon name={v.icon} size={20} accent="currentColor" />}
+            <span>{v.label}</span>
+          </a>
+        ))}
+      </nav>
     </div>
-  );
-}
-
-// The farm's herds, as a list to switch between (the desktop sidebar only).
-function Herds({ onPick }: { onPick: () => void }) {
-  const herds = useStore((s) => s.state?.herds ?? []);
-  const herdId = useStore((s) => s.herdId);
-  if (herds.length < 2) return null;
-  return (
-    <ul className="herds" aria-label="Herds">
-      {herds.map((h) => (
-        <li key={h.id}>
-          <button type="button" aria-current={h.id === herdId ? "true" : undefined}
-            onClick={() => { store.setHerd(h.id); onPick(); }}>
-            <span className="hn">{h.name}</span>
-            <span className="mono hc">{h.count}</span>
-          </button>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-// Who is reading, at the foot of the sidebar.
-function You() {
-  const m = useMe();
-  if (!m) return null;
-  const role = m.role.slice(0, 1).toUpperCase() + m.role.slice(1);
-  const name = m.user?.name ?? role;
-  return (
-    <a className="whoami" href="#/settings">
-      <span className="av" aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>
-      <span className="yn">{name}</span>
-      {m.user && <span className="yr">{role}</span>}
-    </a>
   );
 }
 
@@ -131,18 +95,42 @@ function TokenPrompt() {
   useEffect(() => {
     if (getToken().startsWith("opu_") || getToken().startsWith("opo_")) setToken("");
   }, []);
-  const submit = () => {
-    const owner = /#\/signin\/([0-9a-f]{32})\b/i.exec(v.trim());
+  const [err, setErr] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const box = useRef<HTMLInputElement>(null);
+  const submit = async () => {
+    const t = v.trim();
+    const owner = /#\/signin\/([0-9a-f]{32})\b/i.exec(t);
     if (owner) return location.replace(`#/signin/${owner[1].toLowerCase()}`);
     const code = joinCode(v);
     if (code) return location.replace(`#/join/${code}`);
-    setToken(v.trim());
+    if (!t || busy) return;
+    // Asked with it first, kept only once the server takes it.
+    setBusy(true);
+    try {
+      if (cantBeToken(t)) throw new ApiError(401, "Wrong token.");
+      await req("GET", "/api/me", undefined, undefined, { Authorization: `Bearer ${t}` });
+    } catch (e) {
+      // A server from before roles has no /api/me; the token got past the door.
+      if (!(e instanceof ApiError && e.status === 404)) {
+        setErr(tokenError(e));
+        setBusy(false);
+        return box.current?.select();
+      }
+    }
+    setToken(t);
     store.tokenSaved();
   };
   return (
-    <form className="boot" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-      <Mark size={22} />
-      <Input mono autoFocus type="password" placeholder="Token" aria-label="Token" value={v} onChange={(e) => setV(e.target.value)} className="token" />
-    </form>
+    <div className="boot">
+      <form className="signin" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+        <Mark size={22} />
+        <Input ref={box} mono autoFocus type="password" placeholder="Token" aria-label="Token" aria-invalid={!!err} aria-describedby="token-how" value={v}
+          onChange={(e) => { setV(e.target.value); setErr(undefined); }} className="token" />
+        {err && <p className="why" role="alert">{err}</p>}
+        <Button type="submit" kind="primary" disabled={busy || !v.trim()}>{busy ? "Signing in…" : "Sign in"}</Button>
+        <p className="how" id="token-how">Run <code>openpasture token</code> on the computer that runs the farm to see it, or paste a sign-in link here.</p>
+      </form>
+    </div>
   );
 }

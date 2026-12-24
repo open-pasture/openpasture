@@ -10,7 +10,9 @@ import { NumberField } from "../../ui/NumberField";
 import { useUnits } from "../../units";
 import { centroid } from "../../geo";
 import { C, fc, setData } from "../../map/base";
+import { drawHint } from "../../map/hint";
 import { ToolFooter, type ToolProps } from "../../map/tools";
+import { useTouchUI } from "../m/phone";
 import { useGate } from "../rules";
 import { bearing, facts, handleAt, labelAt, lengthwise, snap, tetherFrom } from "./strips";
 
@@ -25,6 +27,7 @@ export function StripTool({ map, herdId, ctx, done }: ToolProps) {
   const herd = state.herds.find((h) => h.id === herdId);
   const collarCount = useStore((s) => s.collars.filter((c) => c.herd_id === herdId).length);
   const u = useUnits();
+  const touch = useTouchUI();
   const [req] = useState(() => peek("open"));
   useEffect(() => taken("open"), []);
   const paddock = state.paddocks.find((p) => p.id === (req?.paddockId ?? herd?.paddock_id));
@@ -41,7 +44,7 @@ export function StripTool({ map, herdId, ctx, done }: ToolProps) {
   const [layout, setLayout] = useState<Layout>();
   const [busy, setBusy] = useState(false);
   // The safety gate may hold a strip: its findings show under the facts, to send anyway by name.
-  const gate = useGate();
+  const gate = useGate(JSON.stringify([herdId, preview?.strips[sel]?.geometry]));
 
   const params: StripParams = useMemo(
     () => ({ orientation_deg: deg, head, ...(by === "count" ? { count } : by === "width" ? { width_m: width } : { days }) }),
@@ -104,7 +107,7 @@ export function StripTool({ map, herdId, ctx, done }: ToolProps) {
   if (!paddock)
     return (
       <>
-        <span className="toolhint">Strip</span>
+        <span className="toolhint">Strip: put the herd in a paddock first</span>
         <Button small kind="plain" onClick={done}>Cancel</Button>
       </>
     );
@@ -160,11 +163,12 @@ export function StripTool({ map, herdId, ctx, done }: ToolProps) {
         <Button small kind="plain" onClick={done}>Cancel</Button>
         <Button small onClick={() => void save()} disabled={busy || !preview || !!layout}>{layout ? "Saved" : "Save layout"}</Button>
         {herdId && collarCount > 0 && (
-          <Button small kind="primary" type="submit" disabled={busy || !strip}>Send strip {sel + 1}</Button>
+          <Button small kind="primary" type="submit" disabled={busy || gate.busy || !strip}>Send strip {sel + 1}</Button>
         )}
       </form>
       <div className="cfoot">
         {(error || strip) && <p className={"mono " + (error ? "err" : "cfacts")}>{error ?? facts(u, strip!, preview!.head)}</p>}
+        {strip && preview!.strips.length > 1 && <p className="mono dim drawnote">{drawHint("strip", 0, touch)}</p>}
         {gate.panel}
         {herdId && preview && (
           <ToolFooter tool="strip" geometry={strip?.geometry} strips={preview.strips.map((s) => s.geometry)} layoutId={layout?.id} herdId={herdId} opts={{}} />

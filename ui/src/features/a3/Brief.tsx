@@ -1,4 +1,4 @@
-// Beside Daily in Settings: the morning brief by text and its farm time.
+// Settings > Farm: the morning brief by text and its farm time.
 
 import { useEffect, useState } from "react";
 import { useChannels } from "../../store/a-notify";
@@ -26,7 +26,7 @@ export function BriefTime() {
   };
   return (
     <div className="line a3brief">
-      <Check checked={t.brief.enabled} onChange={(enabled) => void save({ enabled })}>Brief</Check>
+      <Check checked={t.brief.enabled} onChange={(enabled) => void save({ enabled })}>Send it at</Check>
       <input className="input sm mono" type="time" value={v} aria-label="Morning brief time" onChange={(e) => setV(e.target.value)} onBlur={saveTime}
         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); saveTime(); } }} />
       {err && <span className="mono err">{err}</span>}

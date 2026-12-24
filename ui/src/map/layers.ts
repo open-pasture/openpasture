@@ -1,8 +1,8 @@
 import * as maplibregl from "maplibre-gl";
 import type { Map as MLMap } from "maplibre-gl";
 import type { Paddock, Polygon } from "../api";
-import { interiorPoint } from "../geo";
 import { C, fc, setData } from "./base";
+import { labelPoint, NAME_DY } from "./label";
 
 // Paddock outlines, the active / pending / proposed boundaries. Labels are DOM
 // markers so they can use the mono font without a glyph server.
@@ -83,7 +83,7 @@ export class Labels {
       if (!m) {
         const el = document.createElement("div");
         el.className = "plabel";
-        m = new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat(it.at).addTo(this.map);
+        m = new maplibregl.Marker({ element: el, anchor: "top", offset: [0, NAME_DY] }).setLngLat(it.at).addTo(this.map);
         this.markers.set(it.id, m);
       }
       m.setLngLat(it.at);
@@ -105,7 +105,7 @@ export class Labels {
 export function paddockLabels(paddocks: Paddock[], grazingId?: string, proposedId?: string) {
   return paddocks.map((p) => ({
     id: p.id,
-    at: interiorPoint(p.geometry),
+    at: labelPoint(p.geometry),
     text: p.name,
     tone: p.id === proposedId ? ("blaze" as const) : p.id === grazingId ? ("grass" as const) : undefined,
   }));

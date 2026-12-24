@@ -18,10 +18,16 @@ export function Texting() {
     if (c && !seg) setSeg(firstSegment(c.configured));
   }, [c, seg]);
   if (!c || !seg) return null;
+  const others = SEGMENTS.filter((s) => s.value !== seg && isOn(s.value, c.configured)).map((s) => s.label);
   return (
     <div className="texting">
       <Segmented label="Channel" value={seg} onChange={setSeg}
-        options={SEGMENTS.map((s) => ({ value: s.value, label: <><i className={"dot" + (isOn(s.value, c.configured) ? " ok" : "")} />{s.label}</> }))} />
+        options={SEGMENTS.map((s) => ({ value: s.value, label: s.label }))} />
+      <p className="shint tstate">
+        {SEGMENTS.find((s) => s.value === seg)!.about}{" "}
+        {isOn(seg, c.configured) ? <span className="ok">Set up and in use.</span> : "Not set up."}
+        {others.length > 0 && ` Also set up: ${others.join(", ")}.`}
+      </p>
       <Form key={seg} seg={seg} c={c} />
       <Sections of={textingRows} props={{}} />
     </div>
@@ -54,17 +60,23 @@ function Form({ seg, c }: { seg: Segment; c: Channels }) {
     <div className="tfields">
       <form className="tgrid" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         {FIELDS[seg].map((f) => (
-          <Input key={f.id} mono className={f.numeric ? "port" : undefined}
-            type={f.secret && !f.plain ? "password" : "text"} inputMode={f.numeric ? "numeric" : undefined}
-            value={draft[f.id] ?? ""} onChange={(e) => set(f.id, f.numeric ? e.target.value.replace(/\D/g, "") : e.target.value)}
-            placeholder={placeholder(f, c)} aria-label={f.label} />
+          <label key={f.id} className="tnamed">
+            <span>{f.label}</span>
+            <Input mono className={f.numeric ? "port" : undefined}
+              type={f.secret && !f.plain ? "password" : "text"} inputMode={f.numeric ? "numeric" : undefined}
+              value={draft[f.id] ?? ""} onChange={(e) => set(f.id, f.numeric ? e.target.value.replace(/\D/g, "") : e.target.value)}
+              placeholder={placeholder(f, c)} />
+          </label>
         ))}
         {seg === "email" && (
-          <select className="input mono" value={draft.tls} aria-label="Encryption" onChange={(e) => set("tls", e.target.value)}>
-            <option value="starttls">STARTTLS</option>
-            <option value="tls">TLS</option>
-            <option value="none">None</option>
-          </select>
+          <label className="tnamed">
+            <span>Encryption</span>
+            <select className="input mono" value={draft.tls} onChange={(e) => set("tls", e.target.value)}>
+              <option value="starttls">STARTTLS</option>
+              <option value="tls">TLS</option>
+              <option value="none">None</option>
+            </select>
+          </label>
         )}
         {(patch || err) && (
           <div className="line">
@@ -119,10 +131,13 @@ function TestLine({ seg, c }: { seg: Segment; c: Channels }) {
   return (
     <form className="line" onSubmit={(e) => { e.preventDefault(); void run(); }}>
       {seg !== "webhook" && (
-        <Input mono className="sm to" value={to} onChange={(e) => setTo(e.target.value)} aria-label="Send the test to"
-          placeholder={seg === "email" ? "To address" : "To number"} />
+        <>
+          <label htmlFor="test-to">Send a test to</label>
+          <Input id="test-to" mono className="sm to" value={to} onChange={(e) => setTo(e.target.value)}
+            placeholder={seg === "email" ? "Email address" : "Phone number"} />
+        </>
       )}
-      <Button small type="submit" disabled={res === "running" || (seg === "email" && !to.trim())}>Test</Button>
+      <Button small type="submit" disabled={res === "running" || (seg === "email" && !to.trim())}>{seg === "webhook" ? "Send a test" : "Send"}</Button>
       {res && res !== "running" && <span className={"mono " + (res.ok ? "ok" : "err")}>{res.detail}</span>}
     </form>
   );

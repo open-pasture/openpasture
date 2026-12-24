@@ -256,6 +256,13 @@ export interface NewHostedKey extends HostedKey { key: string }
 
 export type Range = { from?: string; to?: string };
 
+// An answer the server took but couldn't act on (the boundary wasn't sent) comes back as a failed
+// decision, not as an error: to whoever answered it is one.
+export function tookEffect(d: Decision): Decision {
+  if (d.status === "failed") throw new Error(d.error ?? "That didn't go through. Nothing was sent.");
+  return d;
+}
+
 export const api = {
   // farm
   state: () => get<AppState>("/api/state"),
@@ -299,7 +306,7 @@ export const api = {
   decision: (id: string) => get<Decision>(`/api/decisions/${id}`),
   decide: (herd_id: string) => post<Decision>(`/api/herds/${herd_id}/decide`),
   respond: (id: string, b: { action: "approve" | "reject" | "modify"; geometry?: Polygon; note?: string; confirm?: string[]; confirm_token?: string }) =>
-    post<Decision>(`/api/decisions/${id}/respond`, b),
+    post<Decision>(`/api/decisions/${id}/respond`, b).then(tookEffect),
   brains: () => get<Brain[]>("/api/brains"),
   testBrain: (id: BrainId) => post<BrainTest>(`/api/brains/${id}/test`),
   hostedKeys: () => get<HostedKey[]>("/api/brains/hosted/keys"),

@@ -2,6 +2,8 @@ import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import type { Map as MLMap, MapMouseEvent } from "maplibre-gl";
 import { api, type LonLat, type Paddock, type Polygon } from "../api";
 import { behindOf, collarLabels, outOf, store, useStore } from "../store";
+import { ActionError } from "../shell/ActionError";
+import { useAction } from "../store/action";
 import { useCan } from "../store/me";
 import { nextStaged } from "../store/boundary";
 import { drawable, undrawn } from "../store/live";
@@ -12,14 +14,18 @@ import { inside } from "../geo";
 import { Animals } from "../map/animals";
 import { createDraw, current, currentGeometry, editPolygon, editShape, shapeError, type Draw, type DrawGeometry, type DrawKind } from "../map/draw";
 import { mountOverlay, overlayCtx, overlays, Rings, type MapHost, type OverlayHandle } from "../map/overlays";
-import { DRAW_ORDER, tools, type ToolCtx, type ToolItem } from "../map/tools";
+import { DRAW_ORDER, startDrawing, tools, type ToolCtx, type ToolItem } from "../map/tools";
+import { DrawHint } from "../map/DrawHint";
 import { LayersMenu } from "../map/LayersMenu";
 import { interleave, PADDOCK_SHEET, paddockSheet, sectionNodes, useSections, views } from "../registry";
 import { Button, Input, Menu, Sheet } from "../ui";
 import { useUnits } from "../units";
-import { attempt, typing, useKey } from "../util";
+import { attempt, typing, useKey, useNow } from "../util";
+import { MoveHere } from "../features/b/MoveHere";
+import { PaddockCopy } from "../features/c/PaddockSections";
 import { pageHash, pageKeys } from "../features/k-animals/herd";
-import { touchUI, usePhone } from "../features/m/phone";
+import { movesAt, paddockWord, whereabouts } from "../shell/where";
+import { isPhone, touchUI, usePhone } from "../features/m/phone";
 import { pickAnimal } from "../features/m/select";
 import { picked } from "../store/m";
 import { HerdPanel } from "./HerdPanel";
@@ -97,7 +103,7 @@ export function MapView() {
         reshape: (g, kind, save) => startReshape.current(g, kind, save),
       };
       mounted.current = overlays.list().map((o) => mountOverlay(host.current!, o));
-      fitPolys(m, store.get().state?.paddocks.map((p) => p.geometry) ?? [], 96);
+      fitPolys(m, store.get().state?.paddocks.map((p) => p.geometry) ?? [], Math.min(96, m.getContainer().clientWidth * 0.12)); // a narrow map keeps most of itself for them
       setMap(m);
     });
     // An animal opens its page once there is a Herd view to open it in. On a touch screen a tap
@@ -286,11 +292,26 @@ export function MapView() {
     setMode({ k: "idle" });
   }, []);
 
+  // Picked before the map was up: it starts as soon as it is.
+  const wanted = useRef<ToolItem>(undefined);
   const begin = useCallback((t: ToolItem) => {
+    wanted.current = draw.current ? undefined : t;
     if (!draw.current) return;
     setSheet(undefined);
+    // Drawing from this click on: the tool's own code takes over what is drawn when it is there.
+    if (t.mode) startDrawing(draw.current, t.mode);
     setMode({ k: "tool", id: t.id });
   }, []);
+
+  useEffect(() => {
+    if (map && wanted.current) begin(wanted.current);
+  }, [map, begin]);
+
+  // The tools' code, once the map is up, so a picked tool is there at once.
+  useEffect(() => {
+    if (map) shown.forEach((t) => void t.Tool.preload?.().catch(() => {})); // offline: picking it tries again
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, shownKey]);
 
   const change = useCallback(() => {
     const d = store.get().decisions.find((x) => x.status === "proposed");
@@ -360,7 +381,7 @@ export function MapView() {
       const p = store.get().state?.paddocks.find((x) => x.id === a.id);
       if (!p || modeRef.current.k !== "idle") return;
       setSheet({ k: "paddock", id: p.id });
-      fitPolys(map, [p.geometry], { top: 96, bottom: 96, left: 96, right: 340 }, true);
+      fitPolys(map, [p.geometry], isPhone() ? { top: 72, bottom: 220, left: 40, right: 40 } : { top: 96, bottom: 96, left: 96, right: 340 }, true);
     } else if (a.k === "collar") focusCollar(a.id);
     else if (a.k === "collars") focusCollars(a.ids);
     else if (a.k === "hover") hover(a.id);
@@ -400,11 +421,13 @@ export function MapView() {
     <div className="mapview">
       <div className="mapwrap">
         <div ref={el} className="map" />
-        {simWord && <p className="mapsim mono" title="Collars run by the simulator, not on animals">{simWord}</p>}
         <div className="tools">
           {mode.k === "idle" && barItems.map((b) => b.node)}
           {active && activeCtx && draw.current && map && (
-            <Suspense fallback={null}>
+            <Suspense fallback={<>
+              {active.mode ? <DrawHint label={active.label} kind={active.mode} /> : <span className="toolhint">{active.label}</span>}
+              <Button small kind="plain" onClick={cancel}>Cancel</Button>
+            </>}>
               <active.Tool map={map} draw={draw.current} herdId={herdId} ctx={activeCtx} done={cancel} />
             </Suspense>
           )}
@@ -416,7 +439,10 @@ export function MapView() {
             </form>
           )}
         </div>
-        {map && host.current && <LayersMenu host={host.current} herdId={herdId} />}
+        {map && host.current && (
+          <LayersMenu host={host.current} herdId={herdId}
+            note={simWord && <p className="mapsim mono" title="Collars run by the simulator, not on animals">{simWord}</p>} />
+        )}
         <Sheet open={!!sheetPad || sheet?.k === "node"} onClose={() => setSheet(undefined)} label={sheetPad ? "Paddock" : "Details"}>
           {sheetPad && <PaddockSheet key={sheetPad.id} p={sheetPad} herdId={herdId} onReshape={() => reshape(sheetPad)} onClose={() => setSheet(undefined)} />}
           {sheet?.k === "node" && sheet.node}
@@ -439,16 +465,33 @@ function DrawGroup({ items, onPick }: { items: ToolItem[]; onPick: (t: ToolItem)
   );
 }
 
+// The paddock's status, by where the herds' collars are: the server's own turns the moment a move
+// is sent, while the animals are still in the paddock they are leaving.
+function usePaddockWord(p: Paddock): string {
+  const herds = useStore((s) => s.state?.herds);
+  const paddocks = useStore((s) => s.state?.paddocks);
+  const boundary = useStore((s) => s.boundary);
+  const collars = useStore((s) => s.collars);
+  const decisions = useStore((s) => s.decisions);
+  const now = useNow(15_000);
+  return paddockWord(p, (herds ?? []).map((h) => ({
+    ...whereabouts(h, paddocks ?? [], boundary[h.id], collars.filter((c) => c.herd_id === h.id && !c.parked_at), decisions),
+    later: !!movesAt(boundary[h.id], now),
+  })));
+}
+
 function PaddockSheet({ p, herdId, onReshape, onClose }: { p: Paddock; herdId?: string; onReshape: () => void; onClose: () => void }) {
   // Managers edit paddocks; everyone else reads them.
   const manage = useCan("manager");
   const props = { paddock: p, herdId };
   const added = sectionNodes(useSections(paddockSheet, props), props);
   const u = useUnits();
+  const status = usePaddockWord(p);
   const [name, setName] = useState(p.name);
   const [notes, setNotes] = useState(p.notes ?? "");
   // A refused edit says why under the actions.
   const [err, setErr] = useState<string>();
+  const [deleting, setDeleting] = useState(false);
   const run = (f: () => Promise<unknown>) => attempt(f, { failed: setErr });
   const save = async () => {
     if (name.trim() && name !== p.name) await run(async () => {
@@ -465,7 +508,7 @@ function PaddockSheet({ p, herdId, onReshape, onClose }: { p: Paddock; herdId?: 
       await store.refresh();
     });
   };
-  const remove = () => run(async () => {
+  const remove = useAction(async () => {
     await api.deletePaddock(p.id);
     onClose();
     await store.refresh();
@@ -476,15 +519,26 @@ function PaddockSheet({ p, herdId, onReshape, onClose }: { p: Paddock; herdId?: 
         <Input className="title" value={name} onChange={(e) => setName(e.target.value)} onBlur={save} aria-label="Name" readOnly={!manage} tabIndex={manage ? undefined : -1} />
       </form>
     ) },
-    { key: "facts", order: PADDOCK_SHEET.facts, node: <p className="facts mono">{u.area(p.area_ha)}  {p.status}</p> },
+    { key: "facts", order: PADDOCK_SHEET.facts, node: <p className="facts mono">{u.area(p.area_ha)}  {status}</p> },
+    { key: "move", order: PADDOCK_SHEET.facts + 5, node: manage && <MoveHere paddock={p} herdId={herdId} onSent={onClose} /> },
     { key: "notes", order: PADDOCK_SHEET.notes, node: (manage || notes) && <AutoText value={notes} onChange={setNotes} onBlur={saveNotes} placeholder="Notes" aria-label="Notes" readOnly={!manage} /> },
-    { key: "actions", order: PADDOCK_SHEET.actions, node: manage && (
-      <div className="acts">
-        <Button small onClick={onReshape}>Reshape</Button>
-        <Button small kind="plain" className="danger" onClick={() => void remove()}>Delete</Button>
+    { key: "actions", order: PADDOCK_SHEET.actions, node: manage && (deleting ? (
+      <div className="pddel" role="group" aria-label={`Delete ${p.name}?`}>
+        <p role="status"><b>Delete {p.name}?</b> Its shape, notes and exclusions go for good.</p>
+        <div className="acts">
+          <Button small className="danger" disabled={remove.busy} onClick={() => void remove.run()}>Delete</Button>
+          <Button small kind="plain" autoFocus disabled={remove.busy} onClick={() => { remove.clear(); setDeleting(false); }}>Keep</Button>
+        </div>
+        <ActionError action={remove} />
+      </div>
+    ) : (
+      <div className="acts pdquiet">
+        <Button small kind="plain" onClick={onReshape}>Reshape</Button>
+        <PaddockCopy paddock={p} />
+        <Button small kind="plain" onClick={() => setDeleting(true)}>Delete</Button>
         {err && <span className="mono err">{err}</span>}
       </div>
-    ) },
+    )) },
   ], added);
 }
 

@@ -3,33 +3,33 @@
 /* herd view: bar, a flow (import, link) when open, the table */
 .herdv{display:grid;grid-template-rows:auto auto auto minmax(0,1fr);height:100%;min-height:0}
 .hbar{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);min-height:53px}
-.hbar .hname{font-size:15px;font-weight:600;letter-spacing:-.01em}
+.hbar .hname{font-size:var(--fs-lg);font-weight:600;letter-spacing:-.01em}
 .hbar .menutrigger .hname::after{content:"";display:inline-block;width:5px;height:5px;margin-left:.5rem;border-right:1.5px solid var(--fg3);border-bottom:1.5px solid var(--fg3);transform:translateY(-3px) rotate(45deg)}
 .hfilter{width:200px;flex:none}
-.hcount{font-size:12px}
+.hcount{font-size:var(--fs-sm)}
 .hacts{margin-left:auto;display:flex;align-items:center;gap:6px}
-.hacts>.mono{font-size:12px;margin-right:6px}
+.hacts>.mono{font-size:var(--fs-sm);margin-right:6px}
 .hflow{display:grid;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);animation:fade .2s both;min-width:0}
-.hline{display:flex;align-items:center;gap:12px;font-size:12.5px}
+.hline{display:flex;align-items:center;gap:12px;font-size:var(--fs-sm)}
 .hline .sp{flex:1}
 .hflow .warn{color:var(--warn)}
-.hflow .err{font-size:12px}
+.hflow .err{font-size:var(--fs-sm)}
 .hpeek{width:auto}
 .hpeek th{position:static;padding:4px 32px 4px 0}
 .hpeek td,.hpeek td:first-child{padding:4px 32px 4px 0;border-bottom:0;color:var(--fg2)}
-.herrs{font-size:12px;line-height:20px;color:var(--fg2)}
+.herrs{font-size:var(--fs-sm);line-height:20px;color:var(--fg2)}
 .herrs li span{margin-right:12px}
-.hmsg{padding:8px 16px;font-size:12px;border-bottom:1px solid var(--line)}
+.hmsg{padding:8px 16px;font-size:var(--fs-sm);border-bottom:1px solid var(--line)}
 .htable{min-height:0}
 .htable .tblbox{gap:0}
 .htable .low{color:var(--warn)}
-.tagl{color:var(--fg)}
+.tagl{display:inline-flex;align-items:center;min-width:24px;min-height:24px;color:var(--fg)}
 .tagl:hover,.tagl:focus-visible{color:var(--grass)}
 
 /* inline edit: a value that turns into an input */
-.editv{font:inherit;color:inherit;text-align:left;width:100%;min-height:20px;cursor:text;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.editv{font:inherit;color:inherit;text-align:left;width:100%;min-width:24px;min-height:24px;cursor:text;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .editv:hover{color:var(--fg)}
-.input.editin{width:100%;padding:1px 6px;font-size:12px;line-height:18px;border-radius:6px}
+.input.editin{width:100%;padding:1px 6px;font-size:var(--fs-sm);line-height:18px;border-radius:6px}
 select.input.editin{padding-right:22px}
 .kv .editv{text-align:right}
 .kv .input.editin{width:180px;text-align:right}
@@ -39,21 +39,21 @@ select.input.editin{padding-right:22px}
 .aside{overflow:auto;padding:16px 20px 40px;border-right:1px solid var(--line);display:grid;align-content:start;gap:20px;min-width:0}
 .aside>*{min-width:0}
 .aside .tbl{display:block;overflow-x:auto}
-.back{font-size:12px;color:var(--fg3);justify-self:start}
+.back{font-size:var(--fs-sm);color:var(--fg3);justify-self:start;min-height:24px;display:inline-flex;align-items:center}
 .back:hover{color:var(--fg)}
 .afacts{display:grid;gap:10px}
 .atag{font-size:28px;font-weight:600;letter-spacing:-.02em;line-height:1.2;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
-.atag .editv{width:auto}
+.atag .editv{width:auto;min-width:24px}
 .atag .input.editin{font-size:20px;line-height:28px;width:160px}
-.atag .aname{font-size:16px;font-weight:400;color:var(--fg2);letter-spacing:0}
+.atag .aname{font-size:var(--fs-lg);font-weight:400;color:var(--fg2);letter-spacing:0}
 .aacts{display:grid;gap:12px;padding-top:4px;border-top:1px solid var(--line)}
 .aacts>.acts{padding-top:12px}
 .aacts.keyed{padding-top:12px;justify-items:start}
 .aacts.keyed .copy{width:100%}
 .aform{display:grid;gap:10px;animation:fade .2s both}
 .aform .input[type=date]{width:auto}
-.aform p{font-size:12px}
-.aacts .err{font-size:12px}
+.aform p{font-size:var(--fs-sm)}
+.aacts .err{font-size:var(--fs-sm)}
 .amap{position:relative;min-width:0}
 .amap .map{position:absolute;inset:0}
 .amap .over{position:absolute;top:12px;left:12px;z-index:2}

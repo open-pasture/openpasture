@@ -8,6 +8,7 @@ import { Table, type Column } from "../../ui/Table";
 import { age, useNow } from "../../util";
 import { views } from "../../registry";
 import { selectUrl } from "../k-animals/herd";
+import { DrawHint } from "../../map/DrawHint";
 import type { ToolProps } from "../../map/tools";
 import type { OverlayCtx } from "../../map/overlays";
 import { caughtIn, drag, dragTouch, lassoLayers, removeLasso, setLasso } from "./freehand";
@@ -67,7 +68,7 @@ export function LassoTool({ map, ctx, done }: ToolProps) {
   if (!sel)
     return (
       <>
-        <span className="toolhint">Lasso</span>
+        <DrawHint label="Lasso" kind="lasso" />
         <Button small kind="plain" onClick={done}>Cancel</Button>
       </>
     );

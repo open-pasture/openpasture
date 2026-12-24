@@ -1,4 +1,4 @@
-// Settings > You: alerts as notifications in this browser (a phone with the app installed, or any
+// Settings > Alerts and texting: alerts as notifications in this browser (a phone with the app installed, or any
 // browser that can). On and off, and a test once on. Shown only where it can work: a secure page,
 // the Push API, the server on its https address, and a person to send to.
 

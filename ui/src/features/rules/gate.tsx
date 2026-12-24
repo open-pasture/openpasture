@@ -3,39 +3,47 @@
 // here, each flying to its place on the map, where the pre-send check draws them, and the
 // farmer may send it anyway, naming each one. A no-go zone can't be sent into by anyone.
 
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { flyToCause } from "../f/state";
 import { Button } from "../../ui";
 import { confirmable, heldBy, type Held } from "./model";
 
 // `run(send)`: send with nothing confirmed; if the gate holds it, `panel` shows why and
 // sends again confirming what it found, with the gate's token for what the farmer saw,
-// when they say so.
-export function useGate(): { run: (send: (confirm: string[], token?: string) => Promise<void>) => Promise<void>; panel: ReactNode; held?: Held } {
+// when they say so. `sends` is what the send would carry (its shape, time, warn): when it changes,
+// a hold on the old one is dropped, so "Send anyway" can never send what is no longer on screen.
+// `busy` while a confirmed send is on its way: nothing else may go, and nothing about it change.
+export function useGate(sends = ""): { run: (send: (confirm: string[], token?: string) => Promise<void>) => Promise<void>; panel: ReactNode; held?: Held; busy: boolean } {
+  const [busy, setBusy] = useState(false);
   const [held, setHeld] = useState<Held>();
   const [again, setAgain] = useState<() => Promise<void>>();
+  const current = useRef(sends);
+  current.current = sends;
+  useEffect(() => setHeld(undefined), [sends]);
   const run = useCallback(async (send: (confirm: string[], token?: string) => Promise<void>) => {
     setHeld(undefined);
+    const mine = current.current;
     try {
       await send([]);
     } catch (e) {
       const h = heldBy(e);
       if (!h) throw e;
+      if (mine !== current.current) return; // changed while it was asked: press again
       setHeld(h);
       setAgain(() => () => send(h.confirm, h.token).then(() => setHeld(undefined)));
       if (h.findings[0]) flyToCause(h.findings[0]);
     }
   }, []);
-  const panel = held ? <GateHold held={held} onSend={again} onCancel={() => setHeld(undefined)} /> : null;
-  return { run, panel, held };
+  const panel = held ? <GateHold held={held} busy={busy} setBusy={setBusy} onSend={again} onCancel={() => setHeld(undefined)} /> : null;
+  return { run, panel, held, busy };
 }
 
-function GateHold({ held, onSend, onCancel }: { held: Held; onSend?: () => Promise<void>; onCancel: () => void }) {
-  const [busy, setBusy] = useState(false);
+function GateHold({ held, busy, setBusy, onSend, onCancel }: { held: Held; busy: boolean; setBusy: (b: boolean) => void; onSend?: () => Promise<void>; onCancel: () => void }) {
   const [err, setErr] = useState<string>();
   const send = async () => {
-    if (!onSend) return;
+    if (!onSend || busy) return;
     setBusy(true);
+    setErr(undefined);
     try {
       await onSend();
     } catch (e) {
@@ -53,9 +61,9 @@ function GateHold({ held, onSend, onCancel }: { held: Held; onSend?: () => Promi
         {confirmable(held) ? (
           <Button small kind="primary" disabled={busy} onClick={() => void send()}>Send anyway</Button>
         ) : (
-          <span className="mono dim">No boundary may take in a no-go zone.</span>
+          <span className="mono dim">{held.never.length ? "No boundary may take in a no-go zone." : held.error}</span>
         )}
-        <Button small kind="plain" onClick={onCancel}>Back</Button>
+        <Button small kind="plain" disabled={busy} onClick={onCancel}>Back</Button>
         {err && <span className="mono err">{err}</span>}
       </div>
     </div>

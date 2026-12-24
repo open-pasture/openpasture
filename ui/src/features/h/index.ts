@@ -7,7 +7,7 @@ import { createElement, lazy, Suspense, type ComponentType } from "react";
 import { coverageMetrics } from "../g/metrics";
 import { layers, type OverlayHandle } from "../../map/overlays";
 import { animalPage, herdColumns, herdMenu, herdPanel, HERD_PANEL } from "../../registry";
-import { coverageExtra, cueLayer, watchCoverageExtra, watchCues, welfare } from "../../store/h";
+import { coverageExtra, cueLayer, loadHerd, watchCoverageExtra, watchCues, welfare } from "../../store/h";
 import "../../styles/h.css";
 import { statusRank } from "./model";
 
@@ -21,7 +21,7 @@ const TrainingItem = later(() => import("./Welfare").then((m) => m.TrainingItem)
 const TrainingLine = later(() => import("./Welfare").then((m) => m.TrainingLine));
 const TrainedCell = later(() => import("./Welfare").then((m) => m.TrainedCell));
 
-animalPage.register({ id: "h-welfare", order: 35, when: (p) => !!p.animal, Section: AnimalWelfareSection });
+animalPage.register({ id: "h-welfare", label: "Cues", order: 62, when: (p) => !!p.animal, Section: AnimalWelfareSection });
 
 layers.register({
   id: "cues", label: "Cues", order: 60,
@@ -51,7 +51,11 @@ herdMenu.register({ id: "h-training", label: "Training mode", order: 50, minRole
 herdPanel.register({ id: "h-training", order: HERD_PANEL.collars - 5, Section: TrainingLine });
 
 const rank = (r: { animal?: { id: string } }) => statusRank(r.animal ? welfare.get().animals[r.animal.id]?.status : undefined);
-herdColumns.register({ id: "h-trained", label: "trained", order: 88, width: 88, sort: (a, b) => rank(a) - rank(b), Cell: TrainedCell });
+herdColumns.register({
+  id: "h-trained", label: "trained", order: 88, width: 88,
+  has: (rows) => rows.some((r) => r.animal && welfare.get().animals[r.animal.id]?.status), load: (herdId) => void loadHerd(herdId),
+  sort: (a, b) => rank(a) - rank(b), Cell: TrainedCell,
+});
 
 // Fix rate: the share of fix attempts the receivers got (weak below 0.9, red below 0.75).
 // Cell: the LTE-M signal the collars measured, RSRP dBm (weak below -110, red below -120).

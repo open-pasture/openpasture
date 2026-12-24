@@ -4,6 +4,13 @@ import type { Me, Role } from "../../api";
 
 export const ROLES: Role[] = ["viewer", "hand", "manager", "owner"];
 export const ROLE_LABEL: Record<Role, string> = { viewer: "Viewer", hand: "Hand", manager: "Manager", owner: "Owner" };
+// What each may do, in a line (docs/API.md "Roles").
+export const ROLE_ABOUT: Record<Role, string> = {
+  viewer: "Sees the farm, changes nothing.",
+  hand: "Sees the farm, answers alerts, stops a move, parks collars and records fit checks.",
+  manager: "Everything a hand does, and also decides moves, draws paddocks and boundaries, and sets alerts and rules.",
+  owner: "Everything, people, keys and this server included.",
+};
 
 // "+15155550123" → "+1 515 555 0123". Numbers outside North America stay as stored.
 export function formatPhone(e164?: string): string {

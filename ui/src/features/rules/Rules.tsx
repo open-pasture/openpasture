@@ -36,10 +36,13 @@ export function Rules() {
       )}
       {edits && <AddRule onAdded={put} />}
       {gate && (
-        <Check checked={gate.require_water} disabled={!edits}
-          onChange={(v) => rulesApi.setGate({ require_water: v }).then(setGate, (e: Error) => setErr(e.message))}>
-          Every boundary has water inside
-        </Check>
+        <div>
+          <Check checked={gate.require_water} disabled={!edits}
+            onChange={(v) => rulesApi.setGate({ require_water: v }).then(setGate, (e: Error) => setErr(e.message))}>
+            Every boundary must have water inside
+          </Check>
+          <p className="shint">Looks for the water marked on your map. A boundary without any isn't sent unless you confirm it.</p>
+        </div>
       )}
       {err && <p className="mono err">{err}</p>}
     </div>
@@ -103,7 +106,8 @@ function AddRule({ onAdded }: { onAdded: (r: FarmRule) => void }) {
   };
   return (
     <form className="radd" onSubmit={(e) => { e.preventDefault(); void add(); }}>
-      <Input value={text} placeholder="Never put the heifers in the creek paddock before July" aria-label="New rule" onChange={(e) => setText(e.target.value)} />
+      <label className="slabel" htmlFor="new-rule">Add a rule</label>
+      <Input id="new-rule" value={text} placeholder="Like: never put the heifers in the creek paddock before July" onChange={(e) => setText(e.target.value)} />
       {text.trim() && <Button small kind="primary" type="submit">Add</Button>}
       {err && <span className="mono err">{err}</span>}
     </form>

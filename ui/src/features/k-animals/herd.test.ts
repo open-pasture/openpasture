@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Animal, Collar } from "../../api";
 import type { ImportPreview, LinkedCollar } from "../../api/k-animals";
-import { cardsPossible, each, herdOfMost, herdRows, keysCsv, mappedRows, pageKeys, pickedFirst, pickRows, resolve, rowLabel, rowText, selectionOf, selectUrl, sheets, spareCollars } from "./herd";
+import { cardsPossible, each, filled, herdOfMost, herdRows, keysCsv, mappedRows, pageKeys, pickedFirst, pickRows, resolve, rowLabel, rowText, selectionOf, selectUrl, sheets, spareCollars, standing, statusOrder, statusWord, whereWords } from "./herd";
 import { parseHash } from "../../util";
 
 const animal = (id: string, tag: string, more: Partial<Animal> = {}): Animal => ({ id, tag, herd_id: "h1", ...more });
@@ -185,5 +185,47 @@ describe("a selection handed to the table", () => {
     const url = selectUrl(ids);
     expect(url.length).toBeLessThan(8000);
     expect(selectionOf(parseHash("#" + url)[1])).toEqual(ids);
+  });
+});
+
+describe("where an animal is", () => {
+  const now = Date.now();
+  const at = (minutesAgo: number) => ({ at: new Date(now - minutesAgo * 60_000).toISOString(), point: [0, 0], accuracy_m: 3, sats: 9 }) as Collar["last_fix"];
+  const on = (more: Partial<Collar>) => collar("c1", "C-1", { last_fix: at(1), last_seen: at(1)!.at, ...more });
+  const here = { paddock: "Creek", bounded: true };
+
+  test("against its boundary, and in which paddock", () => {
+    expect(whereWords(on({}), now, here)).toBe("Inside the boundary, in Creek");
+    expect(whereWords(on({ state: "warning" }), now, here)).toBe("Near the edge of the boundary, in Creek");
+    expect(whereWords(on({ state: "outside" }), now, { bounded: true })).toBe("Outside the boundary");
+  });
+  test("an old position says where it was, not where it is", () => {
+    const c = on({ last_fix: at(61) });
+    expect(whereWords(c, now, here)).toBe("Was inside the boundary, in Creek");
+    expect(statusWord(c, now, true)).toBe("was inside");
+    expect(standing(c, now)).toEqual({ is: "inside", old: true });
+  });
+  test("with nothing to check it against, only the place", () => {
+    const c = on({ state: "unknown" });
+    expect(whereWords(c, now, { paddock: "Creek", bounded: false })).toBe("In Creek, no boundary set");
+    expect(whereWords(c, now, here)).toBe("In Creek");
+    expect(whereWords(c, now, { bounded: false })).toBe("Not in a paddock, no boundary set");
+  });
+  test("no collar, a parked one and a silent one", () => {
+    expect(whereWords(undefined, now, here)).toBe("Not wearing a collar");
+    expect(whereWords(on({ parked_at: at(5)!.at, parked_reason: "charging" }), now, here)).toBe("Collar parked: charging");
+    expect(statusWord(on({ parked_at: at(5)!.at, parked_reason: "charging" }), now, true)).toBe("parked, charging");
+    expect(whereWords(on({ last_fix: undefined, last_seen: undefined }), now, here)).toBe("Not heard from yet");
+    expect(whereWords(on({ last_fix: undefined }), now, here)).toBe("Heard from, but no position yet");
+  });
+  test("the ones that need a look sort first", () => {
+    const list = [undefined, on({}), on({ state: "warning" }), on({ last_fix: undefined }), on({ state: "outside" })];
+    expect(list.sort((a, b) => statusOrder(a, now) - statusOrder(b, now)).map((c) => standing(c, now).is)).toEqual(["outside", "near", "silent", "inside", "none"]);
+  });
+  test("a column shows when some row has something for it", () => {
+    const rows = herdRows([animal("a1", "214", { breed: "Angus" }), animal("a2", "215")], [], "h1", "active");
+    expect(filled({ has: (rs) => rs.some((r) => !!r.animal?.breed) }, rows)).toBe(true);
+    expect(filled({ has: (rs) => rs.some((r) => !!r.animal?.eid) }, rows)).toBe(false);
+    expect(filled({}, rows)).toBe(true);
   });
 });

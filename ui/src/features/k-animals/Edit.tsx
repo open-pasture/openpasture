@@ -5,6 +5,8 @@ import { sexWord } from "./herd";
 
 export type EditField = "tag" | "name" | "eid" | "breed" | "sex" | "born" | "notes";
 
+export const LABEL: Record<EditField, string> = { tag: "tag", name: "name", eid: "EID", breed: "breed", sex: "sex", born: "born", notes: "notes" };
+
 // A value that becomes an input when clicked (for those who may edit). Enter or leaving it
 // saves; Escape puts it back. An emptied field is cleared.
 export function Edit({ a, field, can, onError, placeholder }: {
@@ -43,7 +45,7 @@ export function Edit({ a, field, can, onError, placeholder }: {
 
   if (!editing)
     return (
-      <button type="button" className="editv" onClick={(e) => { e.stopPropagation(); setV(value); open.current = true; setEditing(true); }}>
+      <button type="button" className="editv" title={shown ? undefined : `Add ${LABEL[field]}`} aria-label={`${LABEL[field]}: ${shown || "empty"}. Change it`} onClick={(e) => { e.stopPropagation(); setV(value); open.current = true; setEditing(true); }}>
         {shown || <span className="dim">{placeholder ?? "–"}</span>}
       </button>
     );

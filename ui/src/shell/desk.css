@@ -1,0 +1,13 @@
+/* The desk's states added to the pilot in styles/bench.css: nothing held yet, and its next step. */
+.pilot[data-tone=idle] .pdot{background:none;box-shadow:inset 0 0 0 1.5px var(--fg3);animation:none}
+.pnote{margin:8px 0 0 17px;font-size:13px;line-height:1.45;color:var(--fg2)}
+.pnext{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 0 17px}
+.vbar [data-k=heard]{background:var(--fg3);opacity:.7}
+.vkey [data-k=heard]{color:var(--fg2)}
+.pask{color:var(--fg2);text-decoration:underline;text-underline-offset:3px;padding:2px 4px;margin:-2px -4px;border-radius:5px}
+.pask:hover:not(:disabled){background:var(--hover);color:var(--fg)}
+.pask:disabled{opacity:.5}
+.calm[data-busy]{color:var(--fg2)}
+.pnote[data-err]{color:var(--red)}
+.pline .prem{margin-left:3px;white-space:nowrap}
+.ask .held,.ask .gatehold{margin-left:17px}

@@ -74,7 +74,7 @@ export function PaddockCopy({ paddock }: { paddock: Paddock }) {
   }, { busy: setBusy, failed: setErr });
   return (
     <div className="acts ccopy">
-      <Button small onClick={() => void copy()} disabled={busy}>Copy</Button>
+      <Button small kind="plain" onClick={() => void copy()} disabled={busy}>Copy</Button>
       {err && <span className="mono err">{err}</span>}
     </div>
   );

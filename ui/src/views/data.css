@@ -1,0 +1,33 @@
+/* Data: each part under its label, with a line about it when it needs one. */
+[data-outline].dsec{scroll-margin-top:53px}
+.dsec>h2{font-size:15px;font-weight:600;letter-spacing:-.01em}
+.dabout{padding:0 16px 8px;font-size:var(--fs-sm);line-height:19px;color:var(--fg2);max-width:76ch;text-wrap:pretty}
+.pasture .dabout{padding:6px 16px 8px}
+/* The replay hides itself when it has nothing: its label goes too. */
+.dsec:has(>.dsec-body>[hidden]:only-child){display:none}
+/* The parts draw no line of their own under the block's. */
+.dsec .charts,.dsec .replay,.dsec .pasture{border-bottom:0}
+.dsec .replay{margin-top:4px;border-top:1px solid var(--line)}
+.charts figcaption span{font-family:var(--sans);font-size:var(--fs-sm);color:var(--fg2)}
+.menu .dformat{margin-left:auto;padding-left:16px}
+@media (max-width:759px){
+  .data .pasture .tbl th,.data .pasture .tbl td{padding-right:18px}
+  .data .pasture .tbl td{white-space:normal}
+}
+/* Between two open side panels the view can be phone-narrow on a wider screen: stack there too. */
+.data{container:data/inline-size}
+@container data (max-width:560px){
+  [data-outline].dsec{scroll-margin-top:84px}
+  .dbar{flex-wrap:wrap;gap:8px;padding:8px 12px}
+  .dbar .seg button{white-space:nowrap}
+  .charts{grid-template-columns:minmax(0,1fr);gap:24px}
+  .scrub{gap:8px;padding:0 12px}
+  /* When and how it ended on one line, the call under them. */
+  .btl li>button,.btl li>div{grid-template-columns:minmax(0,1fr) auto;padding:10px 16px}
+  .btl .when{grid-area:1/1}
+  .btl .st{grid-area:1/2}
+  .btl .what,.btl .how,.btl .why{grid-column:1/-1}
+  .btl .how{white-space:pre-wrap}
+  .rline{flex-wrap:wrap;row-gap:4px}
+  .pasture .tbl th,.pasture .tbl td{padding-right:18px}
+}

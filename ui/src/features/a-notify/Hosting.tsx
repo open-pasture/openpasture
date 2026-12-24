@@ -1,4 +1,4 @@
-// In Settings > Hosting: whether this server relays texts for the keys it issued. Shown once
+// In Settings > Advanced: whether this server relays texts for the keys it issued. Shown once
 // there is a key to relay for (or relaying is already on).
 
 import { useEffect, useState } from "react";
@@ -26,7 +26,7 @@ export function RelayHosting() {
   return (
     <div className="line">
       <Check checked={h.enabled} onChange={(on) => void flip(on)}>Relay texts</Check>
-      {h.enabled && <span className="mono dim">{h.per_key_minute}/min  {h.per_key_day}/day per key</span>}
+      {h.enabled && <span className="dim">up to {h.per_key_minute} a minute and {h.per_key_day} a day for each key</span>}
       {err && <span className="mono err">{err}</span>}
     </div>
   );

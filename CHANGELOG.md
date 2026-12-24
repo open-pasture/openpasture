@@ -12,6 +12,25 @@ cut a release (see `docs/RELEASING.md`).
 
 - Security: dependency updates for RustSec advisories in lettre (SMTP alert email), cookie,
   rmcp, url, parquet, zip (file imports), serde_json and curve25519-dalek (command signing).
+- The herd panel says a herd is held only when its collars apply a boundary, and otherwise says
+  what is missing and the next step. While a move runs, the paddock list shows the herd where its
+  collars are and the next paddock as "moving here".
+- Move a herd from the paddock sheet: Move herd here, or Fence herd here, with the same checks as
+  drawing a boundary. Deleting a paddock asks first.
+- Ask now: have openpasture decide without waiting for the daily call.
+- Desktop: a move the safety gate holds shows why, and can be confirmed there.
+- Half-screen windows keep the map full width; the sidebar and herd panel slide over it, and what
+  openpasture is doing stays in view. Phones have a tab bar along the bottom.
+- Larger, clearer text and bigger buttons throughout. Ctrl+K (Cmd+K on a Mac) opens search.
+- Drawing takes your first click and says what to do next. Enter finishes a shape; Backspace takes
+  back a corner. Paddock names no longer sit under the animals.
+- Setup: each step says what to do and can go back, the farm goes where you put the pin, and a
+  refused token says so.
+- Settings is grouped, everyday things first, and every control says what it does. SQL is shown
+  only with Builder tools on (Settings > Advanced).
+- The animal page and Herd table lead with where an animal is, when it was last heard and its
+  battery; collar diagnostics are folded away.
+- The status bar stays "slow" until the server answers again.
 
 ## 0.2.2 (2026-10-01)
 

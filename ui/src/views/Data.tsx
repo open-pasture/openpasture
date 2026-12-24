@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Map as MLMap } from "maplibre-gl";
 import { api, downloadBlob, type HealthSeries, type PastureRow, type SqlResult, type Track } from "../api";
 import { scoped } from "../api/http";
 import { DATA, dataSections, guarded, interleave } from "../registry";
+import { advanced } from "../features/fleet/advanced";
 import { useStore } from "../store";
 import { useCan } from "../store/me";
 import { useRead } from "../store/reads";
@@ -13,6 +14,7 @@ import { Animals } from "../map/animals";
 import { positionsAt } from "./replay";
 import { Button, Icon, Menu, Segmented } from "../ui";
 import { useUnits, type Fmt } from "../units";
+import "./data.css";
 
 type RangeKey = "24h" | "7d" | "30d";
 const SPAN: Record<RangeKey, number> = { "24h": 86400e3, "7d": 7 * 86400e3, "30d": 30 * 86400e3 };
@@ -22,16 +24,17 @@ export function DataView() {
   const [range, setRange] = useState<RangeKey>("24h");
   // SQL and export come from the analytics crate: shown when the server says it has them.
   const sqlOk = useCapability("sql");
-  // The console is a POST, which managers and owners make.
+  // The console is a POST, which managers and owners make, and only for those who turned on
+  // Settings > Advanced > Builder tools.
   const sqlRole = useCan("manager");
+  const tools = advanced.use((v) => v);
   const { from, to } = useMemo(() => {
     const t = Date.now();
     return { from: new Date(t - SPAN[range]).toISOString(), to: new Date(t).toISOString() };
   }, [range]);
   const added = dataSections.use().map((d) => ({
     key: `section:${d.id}`, order: d.order,
-    // A section with nothing to show renders nothing, and its label goes with it (CSS).
-    node: <section className="dsec" aria-label={d.label} data-outline={d.label}><h2>{d.label}</h2><div className="dsec-body">{guarded(d.id, <d.Section herdId={herdId} from={from} to={to} />)}</div></section>,
+    node: <Block label={d.label} about={d.about}>{guarded(d.id, <d.Section herdId={herdId} from={from} to={to} />)}</Block>,
   }));
 
   return (
@@ -40,22 +43,34 @@ export function DataView() {
         <Segmented label="Range" value={range} onChange={setRange}
           options={[{ value: "24h", label: "24 h" }, { value: "7d", label: "7 d" }, { value: "30d", label: "30 d" }]} />
         {sqlOk && <Menu align="right" trigger={<span className="btn quiet sm">Export</span>}
-          items={EXPORTS.map(([table, format]) => ({ label: <span className="mono">{table}.{format}</span>, onSelect: () => download(table, format, from, to) }))} />}
+          items={EXPORTS.map(([table, format, words]) => ({ label: <>{words}<span className="mono dim dformat">{format}</span></>, onSelect: () => download(table, format, from, to) }))} />}
       </div>
-      {/* Each block marked for the desktop sidebar's outline; an empty one has no height and drops out. */}
       {interleave([
-        { key: "health", order: DATA.health, node: <div data-outline="Health"><Health herdId={herdId} from={from} to={to} /></div> },
-        { key: "replay", order: DATA.replay, node: <div data-outline="Replay"><Replay herdId={herdId} from={from} to={to} /></div> },
-        { key: "pasture", order: DATA.pasture, node: <div data-outline="Pasture"><Pasture herdId={herdId} /></div> },
-        { key: "sql", order: DATA.sql, node: sqlOk && sqlRole && <div data-outline="SQL"><Sql /></div> },
+        { key: "pasture", order: DATA.pasture, node: <Block label="Pasture"><Pasture herdId={herdId} /></Block> },
+        { key: "replay", order: DATA.replay, node: <Block label="Replay" about="Where the herd has been. Press play or drag the time."><Replay herdId={herdId} from={from} to={to} /></Block> },
+        { key: "health", order: DATA.health, node: <Block label="Collar health" about="The average over the herd's collars."><Health herdId={herdId} from={from} to={to} /></Block> },
+        { key: "sql", order: DATA.sql, node: sqlOk && sqlRole && tools && <Block label="SQL" about="Read-only queries on the farm's records."><Sql /></Block> },
       ], added)}
     </div>
   );
 }
 
-const EXPORTS: [string, "csv" | "geojson" | "parquet"][] = [
-  ["fixes", "csv"], ["fixes", "geojson"], ["fixes", "parquet"], ["tracks", "geojson"], ["cues", "csv"], ["acks", "csv"],
-  ["decisions", "csv"], ["paddocks", "geojson"], ["boundaries", "geojson"],
+// One part of the page under its label, marked for the desktop sidebar's outline. A part with
+// nothing to show renders nothing (or hides itself), and its label goes with it (CSS).
+function Block({ label, about, children }: { label: string; about?: string; children: ReactNode }) {
+  return (
+    <section className="dsec" aria-label={label} data-outline={label}>
+      <h2>{label}</h2>
+      {about && <p className="dabout">{about}</p>}
+      <div className="dsec-body">{children}</div>
+    </section>
+  );
+}
+
+const EXPORTS: [string, "csv" | "geojson" | "parquet", string][] = [
+  ["fixes", "csv", "Positions"], ["fixes", "geojson", "Positions"], ["fixes", "parquet", "Positions"], ["tracks", "geojson", "Tracks"],
+  ["cues", "csv", "Cues"], ["acks", "csv", "Boundary replies"], ["decisions", "csv", "Decisions"],
+  ["paddocks", "geojson", "Paddocks"], ["boundaries", "geojson", "Boundaries"],
 ];
 
 function download(table: string, format: "csv" | "geojson" | "parquet", from: string, to: string) {
@@ -64,11 +79,11 @@ function download(table: string, format: "csv" | "geojson" | "parquet", from: st
 
 // ---- health ----------------------------------------------------------------
 
-type Metric = { key: "fix_rate" | "acc_p50" | "battery"; label: string; fmt: (v: number, u: Fmt) => string; unit?: [number, number] };
+type Metric = { key: "fix_rate" | "acc_p50" | "battery"; label: string; about: string; fmt: (v: number, u: Fmt) => string; unit?: [number, number] };
 const METRICS: Metric[] = [
-  { key: "fix_rate", label: "fix rate", fmt: (v) => `${Math.round(v * 100)}%`, unit: [0, 1] },
-  { key: "acc_p50", label: "accuracy", fmt: (v, u) => u.len(v) },
-  { key: "battery", label: "battery", fmt: (v) => `${Math.round(v * 100)}%`, unit: [0, 1] },
+  { key: "fix_rate", label: "positions received", about: "Of the positions the collars should have sent, how many arrived", fmt: (v) => `${Math.round(v * 100)}%`, unit: [0, 1] },
+  { key: "acc_p50", label: "position accuracy", about: "How far off a typical position may be: smaller is better", fmt: (v, u) => u.len(v) },
+  { key: "battery", label: "battery", about: "Average charge", fmt: (v) => `${Math.round(v * 100)}%`, unit: [0, 1] },
 ];
 
 function Health({ herdId, from, to }: { herdId?: string; from: string; to: string }) {
@@ -105,7 +120,7 @@ function Health({ herdId, from, to }: { herdId?: string; from: string; to: strin
   return (
     <div className="charts">
       {mean.map(({ m, pts }) => (
-        <figure key={m.key}>
+        <figure key={m.key} title={m.about}>
           <figcaption><span>{m.label}</span><b>{pts.length ? m.fmt(pts[pts.length - 1].v, u) : "–"}</b></figcaption>
           <Line pts={pts} span={span} unit={m.unit} />
         </figure>
@@ -267,9 +282,9 @@ function Pasture({ herdId }: { herdId?: string }) {
   if (!rows?.length) return null;
   const now = Date.now();
   const ndvi = rows.some((r) => r.ndvi !== null);
-  // Rest: "now" where the herd is, else the time since the herd last spent a real share of a day there.
+  // Rest: "grazing now" where the herd is, else the time since the herd last spent a real share of a day there.
   const rest = (r: PastureRow) => {
-    if (r.paddock_id === herdPad) return "now";
+    if (r.paddock_id === herdPad) return "grazing now";
     if (!r.last_grazed) return "–";
     const h = (now - Date.parse(r.last_grazed)) / 3600e3;
     return h < 1 ? "<1 h" : h < 48 ? `${Math.floor(h)} h` : `${Math.floor(h / 24)} d`;
@@ -277,7 +292,7 @@ function Pasture({ herdId }: { herdId?: string }) {
   return (
     <div className="pasture">
       <table className="tbl">
-        <thead><tr><th>paddock</th><th>rest</th><th>grazed</th><th>AU·d/{u.unitLabel("area")}</th>{ndvi && <th>ndvi</th>}</tr></thead>
+        <thead><tr><th>paddock</th><th>rested</th><th>days grazed</th><th>grazing pressure</th>{ndvi && <th>greenness</th>}</tr></thead>
         <tbody>
           {rows.map((r) => (
             <tr key={r.paddock_id}>
@@ -290,6 +305,10 @@ function Pasture({ herdId }: { herdId?: string }) {
           ))}
         </tbody>
       </table>
+      <p className="dabout">
+        Over the last 90 days. Grazing pressure is animal unit days per {u.unitLabel("area") === "ac" ? "acre" : "hectare"}: one mature cow grazing one {u.unitLabel("area") === "ac" ? "acre" : "hectare"} for a day is 1.
+        {ndvi && " Greenness is the satellite's NDVI, from bare ground near 0 to thick green grass near 1."}
+      </p>
     </div>
   );
 }
