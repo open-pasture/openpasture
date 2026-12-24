@@ -88,7 +88,7 @@ datafusion = { version = "55", default-features = false, features = ["parquet", 
 parquet = { version = "59", default-features = false, features = ["arrow", "zstd", "snap"] }
 
 # Crypto
-ed25519-dalek = { version = "2", features = ["rand_core"] }
+ed25519-dalek = "3"
 rand = "0.8"
 base64 = "0.22"
 sha2 = "0.10"

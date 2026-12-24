@@ -1,0 +1,59 @@
+name: Edge image
+
+# Every commit on main that passes CI becomes ghcr.io/open-pasture/openpasture:edge
+# and :edge-<commit>, once the built image has started and reported healthy.
+# Releases (release.yml) own the version tags and :latest; nothing here moves them.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: edge
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  edge:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/open-pasture/openpasture
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: third-party-notices
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - run: test -s THIRD-PARTY-NOTICES
+      - name: Build
+        run: |
+          docker build -t "$IMAGE:edge" \
+            --label org.opencontainers.image.source="https://github.com/$GITHUB_REPOSITORY" \
+            --label org.opencontainers.image.revision="$SHA" .
+      - name: The image starts and is healthy
+        run: scripts/check-image.sh "$IMAGE:edge"
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push
+        run: |
+          docker tag "$IMAGE:edge" "$IMAGE:edge-${SHA::12}"
+          docker push "$IMAGE:edge-${SHA::12}"
+          docker push "$IMAGE:edge"

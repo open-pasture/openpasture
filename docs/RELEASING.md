@@ -48,14 +48,20 @@ offer them. 0.1.0 has no updater; people on it download the DMG once more.
 The macOS job refuses to run without the Apple and updater secrets below: it fails at its first step and
 names the missing ones. There is no unsigned fallback.
 
+## The edge image
+
+Every commit on `main` whose CI passes is built, started, checked for health and pushed as
+`ghcr.io/open-pasture/openpasture:edge` (linux/amd64) by `.github/workflows/edge.yml`. It is for
+trying what the next release will hold, and it proves the Dockerfile before a release needs it.
+Farms run `:latest` or a version. To go back to an earlier edge, use its `edge-<commit>` tag.
+
 ## Cut a release
 
-1. `main` is green in CI, including the `protocol vectors` job, which compares op-protocol's
+1. `main` is green in CI, including the `repo` job, which compares op-protocol's
    vectors with opencollar at the commit in `crates/op-protocol/OPENCOLLAR_REF` and fails when the
    pin is missing. The `vectors drift` workflow is green too: opencollar's main has no vectors
    that differ from the pinned ones. The release workflow
-   runs all of CI again on the tagged commit and builds nothing unless it passes (`windows
-   (server)` excepted while it is marked `continue-on-error`).
+   runs all of CI again on the tagged commit and builds nothing unless it passes.
 2. On a branch, set the version and name the release in the changelog:
 
    ```

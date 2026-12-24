@@ -19,15 +19,17 @@ cd ui && bun run dev                                # UI with hot reload on :517
 
 ```
 cargo fmt --all
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cd ui && bun test && bun run build
+scripts/check.py
 ```
 
-CI runs the same on Linux and macOS, builds the server on Windows, and also checks licences
-and advisories (`cargo deny check`, `bun audit`), that the version files agree
-(`scripts/set-version.py --check`), and that op-protocol's test vectors match the firmware's in
-opencollar.
+`scripts/check.py` runs the checks your changes can break, with the same commands CI uses
+(`--list` shows them, `--all` runs every one). It needs
+[cargo-nextest](https://nexte.st) to run the Rust tests in parallel and uses `cargo test`
+without it. A dependency change also needs `cargo-deny` and `cargo-about`; the protocol vectors
+need a checkout of [opencollar](https://github.com/open-pasture/opencollar) beside this one, or
+`--opencollar <path>`.
+
+A pull request passes when CI's `gate` does. `main` also runs everything on macOS and Windows.
 
 - The clippy lints allowed in `Cargo.toml` (`[workspace.lints.clippy]`) are a backlog, not a
   policy: fix one and delete its line.
