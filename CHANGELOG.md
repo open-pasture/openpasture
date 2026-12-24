@@ -10,6 +10,9 @@ cut a release (see `docs/RELEASING.md`).
 
 ## Unreleased
 
+- Grazing order per herd: `GET`/`PUT /api/herds/:id/grazing-order` stores the paddocks a herd
+  goes to next, so every phone on the farm shows the same order. It only orders the rotation;
+  fence moves still go through Approve or the herd fence.
 - Security: dependency updates for RustSec advisories in lettre (SMTP alert email), cookie,
   rmcp, url, parquet, zip (file imports), serde_json and curve25519-dalek (command signing).
 - The herd panel says a herd is held only when its collars apply a boundary, and otherwise says
