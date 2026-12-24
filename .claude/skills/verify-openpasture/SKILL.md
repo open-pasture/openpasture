@@ -41,7 +41,7 @@ Read-only. It checks that `/healthz` is 200 `ok`, the app token is accepted, the
 $V drive health              # /healthz: ok, version, the critical ingest.moves job
 $V drive collar-reports      # the herd's collars link, report fixes, show as simulated
 $V drive report-rate-limit   # one collar key: 30 reports a minute, however its header is spelled
-$V drive app-shell           # Chromium: Token prompt → sign in → herd, paddock, "Simulated collars"
+$V drive app-shell           # Chromium: Token prompt → sign in → herd, Paddocks → paddock, Herd → "Simulated collars"
 $V all                       # doctor, then all four
 ```
 

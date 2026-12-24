@@ -1,12 +1,12 @@
 # Sign in and see the farm
 
-A person opens the server's address in a browser. The app asks for a token (the server trusts no address). After the app token is pasted in, the map opens with the herd and its paddocks, each simulated collar is labelled "Simulated", and the status bar says "Simulated collars".
+A person opens the server's address in a browser. The app asks for a token (the server trusts no address). After the app token is pasted in, the map opens with the herd on a card marked "Simulated". The Paddocks button opens the list of paddocks, and on the other views the status bar says "Simulated collars".
 
 ## Sub-features
 
 - `token-prompt`: a fresh browser sees the `Token` input.
 - `sign-in`: the app token opens the farm.
-- `simulated-label`: the status bar says "Simulated collars" and the collar list labels each one "Simulated".
+- `simulated-label`: the map says "Simulated", the status bar says "Simulated collars" on every other view, and the collar list labels each one "Simulated".
 
 ## How to get to it (user POV)
 
@@ -16,8 +16,8 @@ A person opens the server's address in a browser. The app asks for a token (the 
 ## Driving it with bin/verify
 
 - **Run.** `bin/verify drive app-shell`. It needs Chromium (`/usr/bin/chromium` or `$CHROME`).
-- **What it does.** Headless Chromium at 1440×900 goes to `/`, waits for `getByLabel("Token")`, fills the app token, presses Enter, then waits for the text `Simulated herd` (sidebar), `Sim 1` (paddock) and `Simulated collars` (status bar).
-- **Proof.** `evidence/app-shell-1-token.png` (the prompt), `evidence/app-shell-2-farm.png` (the farm, signed in) and `evidence/app-shell.json` (the final URL and any page errors). All PASS lines.
+- **What it does.** Headless Chromium at 1440×900 goes to `/`, waits for `getByLabel("Token")`, fills the app token, presses Enter, then waits for the text `Simulated herd` (the herd's card) and `Simulated`. It clicks `Paddocks` and waits for `Sim 1` in the list, then clicks `Herd` and waits for `Simulated collars` (status bar).
+- **Proof.** `evidence/app-shell-1-token.png` (the prompt), `evidence/app-shell-2-farm.png` (the farm, signed in), `evidence/app-shell-3-paddocks.png` (the paddock list), `evidence/app-shell-4-herd.png` (the herd view) and `evidence/app-shell.json` (the final URL and any page errors). All PASS lines.
 
 ## Gotchas
 
