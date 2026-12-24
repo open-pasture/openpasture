@@ -130,7 +130,7 @@ impl ServerHandle {
         if !self.ctx.tasks().join(Duration::from_secs(10)).await {
             tracing::warn!("background jobs still running after 10 s; stopped");
         }
-        self.ctx.db().close().await;
+        close_db(self.ctx.db()).await;
         op_core::instance::remove_server_file(self.ctx.data_dir());
         tracing::info!("openpasture stopped");
         served
@@ -139,6 +139,23 @@ impl ServerHandle {
     /// Run until the server stops on its own (normally never).
     pub async fn wait(self) -> anyhow::Result<()> {
         self.join.await.context("server task panicked")?
+    }
+}
+
+/// Close every connection, so the last one checkpoints the WAL. `Pool::close`
+/// alone can return with some in use: in sqlx 0.8 each idle connection it
+/// closes frees a permit that connection never held, so its wait for every
+/// permit ends early. Those left close as they come back; wait for them.
+async fn close_db(db: &sqlx::SqlitePool) {
+    db.close().await;
+    let all_closed = async {
+        while db.size() > 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            db.close().await;
+        }
+    };
+    if tokio::time::timeout(Duration::from_secs(5), all_closed).await.is_err() {
+        tracing::warn!(open = db.size(), "database connections still open 5 s after shutdown");
     }
 }
 
