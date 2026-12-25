@@ -50,7 +50,7 @@ names the missing ones. There is no unsigned fallback.
 
 ## The edge image
 
-Every commit on `main` whose CI passes is built, started, checked for health and pushed as
+The newest commit on `main`, once its CI passes, is built, started, checked for health and pushed as
 `ghcr.io/open-pasture/openpasture:edge` (linux/amd64) by `.github/workflows/edge.yml`. It is for
 trying what the next release will hold, and it proves the Dockerfile before a release needs it.
 Farms run `:latest` or a version. To go back to an earlier edge, use its `edge-<commit>` tag.
