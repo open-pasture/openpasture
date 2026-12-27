@@ -49,6 +49,13 @@ ignore = [
     { id = "RUSTSEC-2026-0391", reason = "stream with_context unused; bulk API only. review by 2027-01-31" },
     { id = "RUSTSEC-2026-0398", reason = "Seekable unused; bulk API only. review by 2027-01-31" },
     { id = "RUSTSEC-2026-0403", reason = "decompress_stream unused; bulk API only. review by 2027-01-31" },
+    # zbus 5: a message with an unknown header field stops the connection. The
+    # fix is zbus 6.9, and every tauri-plugin-single-instance release asks for
+    # ^5.9. Only the Linux desktop app has it, on the user's own session bus,
+    # to raise the open window on a second launch. A program of that same user
+    # could make the second launch fail; no farm data goes over it. The server
+    # doesn't have zbus. Drop this when the plugin moves to zbus 6.9.
+    { id = "RUSTSEC-2026-0724", reason = "desktop single-instance on the user's own session bus only; no plugin release takes zbus 6.9. review by 2027-01-31" },
 ]
 
 [licenses]
