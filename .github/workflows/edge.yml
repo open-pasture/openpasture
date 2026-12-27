@@ -1,7 +1,9 @@
 name: Edge image
 
-# Every commit on main that passes CI becomes ghcr.io/open-pasture/openpasture:edge
-# and :edge-<commit>, once the built image has started and reported healthy.
+# The newest commit on main, once it passes CI, becomes
+# ghcr.io/open-pasture/openpasture:edge and :edge-<commit>, after the built image
+# has started and reported healthy. CI runs can finish out of order, so a commit
+# that main has moved past is skipped: it must not replace a newer image.
 # Releases (release.yml) own the version tags and :latest; nothing here moves them.
 
 on:
@@ -10,16 +12,41 @@ on:
     types: [completed]
     branches: [main]
 
-concurrency:
-  group: edge
-  cancel-in-progress: true
-
 permissions:
   contents: read
 
 jobs:
-  edge:
+  check:
     if: github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      # Not the run's own conclusion: gate passes when GitHub had no Mac free.
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          gate=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?per_page=100" --jq '.jobs[] | select(.name == "gate") | .conclusion')
+          main=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          build=false
+          if [ "$gate" = success ] && [ "$main" = "$SHA" ]; then build=true; fi
+          echo "gate: $gate, commit: $SHA, main: $main, build: $build" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
+  edge:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    # On this job, not the workflow: a run that is skipped must not cancel a build.
+    concurrency:
+      group: edge
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -30,15 +57,6 @@ jobs:
       IMAGE: ghcr.io/open-pasture/openpasture
       SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
-      # Not the run's own conclusion: gate passes when GitHub had no Mac free.
-      - name: CI's gate passed
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN: ${{ github.event.workflow_run.id }}
-        run: |
-          gate=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?per_page=100" --jq '.jobs[] | select(.name == "gate") | .conclusion')
-          echo "gate: $gate"
-          [ "$gate" = success ]
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
