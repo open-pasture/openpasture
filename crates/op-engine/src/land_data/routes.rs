@@ -19,6 +19,7 @@ pub fn router() -> Router<Ctx> {
         .route("/api/land-data/refresh", post(refresh_route))
         .route("/api/land-data/area", get(area_route))
         .route("/api/land-data/layers/{name}", get(layer_route))
+        .route("/api/land-data/passes", get(passes_route))
 }
 
 async fn status_route(State(ctx): State<Ctx>) -> ApiResult<Json<Value>> {
@@ -67,6 +68,12 @@ async fn describe_one(ctx: &Ctx, paddock_id: Option<&str>, geometry: Option<Valu
     v["notes"] = json!(area::NOTES);
     v["sources"] = json!(states(ctx).await?);
     Ok(v)
+}
+
+/// The satellite days `layers/ndvi?date=` can show, oldest first.
+async fn passes_route(State(ctx): State<Ctx>) -> ApiResult<Json<Value>> {
+    let days: Vec<(String, f64)> = sqlx::query_as("SELECT date, clear FROM land_scenes WHERE clear > 0 ORDER BY date").fetch_all(ctx.db()).await?;
+    Ok(Json(days.into_iter().map(|(date, clear)| json!({ "date": date, "clear": crate::calc::round(clear, 2) })).collect()))
 }
 
 /// `elevation`, `slope`, `aspect`, `wetness`, `soil`, or `ndvi` (`?date=`, the latest without it).

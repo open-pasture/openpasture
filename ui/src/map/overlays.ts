@@ -50,7 +50,8 @@ export interface Overlay {
 export const overlays = createRegistry<Overlay>("overlays");
 
 // Shown in the Layers menu only while available(); call layers.changed() when that may have changed.
-export interface LayerItem { id: string; label: string; order: number; available(): boolean; overlay: Overlay }
+// Of the layers sharing an `only`, one shows at a time.
+export interface LayerItem { id: string; label: string; order: number; only?: string; available(): boolean; overlay: Overlay }
 export const layers = createRegistry<LayerItem>("layers");
 
 // ---- positions ------------------------------------------------------------------------

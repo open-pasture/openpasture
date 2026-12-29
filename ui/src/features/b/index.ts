@@ -2,46 +2,20 @@
 // the paddock sheet's facts, measured height and weather; the Rest, NDVI, Drought and Flood
 // layers; Data > Decisions and Behaviour; behaviour on the animal page; "/" search.
 
-import { createElement, lazy, Suspense, type ComponentType } from "react";
+import { createElement } from "react";
 import { api } from "../../api";
-import { layers, overlays, type Overlay, type OverlayCtx, type OverlayHandle } from "../../map/overlays";
+import { layers, overlays, type OverlayCtx } from "../../map/overlays";
 import { animalPage, dataSections, farmSide, paddockSheet, search, settingsSections, shortcuts, topbar, views } from "../../registry";
 import { store } from "../../store";
 import { bboxOf, layerData, searchOpen, show, startB } from "../../store/b";
 import "../../styles/b.css";
 import { pageHash, pageKeys } from "../k-animals/herd";
+import { lazyOverlay, lazySection } from "../lazy";
 import { findAnimals, findPaddocks } from "./find";
 import { hasData, type LayerKind } from "./have";
 import { KnowledgeSheet, SearchBox } from "./Search";
 
 startB();
-
-// A map overlay whose drawing code loads with the map, not with the app.
-function lazyOverlay(id: string, slot: Overlay["slot"], load: () => Promise<(ctx: OverlayCtx) => OverlayHandle>): Overlay {
-  return {
-    id, slot,
-    mount(ctx) {
-      let h: OverlayHandle | undefined;
-      let gone = false;
-      void load().then((mount) => {
-        if (!gone) h = mount(ctx);
-      });
-      return {
-        update: () => h?.update?.(),
-        destroy() {
-          gone = true;
-          h?.destroy();
-        },
-      };
-    },
-  };
-}
-
-// A section that loads on first show, suspending only itself (not the view around it).
-function lazySection<P extends object>(load: () => Promise<ComponentType<P>>): ComponentType<P> {
-  const L = lazy(() => load().then((c) => ({ default: c })));
-  return (p: P) => createElement(Suspense, { fallback: null }, createElement(L as ComponentType<P>, p));
-}
 
 // ---- settings ---------------------------------------------------------------------------------
 

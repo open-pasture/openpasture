@@ -15,6 +15,11 @@ cut a release (see `docs/RELEASING.md`).
   daily decision reads each paddock's slope, soils, low ground and greenness, and now the water,
   shade and other features drawn on the map. Agents ask about any shape with `describe_land`.
   Settings > Farm shows where it stands. `OPENPASTURE_LAND_DATA=off` turns it off.
+- See the farm in 3D: the 3D button on the map lays the satellite photo over the farm's own
+  heights, true to scale, to turn and tilt (right-drag, or two fingers). Drawing goes back to the
+  flat map meanwhile. Layers adds slope, low ground, soil and greenness on any clear satellite day
+  of the last three years, with a key and the value under the pointer. The paddock sheet shows the
+  same land data the agent reads.
 - Security: dependency updates for RustSec advisories in lettre (SMTP alert email), cookie,
   rmcp, url, parquet, zip (file imports), serde_json and curve25519-dalek (command signing).
 - The herd panel says a herd is held only when its collars apply a boundary, and otherwise says

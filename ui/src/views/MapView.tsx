@@ -21,6 +21,8 @@ import { interleave, PADDOCK_SHEET, paddockSheet, sectionNodes, useSections, vie
 import { Button, Input, Menu, Sheet } from "../ui";
 import { useUnits } from "../units";
 import { attempt, typing, useKey, useNow } from "../util";
+import { LandKeyCard } from "../features/land/Key";
+import { View3D } from "../features/land/View3D";
 import { MoveHere } from "../features/b/MoveHere";
 import { PaddockCopy } from "../features/c/PaddockSections";
 import { pageHash, pageKeys } from "../features/k-animals/herd";
@@ -428,7 +430,11 @@ export function MapView() {
 
   const layersMenu = map && host.current && (
     <LayersMenu host={host.current} herdId={herdId} top={!phone}
-      note={simWord && <p className="mapsim mono" title="Collars run by the simulator, not on animals">{simWord}</p>} />
+      note={<>
+        <View3D map={map} flat={mode.k !== "idle"} openSheet={host.current.openSheet} />
+        {simWord && <p className="mapsim mono" title="Collars run by the simulator, not on animals">{simWord}</p>}
+        <LandKeyCard />
+      </>} />
   );
 
   return (

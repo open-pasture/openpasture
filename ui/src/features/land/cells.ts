@@ -1,0 +1,94 @@
+// How each land layer is coloured, cell by cell, and what its key and the cell under the pointer say.
+
+import type { LandLayer, SoilUnit } from "../../api/land";
+
+export type LandKind = "slope" | "low" | "soil" | "green";
+export const LAYER_OF = { slope: "slope", low: "wetness", soil: "soil", green: "ndvi" } as const;
+
+export interface Step { color: string; opacity: number; label: string }
+type Rule = { steps: Step[]; step(v: number): number | undefined; say(v: number): string };
+
+// The step of the highest bound at or under v.
+const at = (bounds: number[], v: number) => {
+  const i = bounds.findLastIndex((b) => v >= b);
+  return i < 0 ? undefined : i;
+};
+
+const SLOPE = [3, 8, 15, 25];
+// In twentieths: dormant grass spans only two or three tenths.
+const GREEN = [-1, ...Array.from({ length: 13 }, (_, i) => (i + 4) / 20)];
+// Dormant straw to dense green, darker as it thickens.
+const GREENS = ["#E2CD9C", "#D3C27A", "#B9BA5C", "#93AC48", "#6A9A38", "#45842A", "#22691F"];
+
+// Evenly along GREENS, t from 0 to 1.
+function greenAt(t: number): string {
+  const x = t * (GREENS.length - 1), i = Math.min(Math.floor(x), GREENS.length - 2);
+  const part = (hex: string, k: number) => parseInt(hex.slice(k, k + 2), 16);
+  return "#" + [1, 3, 5].map((k) => Math.round(part(GREENS[i], k) + (part(GREENS[i + 1], k) - part(GREENS[i], k)) * (x - i)).toString(16).padStart(2, "0")).join("");
+}
+
+// In fixed order, told apart by every kind of colour vision next to each other; the ninth soil on is grey.
+const SOILS = ["#338CED", "#E76624", "#00A888", "#D28E05", "#E24D8B", "#0AAC23", "#9887EF", "#EB6263"];
+const OTHER = "#8A8980";
+
+// "Florence-Labette complex" of "Florence-Labette complex, 2 to 12 percent slopes".
+export const soilName = (name: string) => name.split(",")[0];
+export const soilText = (u: SoilUnit) => [u.name, u.drainage?.toLowerCase()].filter(Boolean).join(", ");
+
+export function rule(kind: LandKind, l: LandLayer): Rule {
+  switch (kind) {
+    case "slope": return {
+      steps: SLOPE.map((from, i) => ({ color: "#FF8A3D", opacity: [0.25, 0.45, 0.65, 0.88][i], label: SLOPE[i + 1] ? `${from} to ${SLOPE[i + 1]}%` : `${from}% and steeper` })),
+      step: (v) => at(SLOPE, v),
+      say: (v) => `${Math.round(v)}% slope`,
+    };
+    case "low": {
+      // The wettest tenth of the farm by lie of the land, and the wettest fiftieth.
+      const from = l.meta.wet_from ?? Infinity;
+      const v = l.values.filter((x) => x !== null).sort((a, b) => a - b);
+      const most = Math.max(v[Math.floor(v.length * 0.98)] ?? Infinity, from);
+      return {
+        steps: [{ color: "#338CED", opacity: 0.45, label: "Water gathers" }, { color: "#338CED", opacity: 0.85, label: "Gathers most" }],
+        step: (x) => at([from, most], x),
+        say: (x) => (x >= most ? "Water gathers most here" : x >= from ? "Water gathers here" : "Water runs off here"),
+      };
+    }
+    case "soil": {
+      const units = l.meta.units ?? [];
+      const cells = new Map<number, number>();
+      for (const v of l.values) if (v !== null) cells.set(v, (cells.get(v) ?? 0) + 1);
+      const order = [...cells.keys()].sort((a, b) => cells.get(b)! - cells.get(a)! || a - b);
+      const names = order.map((u) => units[u]?.name ?? "Unnamed soil");
+      const short = names.map(soilName);
+      // Two of one soil on different slopes keep their slopes.
+      const label = (i: number) => (short.indexOf(short[i]) === short.lastIndexOf(short[i]) ? short[i] : names[i]);
+      const steps = order.slice(0, SOILS.length).map((_, i) => ({ color: SOILS[i], opacity: 0.6, label: label(i) }));
+      if (order.length > SOILS.length) steps.push({ color: OTHER, opacity: 0.6, label: "Other soils" });
+      const slot = new Map(order.map((u, i) => [u, Math.min(i, SOILS.length)]));
+      return { steps, step: (v) => slot.get(v), say: (v) => (units[v] ? soilText(units[v]) : "Unnamed soil") };
+    }
+    case "green": return {
+      steps: GREEN.map((from, i) => ({ color: greenAt(i / (GREEN.length - 1)), opacity: 0.85, label: from > 0 ? from.toFixed(2) : "0" })),
+      step: (v) => at(GREEN, v),
+      say: (v) => `Greenness ${v.toFixed(2)}`,
+    };
+  }
+}
+
+// The layer as an image, one pixel a cell; unknown cells and those under the first step stay clear.
+export function paint(l: LandLayer, r: Rule): Uint8ClampedArray<ArrayBuffer> {
+  const px = new Uint8ClampedArray(l.nx * l.ny * 4);
+  const rgba = r.steps.map((s) => [...[1, 3, 5].map((i) => parseInt(s.color.slice(i, i + 2), 16)), Math.round(s.opacity * 255)]);
+  l.values.forEach((v, i) => {
+    const s = v === null ? undefined : r.step(v);
+    if (s !== undefined) px.set(rgba[s], i * 4);
+  });
+  return px;
+}
+
+// The cell under a point: its value, null when unknown, undefined off the grid.
+export function valueAt(l: LandLayer, lon: number, lat: number): number | null | undefined {
+  const [w, s, e, n] = l.bbox;
+  const x = Math.floor(((lon - w) / (e - w)) * l.nx), y = Math.floor(((n - lat) / (n - s)) * l.ny);
+  return x < 0 || y < 0 || x >= l.nx || y >= l.ny ? undefined : l.values[y * l.nx + x];
+}
