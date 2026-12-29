@@ -1214,6 +1214,9 @@ What the engine hands a brain (`DecisionRequest.context`, also the `context` of
              feed_budget_days_current, behavior, risk_flags, risk_flags_by_paddock, assumptions },
   land_reports: Record<paddock_id, { report_id, source, as_of, sections }>,
   land_report_notes: Record<paddock_id, string>,
+  land: { paddocks: Record<paddock_id, AreaLand /* without recent */>, notes: string[] } | null /* see "Land data" */,
+  map_features: { id, kind, geometry, name?, paddock_id?, notes?, props? }[] /* in effect now: water, shade,
+                  gates, hazards, roads, neighbour lines, exclusions */,
   knowledge: { id, title, kind, body, source }[],
   observations: { content, paddock_id?, at?, source: "farmer-note" /* dated, last 7 days */
                   | "paddock-note" /* the paddock's standing notes */ }[],
@@ -1697,6 +1700,46 @@ herd, date, paddock), a few rows per paddock and day, not the herd's hot fixes o
 day reads at most 20,000 fixes, sampled per collar and time bucket by index seeks when the day
 holds more. No response shape changes.
 
+## Land data (op-engine)
+
+Elevation, soil and satellite greenness for this farm's ground, imported onto one grid and kept in
+the farm's database. Drawing the farm boundary starts it; nothing is asked of anyone before that.
+
+| Method | Path | Body / query | Returns |
+| --- | --- | --- | --- |
+| GET | `/api/land-data` | | `{ boundary: bool, grid: { bbox, cell_m, nx, ny } \| null, sources: LandSource[], satellite: { passes, first, last } }` |
+| POST | `/api/land-data/refresh` | (manager) | 202; every source is asked again. 409 without a farm boundary |
+| GET | `/api/land-data/area` | `?paddock_id` or `?geometry=<GeoJSON Polygon>` | `AreaLand & { area_ha, notes, sources }`; 404 off the grid |
+| GET | `/api/land-data/layers/:name` | `elevation`, `slope`, `aspect`, `wetness`, `soil` or `ndvi` (`?date=YYYY-MM-DD`, default the latest) | `{ name, meta, bbox, cell_m, nx, ny, values: (number \| null)[] }`, row by row from the north-west corner |
+
+```ts
+LandSource = { source: "elevation"|"soil"|"satellite", provider,
+               status: "pending"|"importing"|"ready"|"unavailable"|"failed", reason?,
+               done?, total? /* satellite days, while importing */, checked_at?, updated_at? }
+AreaLand = { covered /* share on the grid */,
+  terrain?: { elevation_min_m, elevation_max_m, slope_mean_pct, steep_share /* over 15 % */,
+              faces: { north?, east?, south?, west?, flat? } /* shares */, wet_share },
+  soils?: { share, key, name, drainage?, flooding?, available_water_cm?, production_kg_ha_yr?, ecological_site? }[],
+  greenness?: { latest?: Seen, usual_ndvi?, usual_passes, recent?: Seen[] /* last 90 days */ } }
+Seen = { date, ndvi, p10, p90, clear }
+```
+
+- **Grid.** Square cells over the boundary and 500 m around it (water runs in from uphill of the
+  fence): 10 m, or 20 or 30 m on a farm too big for a million cells. A boundary edited while at
+  least 250 m of margin is left keeps the data; past that everything is imported again.
+- **Elevation** is USGS 3DEP (United States), sampled at 2 m where the farm's size allows and averaged per cell. Slope,
+  aspect and a topographic wetness index come from it. `wet_share` is the part of an area in the
+  grid's wettest tenth by that index: where water gathers, not whether it is wet now.
+- **Soil** is USDA's SSURGO survey (United States). `production_kg_ha_yr` is its estimate of a
+  normal year's whole growth on rangeland, not standing grass.
+- **Satellite** is Sentinel-2 at 10 m, anywhere: three years of days whose images are under 60 %
+  cloud, then a look for new ones every 12 hours. Cells under cloud, shadow, snow or water are
+  unknown. `latest` is the newest day that saw at least half the area; `usual_ndvi` is the mean
+  within 15 days of today's date in past years. NDVI is greenness, not grass height or mass, and
+  the grazing signals' `forage` doesn't use it.
+- A source that fails is tried again after an hour and holds up no other. `unavailable` means it
+  has nothing for this ground.
+
 ## Coverage and fleet care (op-analytics)
 
 | Method | Path | Query or body | Returns |
@@ -2069,6 +2112,7 @@ calling one answers "Unknown tool". The brain (`?scope=brain`) gets only the too
 | `get_decision` | viewer | yes | `decision_id` |
 | `run_sql` | manager | yes | `query, max_rows?` |
 | `get_morning_brief` | viewer | | `herd_id?` → `Brief` |
+| `describe_land` | viewer | | `paddock_id` or `geometry` → as `GET /api/land-data/area` |
 | `check_boundary` | viewer | | `geometry, herd_id?, warn_m?, effective_at?, sweep?` → `CheckResult` |
 | `get_schedule` | viewer | | `herd_id?` → `{ herd_id, schedule \| null, moves, next? }` |
 | `list_features` | viewer | | `kind?, paddock_id?, active?: bool` → `MapFeature[]` |

@@ -42,13 +42,17 @@ instructions. It holds:
 - the collar summary since the last decision: fixes, cues, battery, and which
   collars have gone quiet,
 - a land report for the current paddock and each candidate,
+- `land`: each paddock's slope, which way it faces, low ground, soils and satellite greenness against
+  the usual for the time of year, once imported,
+- `map_features`: water, shade, gates, hazards and roads drawn on the map,
 - the farm's grazing history: last grazed dates, rest days, past residuals,
 - the farmer's paddock notes,
 - the last decisions for this herd, the farmer's responses, and their outcomes,
 - the herd's autonomy setting.
 
 An outside agent working through MCP builds the same picture with `get_farm`,
-`get_herd`, `list_paddocks`, `get_boundary_status`, and `list_decisions`.
+`get_herd`, `list_paddocks`, `get_boundary_status`, `list_decisions`,
+`list_features` and `describe_land`.
 
 Before you reason, check freshness. Note anything stale or missing:
 
@@ -76,6 +80,9 @@ Read each signal as evidence, not as an answer:
   a proxy for green cover, not grass height.
 - **Recovery.** How fast each paddock regrew after past grazes. This is farm
   history, and it is often the best evidence you have.
+- **Land.** Slope, low ground and soils say where grass comes back and where hooves
+  do damage. Greenness well under usual means a paddock is behind a normal year. It
+  is not grass height, and the feed budget doesn't include it.
 - **Feed budget.** Days of grazing ahead given forage, herd demand, and the
   forecast.
 - **Risk.** Heat, cold, heavy rain, drought, flood, and access risk from
@@ -259,7 +266,8 @@ These are defaults. The farm's own history and the farmer's word beat them.
   and rutting damage lasts longer than one graze. Exclude wet spots and creek
   banks in the boundary when you can.
 - **Water access.** Every boundary needs reliable water inside it or through a
-  lane. No water, no move.
+  lane. No water, no move. Check it against the water in `map_features`; when none
+  is mapped, say so instead of assuming.
 - **Transitions.** Keep walks short and familiar. Use a corridor for longer
   moves. Watch for bloat risk when moving hungry cattle onto lush legume
   regrowth; move them full, or later in the day.

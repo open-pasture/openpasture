@@ -158,6 +158,19 @@ for a trial without hardware, on a throwaway farm of its own (port 7991, a tempo
 Never point it at this farm: it refuses port 7878 and any data dir with real collars, and the
 app marks simulated collars "Simulated" (`simulation/README.md`).
 
+## Land data
+
+Once the farm boundary is drawn, the server fetches elevation from USGS, soil from USDA and
+satellite images from Microsoft Planetary Computer, and keeps them in its own database. Each of
+them learns the rectangle of ground around the farm, and nothing about the herd or who farms it.
+To never ask them, start the server with:
+
+```
+OPENPASTURE_LAND_DATA=off
+```
+
+What was imported before stays and is still used.
+
 ## Health and logs
 
 `GET /healthz` needs no sign-in and says nothing private, so a load balancer, Docker or an uptime
