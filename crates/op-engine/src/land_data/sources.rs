@@ -6,10 +6,12 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use anyhow::{Context as _, bail, ensure};
+use chrono::NaiveDate;
 use op_geo::LonLat;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::grass::model::Day;
 use super::grid::Grid;
 
 /// Where each service is. Tests point these at a server of their own.
@@ -23,6 +25,9 @@ pub struct Services {
     pub passes: String,
     /// Crops of one pass on a bbox (`{bbox}/{nx}x{ny}.npy`).
     pub crop: String,
+    /// Open-Meteo's past days (`archive`) and its forecast.
+    pub weather_past: String,
+    pub weather_ahead: String,
     /// Wait before the first retry; three times that before the second.
     pub retry: Duration,
 }
@@ -34,6 +39,8 @@ impl Default for Services {
             soil: "https://sdmdataaccess.sc.egov.usda.gov/Tabular/post.rest".into(),
             passes: "https://planetarycomputer.microsoft.com/api/stac/v1/search".into(),
             crop: "https://planetarycomputer.microsoft.com/api/data/v1/item/bbox".into(),
+            weather_past: "https://archive-api.open-meteo.com/v1/archive".into(),
+            weather_ahead: "https://api.open-meteo.com/v1/forecast".into(),
             retry: Duration::from_secs(3),
         }
     }
@@ -318,6 +325,52 @@ fn wkt_rings(wkt: &str) -> Vec<Vec<LonLat>> {
         .collect()
 }
 
+// ---- weather: Open-Meteo --------------------------------------------------
+
+/// Days the forecast service gives back as well: they fill in what the past
+/// service, some days behind, doesn't have yet.
+pub const BACK_DAYS: i64 = 10;
+
+/// The daily weather over the farm from `from` to a week past `today`. The
+/// farm's middle is sent to a hundredth of a degree: the weather is no finer.
+pub async fn weather(s: &Services, g: &Grid, from: NaiveDate, today: NaiveDate) -> anyhow::Result<Vec<Day>> {
+    let [w, so, e, n] = g.bbox();
+    let ask = |url: &str, more: [(&'static str, String); 2]| -> anyhow::Result<_> {
+        Ok(client()?.get(url).query(&[("latitude", format!("{:.2}", (so + n) / 2.0)), ("longitude", format!("{:.2}", (w + e) / 2.0))]).query(&more).query(&[
+            ("daily", "temperature_2m_min,temperature_2m_max,precipitation_sum,shortwave_radiation_sum,et0_fao_evapotranspiration"),
+            ("timezone", "UTC"),
+        ]))
+    };
+    let mut days = BTreeMap::new();
+    if from < today - chrono::Duration::days(BACK_DAYS) {
+        let to = today - chrono::Duration::days(1);
+        let req = ask(&s.weather_past, [("start_date", from.to_string()), ("end_date", to.to_string())])?;
+        days.extend(weather_days(&fetch(s, req).await?)?);
+    }
+    let ahead = super::grass::model::WEEK + 1;
+    let req = ask(&s.weather_ahead, [("past_days", BACK_DAYS.to_string()), ("forecast_days", ahead.to_string())])?;
+    days.extend(weather_days(&fetch(s, req).await?)?);
+    ensure!(!days.is_empty(), "the weather service had no days");
+    Ok(days.into_values().collect())
+}
+
+/// The days that are whole: one the service hasn't finished has nulls.
+fn weather_days(body: &[u8]) -> anyhow::Result<BTreeMap<NaiveDate, Day>> {
+    let v: Value = serde_json::from_slice(body).context("reading the weather")?;
+    let d = &v["daily"];
+    let mut out = BTreeMap::new();
+    for (i, date) in d["time"].as_array().context("the weather has no days")?.iter().enumerate() {
+        let date: NaiveDate = date.as_str().unwrap_or_default().parse().context("the weather has an odd date")?;
+        let num = |k: &str| d[k][i].as_f64();
+        let all =
+            (num("temperature_2m_min"), num("temperature_2m_max"), num("precipitation_sum"), num("shortwave_radiation_sum"), num("et0_fao_evapotranspiration"));
+        if let (Some(temp_min_c), Some(temp_max_c), Some(rain_mm), Some(sun_mj_m2), Some(et0_mm)) = all {
+            out.insert(date, Day { date, temp_min_c, temp_max_c, rain_mm, sun_mj_m2, et0_mm });
+        }
+    }
+    Ok(out)
+}
+
 // ---- satellite: Sentinel-2 ------------------------------------------------
 
 /// Passes cloudier than this over the whole image aren't fetched.
@@ -334,7 +387,7 @@ pub struct Pass {
 }
 
 /// Images between two UTC days, newest first.
-pub async fn passes(s: &Services, g: &Grid, from: chrono::NaiveDate, to: chrono::NaiveDate) -> anyhow::Result<Vec<Pass>> {
+pub async fn passes(s: &Services, g: &Grid, from: NaiveDate, to: NaiveDate) -> anyhow::Result<Vec<Pass>> {
     const PAGE: usize = 1000;
     let req = client()?.post(&s.passes).json(&json!({
         "collections": ["sentinel-2-l2a"],

@@ -11,7 +11,7 @@ use op_core::tools::{ToolCall, ToolSpec};
 use op_core::{ApiError, ApiResult, Ctx, Polygon, Role, time};
 use serde_json::{Value, json};
 
-use super::{area, boundary, describe, layer, load_grid, refresh, scene, states};
+use super::{area, boundary, describe, grass, layer, load_grid, refresh, scene, states};
 
 pub fn router() -> Router<Ctx> {
     Router::new()
@@ -20,6 +20,7 @@ pub fn router() -> Router<Ctx> {
         .route("/api/land-data/area", get(area_route))
         .route("/api/land-data/layers/{name}", get(layer_route))
         .route("/api/land-data/passes", get(passes_route))
+        .route("/api/land-data/grass", get(grass_route))
 }
 
 async fn status_route(State(ctx): State<Ctx>) -> ApiResult<Json<Value>> {
@@ -30,6 +31,7 @@ async fn status_route(State(ctx): State<Ctx>) -> ApiResult<Json<Value>> {
         "boundary": boundary(&ctx).await?.is_some(),
         "grid": grid.map(|g| json!({ "bbox": g.bbox(), "cell_m": g.cell_m, "nx": g.nx, "ny": g.ny })),
         "sources": states(&ctx).await?,
+        "grass": grass::about(&ctx).await?.map(|a| a["date"].clone()),
         "satellite": { "passes": passes, "first": first, "last": last },
     })))
 }
@@ -67,7 +69,17 @@ async fn describe_one(ctx: &Ctx, paddock_id: Option<&str>, geometry: Option<Valu
     v["area_ha"] = json!(area_ha);
     v["notes"] = json!(area::NOTES);
     v["sources"] = json!(states(ctx).await?);
+    if let Some(about) = grass::about(ctx).await? {
+        v["grass_model"] = about;
+    }
     Ok(v)
+}
+
+/// The days `layers/grass?date=` can show, oldest first, and how the model does.
+async fn grass_route(State(ctx): State<Ctx>) -> ApiResult<Json<Value>> {
+    let mut v = grass::about(&ctx).await?.ok_or_else(|| ApiError::not_found("No grass estimate yet. It needs the farm boundary and the weather."))?;
+    v["days"] = json!(grass::frame_dates(&ctx).await?);
+    Ok(Json(v))
 }
 
 /// The satellite days `layers/ndvi?date=` can show, oldest first.
@@ -76,10 +88,10 @@ async fn passes_route(State(ctx): State<Ctx>) -> ApiResult<Json<Value>> {
     Ok(Json(days.into_iter().map(|(date, clear)| json!({ "date": date, "clear": crate::calc::round(clear, 2) })).collect()))
 }
 
-/// `elevation`, `slope`, `aspect`, `wetness`, `soil`, or `ndvi` (`?date=`, the latest without it).
+/// `elevation`, `slope`, `aspect`, `wetness`, `soil`, `ndvi` (`?date=`, the latest without it) or `grass` (`?date=`, today without it).
 async fn layer_route(State(ctx): State<Ctx>, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
-    if !["elevation", "slope", "aspect", "wetness", "soil", "ndvi"].contains(&name.as_str()) {
-        return Err(ApiError::not_found("No such layer. Use elevation, slope, aspect, wetness, soil or ndvi."));
+    if !["elevation", "slope", "aspect", "wetness", "soil", "ndvi", "grass"].contains(&name.as_str()) {
+        return Err(ApiError::not_found("No such layer. Use elevation, slope, aspect, wetness, soil, ndvi or grass."));
     }
     let missing = || ApiError::not_found(format!("No {name} imported yet."));
     let g = load_grid(&ctx).await?.ok_or_else(missing)?;
@@ -92,6 +104,11 @@ async fn layer_route(State(ctx): State<Ctx>, Path(name): Path<String>, Query(q):
                 .ok_or_else(missing)?,
         };
         (scene(&ctx, &g, &date).await?.ok_or_else(|| ApiError::not_found(format!("No clear satellite pass on {date}.")))?, json!({ "date": date }))
+    } else if let (true, Some(date)) = (name == "grass", q.get("date")) {
+        (grass::frame(&ctx, &g, date).await?.ok_or_else(|| ApiError::not_found(format!("No grass estimate for {date}.")))?, json!({ "date": date }))
+    } else if name == "grass" {
+        let (v, _) = layer(&ctx, &g, &name).await?.ok_or_else(missing)?;
+        (v, grass::about(&ctx).await?.unwrap_or_default())
     } else {
         layer(&ctx, &g, &name).await?.ok_or_else(missing)?
     };
@@ -103,7 +120,7 @@ async fn layer_route(State(ctx): State<Ctx>, Path(name): Path<String>, Query(q):
 pub fn tool() -> ToolSpec {
     ToolSpec {
         name: "describe_land",
-        description: "What the farm's imported land data says about a paddock or any shape on the farm, such as a strip you are thinking of: elevation, slope, which way it faces, low ground that gathers water, soils with drainage and yearly growth, and satellite greenness (latest, the last 90 days, and usual for the time of year). Compare candidate shapes by calling it for each. Greenness is not grass height.",
+        description: "What the farm's imported land data says about a paddock or any shape on the farm, such as a strip you are thinking of: elevation, slope, which way it faces, low ground that gathers water, soils with drainage and yearly growth, satellite greenness (latest, the last 90 days, and usual for the time of year), and the standing grass a model estimates: kg/ha now, over the residual, growing, eaten this week, and day by day from 90 days ago to a week ahead. Compare candidate shapes by calling it for each. Greenness is not grass height, and a measured height beats the model.",
         input_schema: json!({
             "type": "object",
             "properties": {

@@ -1702,26 +1702,33 @@ holds more. No response shape changes.
 
 ## Land data (op-engine)
 
-Elevation, soil and satellite greenness for this farm's ground, imported onto one grid and kept in
-the farm's database. Drawing the farm boundary starts it; nothing is asked of anyone before that.
+Elevation, soil, weather and satellite greenness for this farm's ground, imported onto one grid and
+kept in the farm's database, and the standing grass modelled from them. Drawing the farm boundary starts it; nothing is asked of anyone before that.
 
 | Method | Path | Body / query | Returns |
 | --- | --- | --- | --- |
-| GET | `/api/land-data` | | `{ boundary: bool, grid: { bbox, cell_m, nx, ny } \| null, sources: LandSource[], satellite: { passes, first, last } }` |
+| GET | `/api/land-data` | | `{ boundary: bool, grid: { bbox, cell_m, nx, ny } \| null, sources: LandSource[], grass: date \| null /* modelled to */, satellite: { passes, first, last } }` |
 | POST | `/api/land-data/refresh` | (manager) | 202; every source is asked again. 409 without a farm boundary |
-| GET | `/api/land-data/area` | `?paddock_id` or `?geometry=<GeoJSON Polygon>` | `AreaLand & { area_ha, notes, sources }`; 404 off the grid |
-| GET | `/api/land-data/layers/:name` | `elevation`, `slope`, `aspect`, `wetness`, `soil` or `ndvi` (`?date=YYYY-MM-DD`, default the latest) | `{ name, meta, bbox, cell_m, nx, ny, values: (number \| null)[] }`, row by row from the north-west corner |
+| GET | `/api/land-data/area` | `?paddock_id` or `?geometry=<GeoJSON Polygon>` | `AreaLand & { area_ha, notes, sources, grass_model? }`; 404 off the grid |
+| GET | `/api/land-data/layers/:name` | `elevation`, `slope`, `aspect`, `wetness`, `soil`, `ndvi` (`?date=YYYY-MM-DD`, default the latest) or `grass` (kg/ha; `?date=`, default today) | `{ name, meta, bbox, cell_m, nx, ny, values: (number \| null)[] }`, row by row from the north-west corner |
 | GET | `/api/land-data/passes` | | `{ date, clear /* share of the grid seen */ }[]`, the satellite days `ndvi` can show, oldest first |
+| GET | `/api/land-data/grass` | | `GrassModel & { days: date[] }`, the days `grass` can show, oldest first: 90 back to 7 ahead (every second or third on a very big farm). 404 before there is an estimate |
 
 ```ts
-LandSource = { source: "elevation"|"soil"|"satellite", provider,
+LandSource = { source: "elevation"|"soil"|"weather"|"satellite", provider,
                status: "pending"|"importing"|"ready"|"unavailable"|"failed", reason?,
                done?, total? /* satellite days, while importing */, checked_at?, updated_at? }
 AreaLand = { covered /* share on the grid */,
   terrain?: { elevation_min_m, elevation_max_m, slope_mean_pct, steep_share /* over 15 % */,
               faces: { north?, east?, south?, west?, flat? } /* shares */, wet_share },
   soils?: { share, key, name, drainage?, flooding?, available_water_cm?, production_kg_ha_yr?, ecological_site? }[],
-  greenness?: { latest?: Seen, usual_ndvi?, usual_passes, recent?: Seen[] /* last 90 days */ } }
+  greenness?: { latest?: Seen, usual_ndvi?, usual_passes, recent?: Seen[] /* last 90 days */ },
+  grass?: { date, standing_kg_ha, p10, p90, above_residual_kg_ha /* over 3 in */, green_share,
+            growth_kg_ha_day /* mean of the last week */, eaten_kg_ha_week, soil_water_share,
+            held_by?: "cold"|"heat"|"dry soil", in_a_week_kg_ha? /* forecast weather, left ungrazed */,
+            days?: [date, kg_ha][] /* area route and describe_land only */ } }
+GrassModel = { date, weather_holds?: "cold"|"heat", last_pass?: date,
+  check: { passes, green_seen_kg_ha, off_kg_ha, bias_kg_ha, unchanged_off_kg_ha } }
 Seen = { date, ndvi, p10, p90, clear }
 ```
 
@@ -1738,6 +1745,21 @@ Seen = { date, ndvi, p10, p90, clear }
   unknown. `latest` is the newest day that saw at least half the area; `usual_ndvi` is the mean
   within 15 days of today's date in past years. NDVI is greenness, not grass height or mass, and
   the grazing signals' `forage` doesn't use it.
+- **Weather** is Open-Meteo, daily: three years back and a week ahead, asked again every 6 hours for
+  the farm's middle to a hundredth of a degree.
+- **Grass** is an estimate, not a measurement: standing dry matter, green and dead, per cell inside the
+  boundary and the paddocks, for UTC days. Growth is light caught by green leaf, held back by cold,
+  heat and dry soil, scaled so an average ungrazed year grows what USDA says the soil does. Each
+  herd's day of eating (11.8 kg an animal unit, less logged feed) comes off the cells its collars were
+  in, else evenly off the paddock imported positions or the farm record have it in. Each clear pass
+  moves green toward what it saw, and a measured height sets what stands. How the grass wakes and dies
+  back is fitted weekly to the farm's own passes once there are 30.
+  It is made whole from the records each hour, and when a source, pass or height arrives.
+  `check` compares, over the past year, the green modelled for the day of each pass with what the pass
+  then showed: `off_kg_ha` is the mean miss of a cell, `unchanged_off_kg_ha` the miss had nothing
+  changed since the pass before. Standing dead grass is seen by no pass, so it is the least certain part.
+  The decision context has it per paddock in `land.paddocks[id].grass` and `land.grass_model`; the
+  grazing signals' `forage`, feed budgets and strip sizes don't use it.
 - A source that fails is tried again after an hour and holds up no other. `unavailable` means it
   has nothing for this ground.
 

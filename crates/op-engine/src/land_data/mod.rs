@@ -1,4 +1,4 @@
-//! Land data: elevation, soil and satellite greenness for this farm's ground,
+//! Land data: elevation, soil, weather and satellite greenness for this farm's ground,
 //! imported onto one grid ([`grid::Grid`]) and kept here, so agents and the app
 //! read the farm's own copy and never wait on an outside service.
 //!
@@ -8,6 +8,7 @@
 //! the same case: something is missing, so it is fetched.
 
 mod area;
+pub mod grass;
 pub mod grid;
 mod routes;
 pub mod sources;
@@ -38,7 +39,9 @@ const SETTLE_S: i64 = 5;
 const RETRY_MIN: i64 = 60;
 /// How often to look for new satellite passes.
 const PASSES_EVERY_H: i64 = 12;
-/// Satellite history kept, years.
+/// How often to ask for the weather again.
+const WEATHER_EVERY_H: i64 = 6;
+/// Satellite and weather history kept, years.
 pub const HISTORY_YEARS: i32 = 3;
 /// Satellite days fetched at once.
 const AT_ONCE: usize = 3;
@@ -48,19 +51,21 @@ const AT_ONCE: usize = 3;
 pub enum Source {
     Elevation,
     Soil,
+    Weather,
     Satellite,
 }
 
 impl DbEnum for Source {}
 
 impl Source {
-    pub const ALL: [Source; 3] = [Source::Elevation, Source::Soil, Source::Satellite];
+    pub const ALL: [Source; 4] = [Source::Elevation, Source::Soil, Source::Weather, Source::Satellite];
 
     /// Who to credit, and where it came from.
     pub fn provider(self) -> &'static str {
         match self {
             Source::Elevation => "USGS 3D Elevation Program",
             Source::Soil => "USDA NRCS soil survey (SSURGO)",
+            Source::Weather => "Open-Meteo",
             Source::Satellite => "Copernicus Sentinel-2, through Microsoft Planetary Computer",
         }
     }
@@ -104,7 +109,11 @@ impl SourceState {
             // Importing: the server stopped part way (only one task imports).
             Status::Pending | Status::Importing => true,
             Status::Failed => older(chrono::Duration::minutes(RETRY_MIN)),
-            Status::Ready => self.source == Source::Satellite && older(chrono::Duration::hours(PASSES_EVERY_H)),
+            Status::Ready => match self.source {
+                Source::Satellite => older(chrono::Duration::hours(PASSES_EVERY_H)),
+                Source::Weather => older(chrono::Duration::hours(WEATHER_EVERY_H)),
+                Source::Elevation | Source::Soil => false,
+            },
             Status::Unavailable => false,
         }
     }
@@ -188,7 +197,7 @@ pub async fn load_grid(ctx: &Ctx) -> anyhow::Result<Option<Grid>> {
 /// Start over on `grid`: values on the old one say nothing about its cells.
 async fn replace_grid(ctx: &Ctx, grid: Option<&Grid>) -> anyhow::Result<()> {
     let mut tx = op_core::store::begin_immediate(ctx.db()).await?;
-    for table in ["land_grid", "land_sources", "land_layers", "land_scenes"] {
+    for table in ["land_grid", "land_sources", "land_layers", "land_scenes", "land_weather", "land_grass"] {
         sqlx::query(&format!("DELETE FROM {table}")).execute(&mut *tx).await?;
     }
     if let Some(g) = grid {
@@ -258,13 +267,14 @@ pub async fn reconcile(ctx: &Ctx, services: &Services, now: DateTime<Utc>) -> an
     };
     for state in states(ctx).await?.into_iter().filter(|s| s.due(now)) {
         let source = state.source;
-        // A look for new passes over a full history isn't an import.
-        if !(source == Source::Satellite && state.status == Status::Ready) {
+        // A look for new passes or days over a full history isn't an import.
+        if state.status != Status::Ready {
             set_status(ctx, source, Status::Importing, None).await?;
         }
         let done = match source {
             Source::Elevation => import_elevation(ctx, services, &grid).await,
             Source::Soil => import_soil(ctx, services, &grid).await,
+            Source::Weather => import_weather(ctx, services, &grid, now).await,
             Source::Satellite => import_satellite(ctx, services, &grid, now).await,
         };
         match done {
@@ -276,7 +286,7 @@ pub async fn reconcile(ctx: &Ctx, services: &Services, now: DateTime<Utc>) -> an
             }
         }
     }
-    Ok(())
+    grass::refresh(ctx, &grid, now).await
 }
 
 /// `None` when done, or why the source has nothing here.
@@ -343,6 +353,33 @@ async fn import_soil(ctx: &Ctx, services: &Services, g: &Grid) -> Imported {
     };
     let data = soil.cells.iter().flat_map(|c| c.to_le_bytes()).collect();
     put_layers(ctx, vec![("soil", data, serde_json::to_value(SoilMeta { units: soil.units })?)]).await?;
+    Ok(None)
+}
+
+async fn import_weather(ctx: &Ctx, services: &Services, g: &Grid, now: DateTime<Utc>) -> Imported {
+    let today = now.date_naive();
+    let first = today - chrono::Months::new(12 * HISTORY_YEARS as u32);
+    // From the last past day stored: a day that was still a forecast then is asked again.
+    let last: Option<String> =
+        sqlx::query_scalar("SELECT MAX(w.date) FROM land_weather w JOIN land_sources s ON s.source = 'weather' WHERE w.date < s.updated_at")
+            .fetch_one(ctx.db())
+            .await?;
+    let from = last.map(|d| d.parse::<chrono::NaiveDate>()).transpose()?.map_or(first, |d| (d - chrono::Duration::days(1)).max(first));
+    let days = sources::weather(services, g, from, today).await?;
+    let mut tx = op_core::store::begin_immediate(ctx.db()).await?;
+    for d in days {
+        sqlx::query("INSERT OR REPLACE INTO land_weather (date, temp_min_c, temp_max_c, rain_mm, sun_mj_m2, et0_mm) VALUES (?, ?, ?, ?, ?, ?)")
+            .bind(d.date.to_string())
+            .bind(d.temp_min_c)
+            .bind(d.temp_max_c)
+            .bind(d.rain_mm)
+            .bind(d.sun_mj_m2)
+            .bind(d.et0_mm)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query("DELETE FROM land_weather WHERE date < ?").bind(first.to_string()).execute(&mut *tx).await?;
+    tx.commit().await?;
     Ok(None)
 }
 
@@ -477,7 +514,11 @@ pub async fn for_context(ctx: &Ctx, paddocks: &[op_core::Paddock], now: DateTime
     if found.is_empty() {
         return Ok(Value::Null);
     }
-    Ok(json!({ "paddocks": found, "notes": area::NOTES }))
+    let mut v = json!({ "paddocks": found, "notes": area::NOTES });
+    if let Some(about) = grass::about(ctx).await? {
+        v["grass_model"] = about;
+    }
+    Ok(v)
 }
 
 /// The decision context's `map_features`: what is drawn on the map and in

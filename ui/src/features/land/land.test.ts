@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import type { LandArea, LandLayer } from "../../api/land";
+import type { LandArea, LandGrass, LandLayer } from "../../api/land";
 import { fmt } from "../../units";
 import { paint, rule, valueAt } from "./cells";
 import { demTile, heights, TILE, tileLat, tileLon } from "./dem";
+import { dayLabel } from "./Key";
 import { landLines } from "./words";
 
 const layer = (x: Partial<LandLayer>): LandLayer => ({ name: "elevation", meta: {}, bbox: [-96.5, 38.5, -96.4, 38.6], cell_m: 10, nx: 2, ny: 2, values: [400, 410, 420, 430], ...x });
@@ -71,6 +72,26 @@ describe("cells", () => {
     const r = rule("green", layer({ name: "ndvi" }));
     expect([-0.2, 0.19, 0.2, 0.45, 1].map((v) => r.step(v))).toEqual([0, 0, 1, 6, 13]);
   });
+});
+
+test("standing grass in the farm's own units, every amount with a colour", () => {
+  const l = layer({ name: "grass", values: [0, 3030, 12700, null] });
+  const [us, metric] = [rule("grass", l, "imperial"), rule("grass", l, "metric")];
+  expect([us.say(3030), metric.say(3030)]).toEqual(["About 2,700 lb/ac standing", "About 3,030 kg/ha standing"]);
+  expect(l.values.slice(0, 3).map((v) => us.step(v!))).toEqual([0, 10, 15]);
+  expect(paint(l, us)[15]).toBe(0);
+});
+
+test("a day ahead says it is a forecast", () => {
+  // fixed-date: pure text, never meets the clock
+  expect(["2020-05-01", "2020-05-02", "2020-05-03"].map((d) => dayLabel(d, "2020-05-02"))).toEqual(["May 1, 2020", "Today", "May 3, 2020, if left ungrazed"]);
+  expect(dayLabel("2020-05-03")).toBe("May 3, 2020");
+});
+
+test("a paddock's grass in a farmer's words", () => {
+  const grass: LandGrass = { date: "x", standing_kg_ha: 3041, p10: 1, p90: 1, above_residual_kg_ha: 2039, green_share: 0.4, growth_kg_ha_day: 0.4, eaten_kg_ha_week: 430, soil_water_share: 0.9, held_by: "cold" };
+  expect(landLines({ covered: 1, grass }, fmt("imperial"), 10)).toEqual([["grass", "about 2,710 lb/ac, 40% green"], ["growing", "not now, too cold"], ["eaten this week", "380 lb/ac"]]);
+  expect(landLines({ covered: 1, grass: { ...grass, green_share: 0, growth_kg_ha_day: 45, eaten_kg_ha_week: 0, held_by: undefined } }, fmt("metric"), 10)).toEqual([["grass", "about 3,040 kg/ha, dormant"], ["growing", "45 kg/ha a day"]]);
 });
 
 test("a paddock's land in a farmer's words", () => {

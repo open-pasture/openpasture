@@ -12,17 +12,23 @@ export interface LandKey {
   id: string;
   title: string;
   steps: Step[];
-  strip: boolean; // many steps of one scale, side by side; otherwise a named line each
-  days?: string[]; day?: string; pick?(day: string): void;
+  strip?: [from: string, to: string]; // many steps of one scale, side by side, and what its ends are; otherwise a named line each
+  note?: string;
+  days?: string[]; day?: string; pick?(day: string): Promise<void>;
+  today?: string; // the days after it are a forecast
   error?: string;
 }
 export const landKey = createSlice<LandKey | null>(null);
 // What the cell under the pointer (or the last tap) says.
 export const landHere = createSlice("");
 
+// What a layer is drawn from: a source's import, or the grass modelled from them.
+export type From = LandSource["source"] | "grass";
+
 // Stored and usable, also while a newer copy imports.
-export const stored = (d: LandData | null, source: LandSource["source"]): boolean => {
+export const stored = (d: LandData | null, source: From): boolean => {
   if (!d?.grid) return false;
+  if (source === "grass") return !!d.grass;
   return source === "satellite" ? d.satellite.passes > 0 : d.sources.some((s) => s.source === source && !!s.updated_at);
 };
 

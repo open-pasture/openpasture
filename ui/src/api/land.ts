@@ -1,10 +1,11 @@
-// Land data: elevation, soil and satellite greenness imported for the farm's own ground
+// Land data: elevation, soil, weather and satellite greenness imported for the farm's own ground, and
+// the standing grass modelled from them
 // (docs/API.md, "Land data").
 
 import { get, post } from "./http";
 
 export interface LandSource {
-  source: "elevation" | "soil" | "satellite";
+  source: "elevation" | "soil" | "weather" | "satellite";
   provider: string;
   status: "pending" | "importing" | "ready" | "unavailable" | "failed";
   reason?: string;
@@ -15,10 +16,11 @@ export interface LandData {
   boundary: boolean;
   grid: { bbox: [number, number, number, number]; cell_m: number; nx: number; ny: number } | null;
   sources: LandSource[];
+  grass: string | null; // the day it is modelled to
   satellite: { passes: number; first: string | null; last: string | null };
 }
 
-export type LandLayerName = "elevation" | "slope" | "aspect" | "wetness" | "soil" | "ndvi";
+export type LandLayerName = "elevation" | "slope" | "aspect" | "wetness" | "soil" | "ndvi" | "grass";
 export interface SoilUnit { key: string; name: string; drainage?: string; flooding?: string; available_water_cm?: number; production_kg_ha_yr?: number; ecological_site?: string }
 export interface LandLayer {
   name: LandLayerName;
@@ -30,17 +32,27 @@ export interface LandLayer {
 export interface LandPass { date: string; clear: number }
 
 export interface LandSeen { date: string; ndvi: number; p10: number; p90: number; clear: number }
+// Standing dry matter by the server's model, kg/ha.
+export interface LandGrass {
+  date: string; standing_kg_ha: number; p10: number; p90: number; above_residual_kg_ha: number; green_share: number;
+  growth_kg_ha_day: number; eaten_kg_ha_week: number; soil_water_share: number;
+  held_by?: "cold" | "heat" | "dry soil"; in_a_week_kg_ha?: number; days?: [date: string, kg_ha: number][];
+}
+// The days the grass layer can show, oldest first; those after `date` are the forecast.
+export interface GrassDays { date: string; days: string[] }
 export interface LandArea {
   covered: number;
   terrain?: { elevation_min_m: number; elevation_max_m: number; slope_mean_pct: number; steep_share: number; faces: Partial<Record<"north" | "east" | "south" | "west" | "flat", number>>; wet_share: number };
   soils?: (SoilUnit & { share: number })[];
   greenness?: { latest?: LandSeen; usual_ndvi?: number; usual_passes: number; recent?: LandSeen[] };
+  grass?: LandGrass;
 }
 
 export const land = {
   status: () => get<LandData>("/api/land-data"),
   layer: (name: LandLayerName, date?: string) => get<LandLayer>(`/api/land-data/layers/${name}`, { date }),
   passes: () => get<LandPass[]>("/api/land-data/passes"),
+  grass: () => get<GrassDays>("/api/land-data/grass"),
   area: (paddock_id: string) => get<LandArea>("/api/land-data/area", { paddock_id }),
   refresh: () => post<void>("/api/land-data/refresh"),
 };

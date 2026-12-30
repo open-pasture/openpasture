@@ -15,7 +15,7 @@ test("each state reads as a sentence a farmer can act on", () => {
 });
 
 test("nothing is on its way without a boundary", () => {
-  const d: LandData = { boundary: false, grid: null, sources: [src({ status: "pending" })], satellite: none };
+  const d: LandData = { boundary: false, grid: null, grass: null, sources: [src({ status: "pending" })], satellite: none };
   expect(landBusy(d)).toBe(false);
   expect(landBusy({ ...d, boundary: true })).toBe(true);
   expect(landBusy({ ...d, boundary: true, sources: [src({})] })).toBe(false);

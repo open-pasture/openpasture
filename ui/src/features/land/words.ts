@@ -2,12 +2,21 @@
 
 import type { LandArea } from "../../api/land";
 import type { Fmt } from "../../units";
-import { soilName } from "./cells";
+import { perArea, soilName } from "./cells";
 
+const HELD = { cold: "too cold", heat: "too hot", "dry soil": "soil too dry" };
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
 export function landLines(a: LandArea, u: Fmt, area_ha: number): [string, string][] {
   const out: [string, string][] = [];
+  const s = a.grass;
+  if (s) {
+    out.push(["grass", `about ${perArea(s.standing_kg_ha, u.units)}${s.green_share >= 0.02 ? `, ${pct(s.green_share)} green` : ", dormant"}`]);
+    // Under this much a day is no growth to plan on.
+    const grows = s.growth_kg_ha_day >= 2 ? `${perArea(s.growth_kg_ha_day, u.units)} a day` : "not now";
+    out.push(["growing", `${grows}${s.held_by ? `, ${HELD[s.held_by]}` : ""}`]);
+    if (s.eaten_kg_ha_week >= 5) out.push(["eaten this week", perArea(s.eaten_kg_ha_week, u.units)]);
+  }
   const t = a.terrain;
   if (t) {
     out.push(["slope", `${Math.round(t.slope_mean_pct)}%${t.steep_share >= 0.01 ? `, ${pct(t.steep_share)} of it steep` : ""}`]);
