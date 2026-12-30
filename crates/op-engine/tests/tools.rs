@@ -41,16 +41,22 @@ async fn mcp_tool_list_is_unchanged_and_brain_scope_drops_writes() {
     let tools = full["result"]["tools"].as_array().unwrap();
     assert_eq!(Value::from(tools[..12].to_vec()), before["full"], "names, descriptions, schemas, annotations and order");
     let brain = list(&app, "/mcp?scope=brain").await;
-    assert_eq!(brain["result"]["tools"], before["brain"]);
+    let brain_tools = brain["result"]["tools"].as_array().unwrap();
+    assert_eq!(Value::from(brain_tools[..11].to_vec()), before["brain"]);
+    let land: Vec<&str> = brain_tools[11..].iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(land, op_engine::mcp::LAND_TOOLS);
     assert!(!brain["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "propose_boundary"));
 
     // The registry holds the same tools first: 11 brain read tools, one manager
-    // write. Tools added after them are never offered to the decision brain.
+    // write. Of the tools added after them the decision brain gets the four
+    // that look things up about the land.
     let specs = ctx.tools().list();
     assert_eq!(specs.len(), tools.len());
     let names: Vec<&str> = specs.iter().map(|s| s.name).collect();
     assert_eq!(names[..12], [&op_engine::mcp::READ_TOOLS[..], &op_engine::mcp::WRITE_TOOLS[..]].concat()[..]);
-    assert_eq!(ctx.tools().brain_tools(), op_engine::mcp::READ_TOOLS);
+    let brain_tools = [&op_engine::mcp::READ_TOOLS[..], &op_engine::mcp::LAND_TOOLS[..]].concat();
+    assert_eq!(ctx.tools().brain_tools(), brain_tools);
+    assert_eq!(op_brain::claude::MCP_TOOLS[..], brain_tools[..], "what Claude Code is allowed to call");
     let propose = ctx.tools().get("propose_boundary").unwrap();
     assert!(!propose.read && !propose.brain && propose.min_role == op_core::Role::Manager);
     // Registering again changes nothing.
@@ -80,5 +86,5 @@ async fn the_decision_brain_gets_the_registry_brain_tools() {
     let (url, token) = op_engine::cycle::brain_mcp_url(&ctx);
     let token = token.unwrap();
     assert!(url.contains(token.as_str()));
-    assert_eq!(ctx.check_brain_token(token.as_str()).unwrap(), op_engine::mcp::READ_TOOLS);
+    assert_eq!(ctx.check_brain_token(token.as_str()).unwrap(), ctx.tools().brain_tools());
 }

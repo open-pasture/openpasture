@@ -1,3 +1,5 @@
+mod ask;
+
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -53,6 +55,38 @@ enum Command {
         /// Ask this server instead, e.g. http://127.0.0.1:7878.
         #[arg(long)]
         url: Option<String>,
+    },
+    /// Everything on record about the farm or a paddock, now or on a past day:
+    /// slope, soils, flood zones, greenness, drought, rain since 1895, alerts,
+    /// satellite photos and the parcel's records. JSON.
+    Land {
+        #[command(flatten)]
+        about: ask::Land,
+        /// Data directory of the running server. Default: OPENPASTURE_DATA_DIR
+        /// or the platform data dir.
+        #[arg(long, value_name = "DIR")]
+        data_dir: Option<PathBuf>,
+    },
+    /// University guides and papers on a question. Spends a few Firecrawl
+    /// credits. JSON.
+    Research {
+        /// The question, in plain words.
+        #[arg(required = true)]
+        words: Vec<String>,
+        /// Data directory of the running server. Default: OPENPASTURE_DATA_DIR
+        /// or the platform data dir.
+        #[arg(long, value_name = "DIR")]
+        data_dir: Option<PathBuf>,
+    },
+    /// Ask Alexandria, Firecrawl's library of data sources, with the farm's
+    /// key: find a source, read its contract, call it. JSON.
+    Alexandria {
+        #[command(subcommand)]
+        command: ask::Alexandria,
+        /// Data directory of the running server. Default: OPENPASTURE_DATA_DIR
+        /// or the platform data dir.
+        #[arg(long, global = true, value_name = "DIR")]
+        data_dir: Option<PathBuf>,
     },
     /// Settings maintenance.
     Settings {
@@ -113,6 +147,9 @@ async fn main() -> anyhow::Result<()> {
                 std::process::exit(1);
             }
         }
+        Command::Land { about, data_dir } => ask::land(dir(data_dir), about).await?,
+        Command::Research { words, data_dir } => ask::research(dir(data_dir), &words).await?,
+        Command::Alexandria { command, data_dir } => ask::alexandria(dir(data_dir), command).await?,
         Command::Settings { command: SettingsCommand::Repair { data_dir } } => repair_settings(&dir(data_dir)).await?,
         Command::Serve { bind, port, free_port, data_dir } => {
             match std::env::var_os(op_server::logging::LOG_DIR_ENV).filter(|d| !d.is_empty()) {
@@ -180,7 +217,14 @@ fn get(url: &str) -> anyhow::Result<(u16, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::healthy;
+    use clap::CommandFactory;
+
+    use super::{Cli, healthy};
+
+    #[test]
+    fn the_commands_are_well_formed() {
+        Cli::command().debug_assert();
+    }
 
     #[test]
     fn health_exit_follows_the_status() {

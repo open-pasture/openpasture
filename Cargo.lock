@@ -4823,6 +4823,7 @@ version = "0.2.2"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.22.1",
  "chrono",
  "chrono-tz",
  "geo",

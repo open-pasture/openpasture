@@ -1,0 +1,362 @@
+//! What the answers say, in the farm's terms. Nothing here asks anyone.
+
+use std::collections::BTreeMap;
+
+use chrono::{Datelike, NaiveDate};
+use serde_json::{Map, Value, json};
+
+use crate::calc::round;
+
+/// The years a normal is taken over, as the weather services do.
+const NORMAL: std::ops::RangeInclusive<i32> = 1991..=2020;
+/// A normal of fewer years than this isn't one.
+const NORMAL_YEARS: usize = 25;
+
+/// Who the facts come from: `[{ name, url }]`, one line a name.
+pub fn sources(data: &Value) -> Value {
+    let mut seen: Vec<&str> = Vec::new();
+    let mut out = Vec::new();
+    for s in data["sources"].as_array().into_iter().flatten() {
+        let Some(name) = s["name"].as_str().or(s["publisher"].as_str()) else { continue };
+        if !seen.contains(&name) {
+            seen.push(name);
+            out.push(json!({ "name": name, "url": s["url"].as_str().filter(|u| u.starts_with("https://") || u.starts_with("http://")) }));
+        }
+    }
+    json!(out)
+}
+
+pub fn place(v: &Value) -> Value {
+    let first = |k: &str| v[k].get(0).cloned().unwrap_or(Value::Null);
+    let county = first("counties");
+    json!({
+        "county": county["name"], "fips": county["id"], "state": county["state"],
+        "counties": v["counties"].as_array().map_or(0, Vec::len),
+        "watershed": first("basins")["name"], "huc8": first("basins")["id"],
+        "climate_division": first("climate_divisions")["name"],
+        "forecast_office": first("forecast_offices")["name"],
+    })
+}
+
+/// Alerts not over yet, worst first.
+pub fn alerts(v: &Value, now: chrono::DateTime<chrono::Utc>) -> Vec<Value> {
+    const WORST: [&str; 4] = ["Extreme", "Severe", "Moderate", "Minor"];
+    let over = |a: &Value| {
+        let end = a["ends"].as_str().or(a["expires"].as_str()).and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok());
+        end.is_some_and(|t| t <= now)
+    };
+    let mut out: Vec<Value> = v["alerts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|a| !over(a))
+        .map(|a| {
+            let keep = ["event", "severity", "headline", "description", "instruction", "onset", "ends", "expires", "sender_name", "area_desc", "url"];
+            Value::Object(keep.iter().filter(|k| !a[**k].is_null()).map(|k| ((*k).to_owned(), a[*k].clone())).collect())
+        })
+        .collect();
+    out.sort_by_key(|a| WORST.iter().position(|w| a["severity"] == **w).unwrap_or(WORST.len()));
+    out
+}
+
+// ---- drought ---------------------------------------------------------------
+
+pub const DROUGHT_WORDS: [&str; 5] = ["Abnormally dry", "Moderate drought", "Severe drought", "Extreme drought", "Exceptional drought"];
+
+/// The Drought Monitor's map now: how much of the farm is in each class.
+pub fn drought_now(v: &Value) -> Value {
+    let classes: Vec<Value> = v["categories"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["percent"].as_f64().unwrap_or(0.0) > 0.0)
+        .map(|c| json!({ "code": c["code"], "label": c["label"], "percent": c["percent"] }))
+        .collect();
+    json!({ "code": v["dominant"], "worst": v["worst"], "in_drought": v["in_drought"], "map_date": v["map_date"], "classes": classes })
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Week {
+    pub from: String,
+    pub to: String,
+    /// Percent of the county in D0 to D4, each class by itself.
+    pub d: [f64; 5],
+}
+
+impl Week {
+    /// Percent of the county in this class or worse.
+    fn at_least(&self, class: usize) -> f64 {
+        self.d[class..].iter().sum()
+    }
+
+    /// The class most of the county is in or past; `None` when most of it is in none.
+    pub fn class(&self) -> Option<usize> {
+        (0..5).rev().find(|c| self.at_least(*c) >= 50.0)
+    }
+
+    fn json(&self) -> Value {
+        json!({ "from": self.from, "to": self.to, "class": self.class().map(|c| format!("D{c}")), "percent": self.d })
+    }
+}
+
+/// Weeks of the first county the farm touches, oldest first. The Monitor's
+/// record is by county.
+pub fn weeks(v: &Value) -> Vec<Week> {
+    let mut out: Vec<Week> = v["counties"][0]["weeks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|w| {
+            let from = w["valid_start"].as_str().or(w["map_date"].as_str())?.to_owned();
+            let d = ["d0", "d1", "d2", "d3", "d4"].map(|k| w[k].as_f64().unwrap_or(0.0));
+            Some(Week { to: w["valid_end"].as_str().unwrap_or(&from).to_owned(), from, d })
+        })
+        .collect();
+    out.sort_by(|a, b| a.from.cmp(&b.from));
+    out.dedup_by(|a, b| a.from == b.from);
+    out
+}
+
+/// The county's drought: the week a day falls in, and each year's in a line.
+/// `list`: every week too.
+pub fn drought_history(weeks: &[Week], day: Option<NaiveDate>, list: bool) -> Value {
+    let mut years: BTreeMap<&str, Vec<&Week>> = BTreeMap::new();
+    for w in weeks {
+        years.entry(&w.from[..4]).or_default().push(w);
+    }
+    let years: Vec<Value> = years
+        .into_iter()
+        .map(|(y, w)| {
+            let n = |c: usize| w.iter().filter(|w| w.class().is_some_and(|x| x >= c)).count();
+            json!({ "year": y, "weeks": w.len(), "weeks_dry": n(0), "weeks_in_drought": n(1), "weeks_severe": n(2),
+                    "worst": w.iter().filter_map(|w| w.class()).max().map(|c| format!("D{c}")) })
+        })
+        .collect();
+    let mut v = json!({ "years": years });
+    if let Some(day) = day.map(|d| d.to_string()) {
+        v["week"] = weeks.iter().find(|w| w.from <= day && day <= w.to).map_or(Value::Null, Week::json);
+    }
+    if list {
+        // [from, class or -1]: a class a week draws the chart.
+        v["weeks"] = weeks.iter().map(|w| json!([w.from, w.class().map_or(-1, |c| c as i64)])).collect();
+    }
+    v
+}
+
+// ---- climate ---------------------------------------------------------------
+
+/// `(year, month)` to rain (mm) and mean temperature (C).
+pub type Months = BTreeMap<(i32, u32), (Option<f64>, Option<f64>)>;
+
+pub fn months(answers: &[Value]) -> Months {
+    let mut out = Months::new();
+    for m in answers.iter().flat_map(|a| a["months"].as_array().into_iter().flatten()) {
+        let Some((y, mo)) = m["month"].as_str().and_then(|t| t.split_once('-')) else { continue };
+        if let (Ok(y), Ok(mo)) = (y.parse(), mo.parse()) {
+            out.insert((y, mo), (m["precip_mm"].as_f64(), m["tavg_c"].as_f64()));
+        }
+    }
+    out
+}
+
+fn mean(v: &[f64]) -> Option<f64> {
+    (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
+}
+
+/// The normal rain and temperature of a calendar month.
+fn normal(m: &Months, month: u32) -> (Option<f64>, Option<f64>) {
+    let of = |pick: fn(&(Option<f64>, Option<f64>)) -> Option<f64>| {
+        let v: Vec<f64> = NORMAL.filter_map(|y| m.get(&(y, month)).and_then(pick)).collect();
+        (v.len() >= NORMAL_YEARS).then(|| mean(&v)).flatten()
+    };
+    (of(|v| v.0), of(|v| v.1))
+}
+
+/// Rain over the twelve months ending with this one; `None` when one is missing.
+fn twelve(m: &Months, end: (i32, u32)) -> Option<f64> {
+    let (mut y, mut mo) = end;
+    let mut sum = 0.0;
+    for _ in 0..12 {
+        sum += m.get(&(y, mo))?.0?;
+        (y, mo) = if mo == 1 { (y - 1, 12) } else { (y, mo - 1) };
+    }
+    Some(sum)
+}
+
+/// The long view: the month a day falls in (or the last one on record) beside
+/// its normal, the year up to it against every other, and each year since 1895.
+pub fn climate(m: &Months, day: Option<NaiveDate>, list: bool) -> Option<Value> {
+    let (first, last) = (*m.keys().next()?, *m.keys().next_back()?);
+    let at = day.map_or(last, |d| (d.year(), d.month()));
+    let r = |v: Option<f64>, d: usize| v.map(|v| round(v, d));
+    let month_json = |y: i32, mo: u32| {
+        let ((rain, temp), (usual_rain, usual_temp)) = (m.get(&(y, mo)).copied().unwrap_or_default(), normal(m, mo));
+        json!({ "month": format!("{y}-{mo:02}"), "rain_mm": r(rain, 0), "normal_rain_mm": r(usual_rain, 0), "temp_c": r(temp, 1), "normal_temp_c": r(usual_temp, 1) })
+    };
+    let year_rain: Vec<f64> = (1..=12).filter_map(|mo| normal(m, mo).0).collect();
+    let normal_year = (year_rain.len() == 12).then(|| year_rain.iter().sum::<f64>());
+    let mut v = json!({
+        "from": format!("{}-{:02}", first.0, first.1), "to": format!("{}-{:02}", last.0, last.1),
+        "normal_years": "1991 to 2020", "normal_year_rain_mm": r(normal_year, 0),
+    });
+    if m.contains_key(&at) {
+        v["month"] = month_json(at.0, at.1);
+        if let Some(rain) = twelve(m, at) {
+            // Every year's same twelve months, driest first.
+            let mut all: Vec<f64> = (first.0..=last.0).filter_map(|y| twelve(m, (y, at.1))).collect();
+            all.sort_by(f64::total_cmp);
+            v["twelve_months"] = json!({
+                "to": format!("{}-{:02}", at.0, at.1), "rain_mm": round(rain, 0), "normal_rain_mm": r(normal_year, 0),
+                "drier_years": all.iter().filter(|x| **x < rain).count(), "years": all.len(),
+            });
+        }
+    }
+    let whole: Vec<(i32, f64, Option<f64>)> = (first.0..=last.0)
+        .filter_map(|y| {
+            let temps: Vec<f64> = (1..=12).filter_map(|mo| m.get(&(y, mo))?.1).collect();
+            Some((y, twelve(m, (y, 12))?, (temps.len() == 12).then(|| mean(&temps)).flatten()))
+        })
+        .collect();
+    let by_rain = |f: fn(&f64, &f64) -> std::cmp::Ordering| {
+        let mut w: Vec<&(i32, f64, Option<f64>)> = whole.iter().collect();
+        w.sort_by(|a, b| f(&a.1, &b.1));
+        w.iter().take(3).map(|(y, rain, _)| json!({ "year": y, "rain_mm": round(*rain, 0) })).collect::<Vec<_>>()
+    };
+    v["driest"] = json!(by_rain(f64::total_cmp));
+    v["wettest"] = json!(by_rain(|a, b| b.total_cmp(a)));
+    v["normal_months"] = (1..=12).map(|mo| json!({ "month": mo, "rain_mm": r(normal(m, mo).0, 0), "temp_c": r(normal(m, mo).1, 1) })).collect();
+    if list {
+        // [year, rain, temperature].
+        v["years"] = whole.iter().map(|(y, rain, t)| json!([y, round(*rain, 0), r(*t, 1)])).collect();
+        v["year"] = (1..=12).filter(|mo| m.contains_key(&(at.0, *mo))).map(|mo| month_json(at.0, mo)).collect();
+    }
+    Some(v)
+}
+
+// ---- place/history ---------------------------------------------------------
+
+/// Longest run of records passed on for one layer.
+const MAX_RECORDS: usize = 50;
+
+/// A place's records as `firecrawl/place/history` gives them, kept to what is
+/// understood: what isn't stays out rather than being guessed at.
+pub fn records(v: &Value) -> Value {
+    let record = |r: &Value| {
+        let mut out = Map::new();
+        for k in ["summary", "data", "describes", "match", "days_away", "evidence", "source"] {
+            if !r[k].is_null() {
+                out.insert(k.into(), r[k].clone());
+            }
+        }
+        (!out.is_empty()).then_some(Value::Object(out))
+    };
+    let list = |v: &Value| v.as_array().into_iter().flatten().filter_map(record).take(MAX_RECORDS).collect::<Vec<_>>();
+    let layers: Map<String, Value> = v["layers"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, l)| {
+            let status = l["status"].as_str().unwrap_or("error");
+            (name.clone(), json!({ "status": status, "known_dates": l["known_dates"], "records": list(&l["records"]), "nearby": list(&l["nearby"]) }))
+        })
+        .collect();
+    let l = &v["location"];
+    json!({
+        "location": { "matched": l["matched"], "parcel": l["parcel"], "jurisdiction": l["jurisdiction"], "point_basis": l["point_basis"], "warnings": l["warnings"] },
+        "layers": layers,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn d(s: &str) -> Option<NaiveDate> {
+        Some(s.parse().unwrap())
+    }
+
+    /// 1895 to June 2020: 50 mm a month, a tenth more each July, and 2012 dry.
+    fn long() -> Months {
+        let mut m = Months::new();
+        for y in 1895..=2020 {
+            for mo in 1..=if y == 2020 { 6 } else { 12 } {
+                let rain = if y == 2012 {
+                    20.0
+                } else if mo == 7 {
+                    80.0
+                } else {
+                    50.0
+                };
+                m.insert((y, mo), (Some(rain), Some(10.0 + f64::from(mo))));
+            }
+        }
+        m
+    }
+
+    // fixed-date: made-up history, never meets the clock
+    #[test]
+    fn a_month_is_read_beside_its_normal_and_a_year_beside_every_other() {
+        let v = climate(&long(), d("2012-07-15"), true).unwrap();
+        assert_eq!(v["month"]["month"], "2012-07");
+        assert_eq!(v["month"]["rain_mm"], 20.0);
+        // Thirty Julys, one of them 2012.
+        assert_eq!(v["month"]["normal_rain_mm"], 78.0);
+        assert_eq!(v["driest"][0]["year"], 2012);
+        assert_eq!(v["years"].as_array().unwrap().len(), 125, "2020 isn't whole");
+        let t = &v["twelve_months"];
+        assert_eq!((t["rain_mm"].as_f64(), t["drier_years"].as_u64()), (Some(20.0 * 7.0 + 50.0 * 5.0), Some(0)));
+        let now = climate(&long(), None, false).unwrap();
+        assert_eq!(now["month"]["month"], "2020-06");
+        assert!(now.get("years").is_none());
+        assert!(climate(&long(), d("1890-01-01"), false).unwrap().get("month").is_none(), "before the record");
+        assert!(climate(&Months::new(), None, false).is_none());
+    }
+
+    #[test]
+    fn a_normal_needs_its_years() {
+        let short: Months = long().into_iter().filter(|((y, _), _)| *y >= 2000).collect();
+        let v = climate(&short, d("2012-07-15"), false).unwrap();
+        assert_eq!(v["month"]["rain_mm"], 20.0);
+        assert!(v["month"]["normal_rain_mm"].is_null(), "21 years are not thirty: {v}");
+    }
+
+    #[test]
+    fn a_week_is_in_the_class_most_of_the_county_is_in() {
+        let answer = json!({ "counties": [{ "weeks": [
+            { "map_date": "2012-07-10", "valid_start": "2012-07-10", "valid_end": "2012-07-16", "none": 0, "d0": 10, "d1": 30, "d2": 40, "d3": 20, "d4": 0 },
+            { "map_date": "2012-07-03", "valid_start": "2012-07-03", "valid_end": "2012-07-09", "none": 60, "d0": 40, "d1": 0, "d2": 0, "d3": 0, "d4": 0 },
+        ] }] });
+        let w = weeks(&answer);
+        assert_eq!(w.iter().map(Week::class).collect::<Vec<_>>(), [None, Some(2)], "oldest first");
+        let v = drought_history(&w, d("2012-07-12"), false);
+        assert_eq!(v["week"]["class"], "D2");
+        assert_eq!(v["years"][0]["weeks_severe"], 1);
+        assert!(drought_history(&w, d("2012-08-12"), false)["week"].is_null(), "not on record");
+        assert_eq!(drought_history(&w, None, true)["weeks"], json!([["2012-07-03", -1], ["2012-07-10", 2]]));
+    }
+
+    #[test]
+    fn alerts_that_are_over_are_gone_and_the_worst_come_first() {
+        let v = json!({ "alerts": [
+            { "event": "Wind Advisory", "severity": "Moderate", "ends": "2020-01-02T00:00:00-06:00" },
+            { "event": "Blizzard Warning", "severity": "Severe", "ends": null, "expires": "2020-01-02T00:00:00-06:00", "ugc": ["x"] },
+            { "event": "Old", "severity": "Extreme", "ends": "2019-12-31T00:00:00-06:00" },
+        ] });
+        let a = alerts(&v, "2020-01-01T00:00:00Z".parse().unwrap());
+        assert_eq!(a.iter().map(|a| a["event"].as_str().unwrap()).collect::<Vec<_>>(), ["Blizzard Warning", "Wind Advisory"]);
+        assert!(a[0].get("ugc").is_none());
+    }
+
+    #[test]
+    fn records_keep_their_dates_and_what_they_are_not() {
+        let v = json!({ "location": { "matched": "X", "parcel": { "id": "5149019029" } }, "layers": {
+            "deeds": { "status": "empty", "records": [], "nearby": [{ "summary": "File Correction", "match": "before", "describes": { "from": "2018-01-25", "to": "2018-01-25", "basis": "recorded" }, "internal": 1 }] },
+            "zoning": { "status": "no_coverage", "records": [] } } });
+        let r = records(&v);
+        assert_eq!(r["location"]["parcel"]["id"], "5149019029");
+        assert_eq!(r["layers"]["deeds"]["records"], json!([]));
+        assert_eq!(r["layers"]["deeds"]["nearby"][0]["match"], "before");
+        assert!(r["layers"]["deeds"]["nearby"][0].get("internal").is_none());
+        assert_eq!(r["layers"]["zoning"]["status"], "no_coverage");
+    }
+}

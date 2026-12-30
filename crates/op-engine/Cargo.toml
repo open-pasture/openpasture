@@ -15,6 +15,7 @@ op-brain.workspace = true
 op-analytics.workspace = true
 axum.workspace = true
 anyhow.workspace = true
+base64.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 serde.workspace = true

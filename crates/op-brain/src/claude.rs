@@ -22,7 +22,7 @@ use crate::{AskError, AskRequest, Brain, DecisionOutput, DecisionRequest, cli, d
 pub const TIMEOUT: Duration = Duration::from_secs(300);
 
 /// The MCP read tools the decision brain may call (op-engine's brain tools).
-pub const MCP_TOOLS: [&str; 11] = [
+pub const MCP_TOOLS: [&str; 15] = [
     "get_farm",
     "list_paddocks",
     "get_herd",
@@ -34,6 +34,10 @@ pub const MCP_TOOLS: [&str; 11] = [
     "list_decisions",
     "get_decision",
     "run_sql",
+    "look_up_land",
+    "fetch_land",
+    "find_data_sources",
+    "query_data_source",
 ];
 
 pub struct ClaudeBrain {
@@ -85,8 +89,8 @@ pub fn args(mcp_config: Option<&std::path::Path>, tools: &[String], model: Optio
 
 /// `claude -p` arguments for a question: as [`args`], with the question's
 /// system prompt and no output schema (the answer is the result text).
-pub fn ask_args(mcp_config: Option<&std::path::Path>, tools: &[String], model: Option<&str>) -> Vec<OsString> {
-    cli_args(None, crate::ask::SYSTEM, mcp_config, tools, model)
+pub fn ask_args(mcp_config: Option<&std::path::Path>, tools: &[String], model: Option<&str>, depth: crate::ask::Depth) -> Vec<OsString> {
+    cli_args(None, &crate::ask::system(depth), mcp_config, tools, model)
 }
 
 fn cli_args(schema: Option<String>, system: &str, mcp_config: Option<&std::path::Path>, tools: &[String], model: Option<&str>) -> Vec<OsString> {
@@ -128,11 +132,11 @@ fn cli_args(schema: Option<String>, system: &str, mcp_config: Option<&std::path:
 
 /// The MCP config for a question's run: this server's brain scope
 /// (`/mcp?scope=brain`) with a token that lists and calls `tools` only. The
-/// token lives until the returned guard drops, at most the question budget
-/// and a minute.
-pub fn ask_mcp(ctx: &Ctx, dir: &std::path::Path, tools: &[String]) -> anyhow::Result<(PathBuf, BrainToken)> {
+/// token lives until the returned guard drops, at most the question's
+/// time and a minute.
+pub fn ask_mcp(ctx: &Ctx, dir: &std::path::Path, tools: &[String], depth: crate::ask::Depth) -> anyhow::Result<(PathBuf, BrainToken)> {
     let tools: Vec<String> = tools.iter().filter(|t| !crate::ask::NEVER.contains(&t.as_str())).cloned().collect();
-    let token = ctx.mint_brain_token(crate::ask::BUDGET + Duration::from_secs(60), tools);
+    let token = ctx.mint_brain_token(depth.budget + Duration::from_secs(60), tools);
     let path = write_mcp_config(dir, &format!("{}/mcp?scope=brain&token={}", ctx.local_url(), token.as_str()))?;
     Ok((path, token))
 }
@@ -261,12 +265,12 @@ impl Brain for ClaudeBrain {
         let tools: Vec<String> = req.offered().into_iter().map(|t| t.name).collect();
         // The token (if any) lives until this run ends.
         let mcp = match &self.ctx {
-            Some(ctx) if !tools.is_empty() => Some(ask_mcp(ctx, dir.path(), &tools)?),
+            Some(ctx) if !tools.is_empty() => Some(ask_mcp(ctx, dir.path(), &tools, req.depth)?),
             _ => None,
         };
         let named: &[String] = if mcp.is_some() { &tools } else { &[] };
-        let args = ask_args(mcp.as_ref().map(|(p, _)| p.as_path()), named, self.model.as_deref());
-        let prompt = crate::ask::prompt(&req.question, &req.context, named, req.max_chars);
+        let args = ask_args(mcp.as_ref().map(|(p, _)| p.as_path()), named, self.model.as_deref(), req.depth);
+        let prompt = crate::ask::prompt(&req, named);
 
         let mut events = Events::default();
         let log = req.log.clone();
@@ -277,7 +281,7 @@ impl Brain for ClaudeBrain {
                 }
             }
         };
-        let timeout = self.timeout.min(crate::ask::BUDGET);
+        let timeout = self.timeout.min(req.depth.budget);
         let out = cli::run_streaming(&self.bin, &args, dir.path(), &[], prompt, timeout, &mut on_line).await.context("Claude")?;
         drop(mcp);
         if let Some(e) = &events.error {
