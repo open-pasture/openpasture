@@ -88,10 +88,10 @@ async fn passes_route(State(ctx): State<Ctx>) -> ApiResult<Json<Value>> {
     Ok(Json(days.into_iter().map(|(date, clear)| json!({ "date": date, "clear": crate::calc::round(clear, 2) })).collect()))
 }
 
-/// `elevation`, `slope`, `aspect`, `wetness`, `soil`, `ndvi` (`?date=`, the latest without it) or `grass` (`?date=`, today without it).
+/// `elevation`, `slope`, `aspect`, `wetness`, `soil`, `flood`, `ndvi` (`?date=`, the latest without it) or `grass` (`?date=`, today without it).
 async fn layer_route(State(ctx): State<Ctx>, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
-    if !["elevation", "slope", "aspect", "wetness", "soil", "ndvi", "grass"].contains(&name.as_str()) {
-        return Err(ApiError::not_found("No such layer. Use elevation, slope, aspect, wetness, soil, ndvi or grass."));
+    if !["elevation", "slope", "aspect", "wetness", "soil", "flood", "ndvi", "grass"].contains(&name.as_str()) {
+        return Err(ApiError::not_found("No such layer. Use elevation, slope, aspect, wetness, soil, flood, ndvi or grass."));
     }
     let missing = || ApiError::not_found(format!("No {name} imported yet."));
     let g = load_grid(&ctx).await?.ok_or_else(missing)?;
@@ -120,7 +120,7 @@ async fn layer_route(State(ctx): State<Ctx>, Path(name): Path<String>, Query(q):
 pub fn tool() -> ToolSpec {
     ToolSpec {
         name: "describe_land",
-        description: "What the farm's imported land data says about a paddock or any shape on the farm, such as a strip you are thinking of: elevation, slope, which way it faces, low ground that gathers water, soils with drainage and yearly growth, satellite greenness (latest, the last 90 days, and usual for the time of year), and the standing grass a model estimates: kg/ha now, over the residual, growing, eaten this week, and day by day from 90 days ago to a week ahead. Compare candidate shapes by calling it for each. Greenness is not grass height, and a measured height beats the model.",
+        description: "What the farm's imported land data says about a paddock or any shape on the farm, such as a strip you are thinking of: elevation, slope, which way it faces, low ground that gathers water, soils with drainage and yearly growth, FEMA flood zones, satellite greenness (latest, the last 90 days, and usual for the time of year), and the standing grass a model estimates: kg/ha now, over the residual, growing, eaten this week, and day by day from 90 days ago to a week ahead. Compare candidate shapes by calling it for each. Greenness is not grass height, and a measured height beats the model.",
         input_schema: json!({
             "type": "object",
             "properties": {

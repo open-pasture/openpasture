@@ -28,6 +28,8 @@ pub struct Services {
     /// Open-Meteo's past days (`archive`) and its forecast.
     pub weather_past: String,
     pub weather_ahead: String,
+    /// FEMA's flood hazard zones (`query` of the National Flood Hazard Layer).
+    pub flood: String,
     /// Wait before the first retry; three times that before the second.
     pub retry: Duration,
 }
@@ -41,6 +43,7 @@ impl Default for Services {
             crop: "https://planetarycomputer.microsoft.com/api/data/v1/item/bbox".into(),
             weather_past: "https://archive-api.open-meteo.com/v1/archive".into(),
             weather_ahead: "https://api.open-meteo.com/v1/forecast".into(),
+            flood: "https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/28/query".into(),
             retry: Duration::from_secs(3),
         }
     }
@@ -76,7 +79,8 @@ async fn fetch(s: &Services, req: reqwest::RequestBuilder) -> anyhow::Result<Vec
 }
 
 fn client() -> anyhow::Result<reqwest::Client> {
-    Ok(op_core::net::client_builder().timeout(TIMEOUT).build()?)
+    // FEMA answers 403 to a request that doesn't say what it is.
+    Ok(op_core::net::client_builder().user_agent(concat!("openpasture/", env!("CARGO_PKG_VERSION"))).timeout(TIMEOUT).build()?)
 }
 
 fn bbox_text(g: &Grid) -> String {
@@ -323,6 +327,135 @@ fn wkt_rings(wkt: &str) -> Vec<Vec<LonLat>> {
         })
         .filter(|ring| ring.len() >= 4 && ring.first() == ring.last())
         .collect()
+}
+
+// ---- flood zones: FEMA ----------------------------------------------------
+
+/// What FEMA's map says of a zone, mildest first: where two overlap, the worse one counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FloodKind {
+    /// Nobody has worked out how it floods (zone D).
+    Undetermined,
+    /// Between the 1 % and the 0.2 % a year flood, or behind a levee.
+    Moderate,
+    /// Under water in the 1 % a year flood: a special flood hazard area.
+    High,
+    /// The part of it that carries the current.
+    Floodway,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct FloodZone {
+    pub kind: FloodKind,
+    /// FEMA's own letters: `AE`, `A`, `X`, `D`.
+    pub zone: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Flood {
+    pub zones: Vec<FloodZone>,
+    /// Index into `zones` per cell; [`NO_ZONE`] on ground of minimal hazard.
+    pub cells: Vec<u16>,
+}
+
+pub const NO_ZONE: u16 = u16::MAX;
+/// FEMA's name for everywhere else on its map. Its shapes are the biggest by
+/// far (a county's worth of corners), so they are never asked for.
+const MINIMAL: &str = "AREA OF MINIMAL FLOOD HAZARD";
+/// Pages of zones asked for at most.
+const FLOOD_PAGES: usize = 20;
+
+/// FEMA's flood zones on the grid; `None` where it has no digital map.
+pub async fn flood(s: &Services, g: &Grid) -> anyhow::Result<Option<Flood>> {
+    let mapped = flood_query(s, g, &[("returnCountOnly", "true".into()), ("f", "json".into())]).await?;
+    match mapped["count"].as_u64() {
+        Some(0) => return Ok(None),
+        Some(_) => {}
+        None => bail!("FEMA's flood map gave no count"),
+    }
+    let mut found: Vec<(FloodZone, Vec<Vec<LonLat>>)> = Vec::new();
+    let mut seen = 0usize;
+    for page in 0.. {
+        ensure!(page < FLOOD_PAGES, "FEMA's flood map has too many zones here");
+        let v = flood_query(
+            s,
+            g,
+            &[
+                ("where", format!("ZONE_SUBTY IS NULL OR ZONE_SUBTY <> '{MINIMAL}'")),
+                ("outFields", "FLD_ZONE,ZONE_SUBTY,SFHA_TF".into()),
+                ("returnGeometry", "true".into()),
+                ("geometryPrecision", "6".into()),
+                ("outSR", "4326".into()),
+                ("orderByFields", "OBJECTID".into()),
+                ("resultOffset", seen.to_string()),
+                ("f", "geojson".into()),
+            ],
+        )
+        .await?;
+        let rows = v["features"].as_array().context("FEMA's flood map answered without zones")?;
+        seen += rows.len();
+        found.extend(rows.iter().filter_map(|r| Some((flood_zone(&r["properties"])?, geojson_rings(&r["geometry"])))));
+        let more = v["exceededTransferLimit"].as_bool().or(v["properties"]["exceededTransferLimit"].as_bool()).unwrap_or(false);
+        if !more || rows.is_empty() {
+            break;
+        }
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut zones: Vec<FloodZone> = Vec::new();
+    let mut cells = vec![NO_ZONE; g.len()];
+    for (zone, rings) in found {
+        if zones.last() != Some(&zone) {
+            zones.push(zone);
+        }
+        for c in g.cells_in(&rings) {
+            cells[c] = zones.len() as u16 - 1;
+        }
+    }
+    Ok(Some(Flood { zones, cells }))
+}
+
+async fn flood_query(s: &Services, g: &Grid, more: &[(&str, String)]) -> anyhow::Result<Value> {
+    let req = client()?
+        .get(&s.flood)
+        .query(&[
+            ("geometry", bbox_text(g)),
+            ("geometryType", "esriGeometryEnvelope".into()),
+            ("inSR", "4326".into()),
+            ("spatialRel", "esriSpatialRelIntersects".into()),
+        ])
+        .query(more);
+    let v: Value = serde_json::from_slice(&fetch(s, req).await?).context("reading the flood map")?;
+    // An ArcGIS server says "no" with a 200.
+    ensure!(v.get("error").is_none(), "FEMA's flood map answered: {}", v["error"]["message"].as_str().unwrap_or("an error"));
+    Ok(v)
+}
+
+/// `None` for ground whose hazard is minimal, open water and the like.
+fn flood_zone(p: &Value) -> Option<FloodZone> {
+    let zone = p["FLD_ZONE"].as_str()?.trim().to_owned();
+    let sub = p["ZONE_SUBTY"].as_str().unwrap_or_default().to_uppercase();
+    let kind = if p["SFHA_TF"].as_str() == Some("T") {
+        if sub.contains("FLOODWAY") { FloodKind::Floodway } else { FloodKind::High }
+    } else if sub.contains("0.2 PCT") || sub.contains("REDUCED FLOOD") || sub.contains("LEVEE") {
+        FloodKind::Moderate
+    } else if zone == "D" {
+        FloodKind::Undetermined
+    } else {
+        return None;
+    };
+    Some(FloodZone { kind, zone })
+}
+
+/// Every ring of a GeoJSON polygon or multipolygon.
+fn geojson_rings(g: &Value) -> Vec<Vec<LonLat>> {
+    let ring = |r: &Value| -> Vec<LonLat> { r.as_array().into_iter().flatten().filter_map(|p| Some([p[0].as_f64()?, p[1].as_f64()?])).collect() };
+    let polygon = |p: &Value| p.as_array().into_iter().flatten().map(ring).filter(|r| r.len() >= 4).collect::<Vec<_>>();
+    match g["type"].as_str() {
+        Some("Polygon") => polygon(&g["coordinates"]),
+        Some("MultiPolygon") => g["coordinates"].as_array().into_iter().flatten().flat_map(polygon).collect(),
+        _ => vec![],
+    }
 }
 
 // ---- weather: Open-Meteo --------------------------------------------------
