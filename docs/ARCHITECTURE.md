@@ -37,13 +37,13 @@ that speaks the protocol can run the same collars.
 | `crates/op-ingest` | Collar endpoints and keys, report ingest, boundary and config dispatch, acks, slots, moves, escapes, pre-send checks | AGPL-3.0 |
 | `crates/op-analytics` | Telemetry rollup to Parquet, DataFusion, SQL console, export, coverage, fleet care, welfare | AGPL-3.0 |
 | `crates/op-brain` | The `Brain` trait and its backends; questions | AGPL-3.0 |
-| `crates/op-engine` | Decision cycle, signals, land reports, knowledge search, strips and schedules, MCP tools | AGPL-3.0 |
+| `crates/op-engine` | Decision cycle, signals, land data and the land library (Firecrawl Alexandria), knowledge search, strips and schedules, MCP tools | AGPL-3.0 |
 | `crates/op-alerts` | Alert rules, routing, channels, texts in and out, the relay client, Web Push | AGPL-3.0 |
 | `crates/op-reports` | Paddock record, NRCS 528, organic season, lease head-days, welfare | AGPL-3.0 |
 | `crates/op-import` | Animal CSV, paddock files, position history, collar cards | AGPL-3.0 |
 | `crates/op-fleet` | Units from the factory to the farm: registry, factory tests, provisioning, claim, firmware rollout, herd network, collar console ([`api/fleet.md`](api/fleet.md)) | AGPL-3.0 |
 | `crates/op-server` | axum: merges every crate's router, `/api/live`, the embedded web UI | AGPL-3.0 |
-| `crates/op-cli` | The `openpasture` binary: `serve`, `token`, `version` | AGPL-3.0 |
+| `crates/op-cli` | The `openpasture` binary: `serve`, `token`, `version`, and `land`, `research`, `alexandria` for agents at a prompt | AGPL-3.0 |
 | `apps/desktop` | Tauri 2 shell; embeds `op-server` | AGPL-3.0 |
 | `ui/` | React + MapLibre + Vite; one UI for desktop, browser and phone | AGPL-3.0 |
 | `tools/collar-bridge` | A real collar on USB serial, talking to a server; captures and replays exchanges (bench) | AGPL-3.0 |
