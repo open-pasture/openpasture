@@ -6,6 +6,7 @@ use chrono::{Datelike, NaiveDate};
 use serde_json::{Map, Value, json};
 
 use crate::calc::round;
+use crate::land_data::DayWeather;
 
 /// The years a normal is taken over, as the weather services do.
 const NORMAL: std::ops::RangeInclusive<i32> = 1991..=2020;
@@ -57,6 +58,23 @@ pub fn alerts(v: &Value, now: chrono::DateTime<chrono::Utc>) -> Vec<Value> {
         .collect();
     out.sort_by_key(|a| WORST.iter().position(|w| a["severity"] == **w).unwrap_or(WORST.len()));
     out
+}
+
+/// A day's weather out of Open-Meteo's daily history, as the farm's own import tells it.
+pub fn weather(v: &Value, day: NaiveDate) -> Option<DayWeather> {
+    let from = day - chrono::Duration::days(29);
+    let mut days: Vec<(String, f64, f64, f64)> = v["daily"]
+        .as_array()?
+        .iter()
+        .filter_map(|d| {
+            let date: NaiveDate = d["date"].as_str()?.parse().ok()?;
+            let of = |k: &str| d[k].as_f64();
+            (from..=day).contains(&date).then_some(())?;
+            Some((date.to_string(), of("temperature_min_c")?, of("temperature_max_c")?, of("precipitation_sum_mm")?))
+        })
+        .collect();
+    days.sort_by(|a, b| b.0.cmp(&a.0));
+    DayWeather::of(day, &days)
 }
 
 // ---- drought ---------------------------------------------------------------
@@ -318,6 +336,17 @@ mod tests {
         let v = climate(&short, d("2012-07-15"), false).unwrap();
         assert_eq!(v["month"]["rain_mm"], 20.0);
         assert!(v["month"]["normal_rain_mm"].is_null(), "21 years are not thirty: {v}");
+    }
+
+    #[test]
+    fn a_days_weather_needs_the_month_before_it() {
+        // fixed-date: long past
+        let daily: Vec<Value> = (0..31).map(|i| json!({ "date": (d("2012-06-14").unwrap() + chrono::Duration::days(i)).to_string(), "temperature_min_c": 21.0, "temperature_max_c": 38.04, "precipitation_sum_mm": 1.0 })).collect();
+        let v = json!({ "daily": daily });
+        let w = weather(&v, d("2012-07-14").unwrap()).unwrap();
+        assert_eq!((w.temp_max_c, w.rain_mm, w.rain_30_days_mm), (38.0, 1.0, 30.0));
+        assert!(weather(&v, d("2012-07-12").unwrap()).is_none(), "29 days are not thirty");
+        assert!(weather(&json!({}), d("2012-07-12").unwrap()).is_none());
     }
 
     #[test]

@@ -24,7 +24,7 @@ pub struct Land {
     /// A past day, YYYY-MM-DD. Default: now.
     #[arg(long)]
     date: Option<String>,
-    /// Only this layer: alerts, drought, place, climate, photos or records. Repeat for more.
+    /// Only this layer: alerts, weather, drought, place, climate, photos or records. Repeat for more.
     #[arg(long = "layer", value_name = "LAYER")]
     layers: Vec<String>,
     /// Ask Alexandria for what is missing first, and wait for it. Spends Firecrawl credits.

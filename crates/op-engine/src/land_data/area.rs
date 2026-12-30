@@ -380,6 +380,33 @@ pub struct DayWeather {
     pub rain_30_days_mm: f64,
 }
 
+impl DayWeather {
+    /// From `(date, low, high, rain)`, newest first, starting on `day`. Only
+    /// over a whole month of days: a sum of half of them would read as a dry spell.
+    pub fn of(day: NaiveDate, days: &[(String, f64, f64, f64)]) -> Option<Self> {
+        let (date, temp_min_c, temp_max_c, rain_mm) = days.first()?;
+        (*date == day.to_string() && days.len() == WEATHER_DAYS as usize).then(|| Self {
+            temp_min_c: round(*temp_min_c, 1),
+            temp_max_c: round(*temp_max_c, 1),
+            rain_mm: round(*rain_mm, 1),
+            rain_30_days_mm: round(days.iter().map(|d| d.3).sum(), 1),
+        })
+    }
+}
+
+const WEATHER_DAYS: i64 = 30;
+
+/// A day's weather from the farm's own import, which goes back [`super::HISTORY_YEARS`].
+pub async fn day_weather(ctx: &Ctx, day: NaiveDate) -> anyhow::Result<Option<DayWeather>> {
+    let days: Vec<(String, f64, f64, f64)> =
+        sqlx::query_as("SELECT date, temp_min_c, temp_max_c, rain_mm FROM land_weather WHERE date BETWEEN ? AND ? ORDER BY date DESC")
+            .bind((day - Duration::days(WEATHER_DAYS - 1)).to_string())
+            .bind(day.to_string())
+            .fetch_all(ctx.db())
+            .await?;
+    Ok(DayWeather::of(day, &days))
+}
+
 pub async fn on_day(ctx: &Ctx, area: &Polygon, day: NaiveDate) -> anyhow::Result<AreaDay> {
     let mut out = AreaDay::default();
     let Some(g) = load_grid(ctx).await? else { return Ok(out) };
@@ -405,25 +432,7 @@ pub async fn on_day(ctx: &Ctx, area: &Polygon, day: NaiveDate) -> anyhow::Result
         let kg = known(&v, &cells);
         out.standing_kg_ha = (!kg.is_empty()).then(|| round(mean(&kg), 0));
     }
-    let days: Vec<(String, f64, f64, f64)> =
-        sqlx::query_as("SELECT date, temp_min_c, temp_max_c, rain_mm FROM land_weather WHERE date BETWEEN ? AND ? ORDER BY date DESC")
-            .bind((day - Duration::days(29)).to_string())
-            .bind(day.to_string())
-            .fetch_all(ctx.db())
-            .await?;
-    // Only over a whole month of days: a sum of half of them would read as a dry spell.
-    if let Some((date, temp_min_c, temp_max_c, rain_mm)) = days.first()
-        && *date == day.to_string()
-        && days.len() == 30
-    {
-        let rain: f64 = days.iter().map(|d| d.3).sum();
-        out.weather = Some(DayWeather {
-            temp_min_c: round(*temp_min_c, 1),
-            temp_max_c: round(*temp_max_c, 1),
-            rain_mm: round(*rain_mm, 1),
-            rain_30_days_mm: round(rain, 1),
-        });
-    }
+    out.weather = day_weather(ctx, day).await?;
     Ok(out)
 }
 

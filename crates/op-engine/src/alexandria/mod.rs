@@ -210,7 +210,7 @@ pub async fn run(ctx: &Ctx, s: &Service, by: &Actor, wants: &[Want], again: bool
             if w.credits > 0 && spent + w.credits > limit {
                 let left = (limit - spent).max(0);
                 let m = format!(
-                    "This may cost {} credits and {left} are left of the farm's {limit} for 24 hours. The owner sets the limit in Settings, Land data.",
+                    "This may cost {} credits and {left} are left of the farm's {limit} for 24 hours. The owner sets the limit in Settings, Land lookups.",
                     w.credits
                 );
                 out[i] = Some(Err(Failure::new("daily_limit", m)));

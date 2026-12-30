@@ -124,14 +124,28 @@ async fn record_layers(ctx: &Ctx, s: Option<(&Service, &Actor)>) -> anyhow::Resu
     }))
 }
 
+/// What is asked about, and what decides which questions that takes.
+struct About<'a> {
+    g: &'a Ground,
+    day: Option<NaiveDate>,
+    today: NaiveDate,
+    /// See [`record_layers`].
+    records: Option<Vec<String>>,
+    /// The farm's time zone, when its own weather doesn't reach back to the day.
+    weather: Option<String>,
+}
+
 /// Every question a layer comes down to, for a day or for now. A photo takes a
 /// second one, which pass: see [`photo_want`].
-fn questions(g: &Ground, scope: &Scope, layer: Layer, day: Option<NaiveDate>, today: NaiveDate, records: Option<&[String]>) -> Vec<Want> {
+fn questions(a: &About, scope: &Scope, layer: Layer) -> Vec<Want> {
+    let About { g, day, today, .. } = *a;
     match (layer, day) {
         (Layer::Place, _) => vec![ask::place(g)],
         // In effect now, or not at all: the weather service keeps a week.
         (Layer::Alerts, Some(_)) => vec![],
         (Layer::Alerts, None) => vec![ask::alerts(g)],
+        (Layer::Weather, Some(d)) if d.year() >= ask::WEATHER_FROM => a.weather.iter().map(|tz| ask::weather(g, d, today, tz)).collect(),
+        (Layer::Weather, _) => vec![],
         (Layer::Drought, Some(d)) if d.year() < ask::DROUGHT_FROM => vec![],
         (Layer::Drought, Some(d)) => vec![ask::drought_year(g, d.year(), today)],
         (Layer::Drought, None) => {
@@ -141,7 +155,7 @@ fn questions(g: &Ground, scope: &Scope, layer: Layer, day: Option<NaiveDate>, to
         (Layer::Climate, _) => ask::climate(g, today),
         (Layer::Photos, Some(d)) if (d.year(), d.month()) < ask::PHOTOS_FROM => vec![],
         (Layer::Photos, _) => vec![ask::photo_search(g, day, today)],
-        (Layer::Records, _) => match (records, scope.shape.interior_point()) {
+        (Layer::Records, _) => match (&a.records, scope.shape.interior_point()) {
             (Some(layers), Some(at)) => vec![ask::records(at, day, layers)],
             _ => vec![],
         },
@@ -151,6 +165,16 @@ fn questions(g: &Ground, scope: &Scope, layer: Layer, day: Option<NaiveDate>, to
 /// How much of the farm each stored pass saw, by day.
 async fn clear_days(ctx: &Ctx) -> anyhow::Result<HashMap<String, f64>> {
     Ok(sqlx::query_as::<_, (String, f64)>("SELECT date, clear FROM land_scenes").fetch_all(ctx.db()).await?.into_iter().collect())
+}
+
+/// The farm's time zone when a day's weather has to be asked for: the farm's
+/// own import goes back only so far.
+async fn weather_due(ctx: &Ctx, day: Option<NaiveDate>) -> anyhow::Result<Option<String>> {
+    let Some(day) = day else { return Ok(None) };
+    if land_data::day_weather(ctx, day).await?.is_some() {
+        return Ok(None);
+    }
+    Ok(Some(ctx.store().get_farm().await?.map_or_else(|| "UTC".to_owned(), |f| f.timezone)))
 }
 
 /// The photo to fetch, once the search for its pass has an answer.
@@ -171,6 +195,7 @@ pub async fn fetch(ctx: &Ctx, s: &Service, by: &Actor, scope: &Scope, day: Optio
     let now = time::now();
     let today = now.date_naive();
     let records = if layers.contains(&Layer::Records) { record_layers(ctx, Some((s, by))).await? } else { None };
+    let about = About { g: &g, day, today, records, weather: weather_due(ctx, day).await? };
     let mut refused: Vec<Failure> = Vec::new();
     let mut ask_for = async |wants: Vec<Want>| -> anyhow::Result<()> {
         let mut ask = Vec::new();
@@ -188,7 +213,7 @@ pub async fn fetch(ctx: &Ctx, s: &Service, by: &Actor, scope: &Scope, day: Optio
     };
     // The order of `ALL` is the order they get what is left of the day's credits.
     let layers: Vec<Layer> = Layer::ALL.into_iter().filter(|l| layers.contains(l)).collect();
-    ask_for(layers.iter().flat_map(|l| questions(&g, scope, *l, day, today, records.as_deref())).collect()).await?;
+    ask_for(layers.iter().flat_map(|l| questions(&about, scope, *l)).collect()).await?;
     if layers.contains(&Layer::Photos)
         && let Some(w) = photo_want(ctx, &g, day, today).await?
     {
@@ -373,20 +398,34 @@ pub async fn look(ctx: &Ctx, scope: &Scope, day: Option<NaiveDate>, layers: &[La
     if alexandria::key(ctx).is_none() {
         out["needs"] = json!("key");
     }
-    let record_layers = record_layers(ctx, None).await?;
+    let about = About { g: &g, day, today, records: record_layers(ctx, None).await?, weather: weather_due(ctx, day).await? };
     let mut said = Map::new();
     let (mut credits, mut missing) = (0, BTreeSet::new());
     for layer in Layer::ALL.into_iter().filter(|l| layers.contains(l)) {
-        let wants = questions(&g, scope, layer, day, today, record_layers.as_deref());
+        let wants = questions(&about, scope, layer);
         let stored = all_stored(ctx, &wants).await?;
         for (w, _) in wants.iter().zip(&stored).filter(|(w, s)| Due::Failed.covers(s, w, now)) {
             credits += w.credits;
             missing.insert(layer);
         }
-        let answers: Vec<Value> = stored.iter().filter_map(|s| s.answer.as_ref().map(|a| a.data.clone())).collect();
+        let mut answers: Vec<Value> = stored.iter().filter_map(|s| s.answer.as_ref().map(|a| a.data.clone())).collect();
+        if layer == Layer::Drought && day.is_none() && list {
+            // The years somebody looked up before are on the chart too.
+            let before: Vec<Want> = (ask::DROUGHT_FROM..=today.year() - DROUGHT_YEARS).map(|y| ask::drought_year(&g, y, today)).collect();
+            answers.extend(all_stored(ctx, &before).await?.into_iter().filter_map(|s| s.answer.map(|a| a.data)));
+        }
         let mut e = match layer {
             Layer::Place => entry(&stored, answers.first().map(read::place)),
             Layer::Alerts if day.is_some() => continue,
+            // Now, or on a day the farm's own weather covers: it is with the land.
+            Layer::Weather if about.weather.is_none() => continue,
+            Layer::Weather => {
+                let mut e = entry(&stored, day.zip(answers.first()).and_then(|(d, a)| read::weather(a, d)).map(|w| json!(w)));
+                if e.get("asked_at").is_some() {
+                    e["sources"] = json!([{ "name": "Open-Meteo, ERA5", "url": "https://open-meteo.com/" }]);
+                }
+                e
+            }
             Layer::Alerts => {
                 // None in effect is an answer: the farmer may rely on it.
                 entry(&stored, answers.first().map(|a| json!({ "alerts": read::alerts(a, now) })))
@@ -429,7 +468,7 @@ pub async fn look(ctx: &Ctx, scope: &Scope, day: Option<NaiveDate>, layers: &[La
                 e["data"] = photos;
                 e
             }
-            Layer::Records if record_layers.is_none() => json!({
+            Layer::Records if about.records.is_none() => json!({
                 "status": "not_yet",
                 "reason": "Alexandria doesn't have parcels, deeds, zoning and old aerial photos yet. They appear here once it does.",
             }),
@@ -437,10 +476,14 @@ pub async fn look(ctx: &Ctx, scope: &Scope, day: Option<NaiveDate>, layers: &[La
                 let mut e = entry(&stored, answers.first().map(read::records));
                 // A paddock nobody asked about by itself still has the farm's.
                 if e["status"] == "not_asked" && scope.kind != "farm" {
-                    let whole = all_stored(ctx, &questions(&g, &farm, layer, day, today, record_layers.as_deref())).await?;
+                    let whole = all_stored(ctx, &questions(&about, &farm, layer)).await?;
                     if let Some(a) = whole.first().and_then(|s| s.answer.as_ref()) {
                         e = entry(&whole, Some(read::records(&a.data)));
                         e["of"] = json!("farm");
+                        // Its own are there to ask for by name, not something it lacks.
+                        if missing.remove(&layer) {
+                            credits -= wants.iter().map(|w| w.credits).sum::<i64>();
+                        }
                     }
                 }
                 e
@@ -462,6 +505,7 @@ pub async fn look(ctx: &Ctx, scope: &Scope, day: Option<NaiveDate>, layers: &[La
 /// Why there is nothing for a day before a layer's record starts.
 fn before(layer: Layer) -> &'static str {
     match layer {
+        Layer::Weather => "Weather for every day starts in 1940.",
         Layer::Drought => "The Drought Monitor starts in January 2000.",
         Layer::Photos => "These satellite photos start in November 2016.",
         _ => "Nothing on record that far back.",
@@ -469,9 +513,10 @@ fn before(layer: Layer) -> &'static str {
 }
 
 /// How to read [`look`], for an agent.
-pub const NOTES: [&str; 6] = [
+pub const NOTES: [&str; 7] = [
     "land is the farm's own copy for exactly this ground; layers are for the farm and its county unless a layer says of: farm or paddock.",
     "status: hit, empty (looked and there is nothing), no_coverage (no source for this ground or day), error (the source failed; try later), not_asked, not_yet (Alexandria doesn't have it yet). Only hit and empty are facts about the land.",
+    "On a past day, land_on_day is the farm's own record of it. layers.weather is there when that doesn't reach back so far.",
     "drought.history is by county: a week's class is the worst that at least half the county was in. climate compares with 1991 to 2020; drier_years counts the years with less rain over the same twelve months.",
     "Records carry the dates they describe. match: on_date covers the day asked about; bracketed is inferred from the copies either side; before and after, under nearby, are not the answer for that day.",
     "missing says what fetching would add and about how many credits it costs.",

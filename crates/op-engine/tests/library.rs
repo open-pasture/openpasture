@@ -73,6 +73,15 @@ fn answer(what: &str, o: &Value) -> Value {
             json!({ "counties": [{ "name": "Butler County", "weeks": [{ "map_date": format!("{year}-07-10"), "valid_start": format!("{year}-07-10"), "valid_end": format!("{year}-07-16"), "none": 0, "d0": 0, "d1": 0, "d2": 100, "d3": 0, "d4": 0 }] }], "sources": source("U.S. Drought Monitor") })
         }
         "rcc-acis-org/weather-history/monthly_climate_history" => json!({ "months": months(o), "sources": source("NOAA nClimGrid") }),
+        "open-meteo-com/weather/historical_daily" => {
+            let of = |k: &str| o[k].as_str().unwrap().parse::<NaiveDate>().unwrap();
+            let daily: Vec<Value> = of("start_date")
+                .iter_days()
+                .take_while(|d| *d <= of("end_date"))
+                .map(|d| json!({ "date": d, "temperature_min_c": 20.0, "temperature_max_c": 35.0, "precipitation_sum_mm": 2.0 }))
+                .collect();
+            json!({ "daily": daily, "timezone": o["timezone"] })
+        }
         "earth-search-aws-element84-com/satellite-imagery/search_scenes" => {
             let date = o["end"].as_str().map_or(day(5), str::to_owned);
             json!({ "scenes": [{ "id": format!("S2A_{}", date.replace('-', "")), "date": date, "cloud_cover_pct": 3.0, "covers_geometry": true }], "sources": source("Element 84 Earth Search") })
@@ -425,13 +434,30 @@ async fn a_day_in_the_past_is_its_own_question() {
     let before = t.look(Some(day)).await;
     assert_eq!(before["layers"]["climate"]["data"]["month"]["month"], "2017-07", "on record already");
     assert!(before["layers"].get("alerts").is_none(), "nobody keeps old warnings");
-    assert_eq!(before["missing"], json!({ "layers": ["drought", "photos"], "credits": 15 }), "a search, a photo and a year of drought: {before}");
+    assert_eq!(
+        before["missing"],
+        json!({ "layers": ["weather", "drought", "photos"], "credits": 16 }),
+        "a month of days, a search, a photo and a year of drought: {before}"
+    );
     t.fetch(&t.farm().await, Some(day), Due::Failed).await;
-    assert_eq!(t.asked(), ["drought_history", "render_clip", "search_scenes"]);
+    assert_eq!(t.asked(), ["drought_history", "historical_daily", "render_clip", "search_scenes"]);
     let v = t.look(Some(day)).await;
+    assert_eq!(v["layers"]["weather"]["data"], json!({ "temp_min_c": 20.0, "temp_max_c": 35.0, "rain_mm": 2.0, "rain_30_days_mm": 60.0 }));
+    assert_eq!(v["layers"]["weather"]["sources"][0]["name"], "Open-Meteo, ERA5");
     assert_eq!(v["layers"]["drought"]["data"]["history"]["week"]["class"], "D2");
     assert_eq!(v["layers"]["photos"]["data"]["photos"].as_array().unwrap().len(), 2);
     assert!(v.get("missing").is_none(), "{v}");
+    // A day the farm's own weather covers is never bought.
+    let own: NaiveDate = "2019-07-12".parse().unwrap(); // fixed-date: long past
+    for d in own.iter_days().rev().take(30) {
+        sqlx::query("INSERT INTO land_weather VALUES (?, 1, 2, 3, 4, 5)").bind(d.to_string()).execute(t.ctx.db()).await.unwrap();
+    }
+    let v = t.look(Some(own)).await;
+    assert_eq!(v["missing"]["layers"], json!(["drought", "photos"]));
+    assert!(v["layers"].get("weather").is_none());
+    let now = t.look(None).await;
+    let years: Vec<&str> = now["layers"]["drought"]["data"]["history"]["years"].as_array().unwrap().iter().filter_map(|y| y["year"].as_str()).collect();
+    assert!(years.contains(&"2017"), "a year looked up stays on the chart: {years:?}");
     // fixed-date: long past
     let old = t.look(Some("1936-07-12".parse().unwrap())).await;
     assert_eq!((old["layers"]["drought"]["status"].as_str(), old["layers"]["photos"]["status"].as_str()), (Some("no_coverage"), Some("no_coverage")));
@@ -458,6 +484,7 @@ async fn the_parcels_records_come_once_alexandria_has_them() {
     let paddock = Scope { kind: "paddock", id: Some("pad_1".into()), name: None, shape };
     let look = async || library::look(&t.ctx, &paddock, None, &Layer::ALL, false).await.unwrap()["layers"]["records"].clone();
     assert_eq!(look().await["of"], "farm");
+    assert!(library::look(&t.ctx, &paddock, None, &Layer::ALL, false).await.unwrap().get("missing").is_none(), "nothing it lacks");
     t.asked();
     t.fetch(&paddock, None, Due::Failed).await;
     assert_eq!(t.asked(), ["history"], "the rest is the farm's already");

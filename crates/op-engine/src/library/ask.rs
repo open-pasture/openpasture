@@ -20,6 +20,8 @@ pub enum Layer {
     Place,
     /// Weather watches, warnings and advisories in effect.
     Alerts,
+    /// A past day's weather, before the farm's own begins.
+    Weather,
     /// The U.S. Drought Monitor: now, and week by week since 2000.
     Drought,
     /// Rain and temperature by month since 1895.
@@ -32,12 +34,13 @@ pub enum Layer {
 
 impl Layer {
     /// What matters soonest first: the daily limit may stop the rest.
-    pub const ALL: [Layer; 6] = [Layer::Alerts, Layer::Drought, Layer::Place, Layer::Climate, Layer::Photos, Layer::Records];
+    pub const ALL: [Layer; 7] = [Layer::Alerts, Layer::Weather, Layer::Drought, Layer::Place, Layer::Climate, Layer::Photos, Layer::Records];
 
     pub fn name(self) -> &'static str {
         match self {
             Layer::Place => "place",
             Layer::Alerts => "alerts",
+            Layer::Weather => "weather",
             Layer::Drought => "drought",
             Layer::Climate => "climate",
             Layer::Photos => "photos",
@@ -93,6 +96,20 @@ pub fn place(g: &Ground) -> Want {
 
 pub fn alerts(g: &Ground) -> Want {
     want("api-weather-gov", "weather/alerts_active", json!({ "geometry": g.shape() }), Some(Duration::hours(12)))
+}
+
+/// The first year with weather for every day.
+pub const WEATHER_FROM: i32 = 1940;
+
+/// Every day of the month a day is in and the one before it, so the thirty days
+/// up to it are there and the rest of the month is the same question.
+pub fn weather(g: &Ground, day: NaiveDate, today: NaiveDate, tz: &str) -> Want {
+    let first = day.with_day(1).unwrap_or(day);
+    let whole = first + Months::new(1) - Duration::days(1);
+    let end = whole.min(today - Duration::days(1));
+    let at = g.middle();
+    let options = json!({ "latitude": at["coordinates"][1], "longitude": at["coordinates"][0], "start_date": (first - Months::new(1)).to_string(), "end_date": end.to_string(), "timezone": tz });
+    Want { credits: 1, ..want("open-meteo-com", "weather/historical_daily", options, (end < whole).then(|| Duration::days(1))) }
 }
 
 const DROUGHT: &str = "droughtmonitor-unl-edu";

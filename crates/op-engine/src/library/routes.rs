@@ -267,7 +267,7 @@ pub fn tools() -> [ToolSpec; 2] {
     [
         ToolSpec {
             name: "look_up_land",
-            description: "Everything on record about the farm, a paddock or any shape on it, now or on a past day: its land data (slope, soils, flood zones, greenness, standing grass), weather alerts, drought since 2000, rain and temperature by month since 1895 against normal, satellite photo dates since 2016, and the parcel's deeds, zoning and old aerial photos where Alexandria has them. Free. missing lists what isn't on record yet: fetch_land gets it. notes says how to read it.",
+            description: "Everything on record about the farm, a paddock or any shape on it, now or on a past day: its land data (slope, soils, flood zones, greenness, standing grass), weather alerts, a past day's weather since 1940, drought since 2000, rain and temperature by month since 1895 against normal, satellite photo dates since 2016, and the parcel's deeds, zoning and old aerial photos where Alexandria has them. Free. missing lists what isn't on record yet: fetch_land gets it. notes says how to read it.",
             input_schema: schema.clone(),
             read: true,
             brain: true,

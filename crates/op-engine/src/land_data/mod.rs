@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::Row;
 
-pub use area::{AreaFlood, AreaLand, NOTES, describe, flood, on_day};
+pub use area::{AreaFlood, AreaLand, DayWeather, NOTES, day_weather, describe, flood, on_day};
 use grid::Grid;
 pub use routes::{router, tool};
 use sources::{FloodZone, Pass, Services, SoilUnit};
