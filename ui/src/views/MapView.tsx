@@ -390,7 +390,7 @@ export function MapView() {
       const p = store.get().state?.paddocks.find((x) => x.id === a.id);
       if (!p || modeRef.current.k !== "idle") return;
       setSheet({ k: "paddock", id: p.id, act: a.act });
-      fitPolys(map, [p.geometry], isPhone() ? { top: 72, bottom: 220, left: 40, right: 40 } : { ...roomFor(map.getContainer()), right: 340 }, true);
+      if (!a.still) fitPolys(map, [p.geometry], isPhone() ? { top: 72, bottom: 220, left: 40, right: 40 } : { ...roomFor(map.getContainer()), right: 340 }, true);
     } else if (a.k === "collar") focusCollar(a.id);
     else if (a.k === "collars") focusCollars(a.ids);
     else if (a.k === "hover") hover(a.id);

@@ -12,6 +12,7 @@ import { Button, Input, Segmented } from "../../ui";
 import { NumberField } from "../../ui/NumberField";
 import { DrawHint } from "../../map/DrawHint";
 import { useDrawing, type ToolProps } from "../../map/tools";
+import { FeatureSheet } from "./sheet";
 import { circle, endOfDay, HAZARD_RADIUS_M, localDate, modeFor, scopePaddock, spec, type Shape } from "./model";
 
 const made = new Map<FeatureKind, ComponentType<ToolProps>>();
@@ -26,7 +27,7 @@ export function toolFor(kind: FeatureKind): ComponentType<ToolProps> {
   return t;
 }
 
-function FeatureTool({ kind, map, draw, done }: ToolProps & { kind: FeatureKind }) {
+function FeatureTool({ kind, map, draw, ctx, done }: ToolProps & { kind: FeatureKind }) {
   const s = spec(kind);
   const [shape, setShape] = useState<Shape>(s.shapes[0]);
   const { drawn, geometry, corners } = useDrawing(draw, modeFor(kind, shape));
@@ -63,8 +64,11 @@ function FeatureTool({ kind, map, draw, done }: ToolProps & { kind: FeatureKind 
     setBusy(true);
     setErr(undefined);
     try {
-      putFeature(await featuresApi.create(body));
+      const f = await featuresApi.create(body);
+      putFeature(f);
       done();
+      // The farm's edge is what its ground is looked up by: its sheet leads there.
+      if (kind === "farm_boundary") ctx.openSheet(<FeatureSheet key={f.id} id={f.id} select={() => {}} close={() => ctx.openSheet(null)} />);
     } catch (e) {
       setErr((e as Error).message);
       setBusy(false);

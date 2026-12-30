@@ -16,6 +16,7 @@ const LAYERS: { kind: LandKind; label: string; from: From }[] = [
   { kind: "slope", label: "Slope", from: "elevation" },
   { kind: "low", label: "Low ground", from: "elevation" },
   { kind: "soil", label: "Soil", from: "soil" },
+  { kind: "flood", label: "Flood zones", from: "flood" },
   { kind: "green", label: "Greenness by day", from: "satellite" },
 ];
 LAYERS.forEach((l, i) =>

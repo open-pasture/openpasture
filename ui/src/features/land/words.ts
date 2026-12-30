@@ -2,7 +2,7 @@
 
 import type { LandArea } from "../../api/land";
 import type { Fmt } from "../../units";
-import { perArea, soilName } from "./cells";
+import { floodLabel, perArea, soilName } from "./cells";
 
 const HELD = { cold: "too cold", heat: "too hot", "dry soil": "soil too dry" };
 const pct = (v: number) => `${Math.round(v * 100)}%`;
@@ -27,6 +27,8 @@ export function landLines(a: LandArea, u: Fmt, area_ha: number): [string, string
   }
   const soils = a.soils ?? [];
   if (soils[0]) out.push(["soil", `${soilName(soils[0].name)}${soils[0].share < 0.995 ? `, ${pct(soils[0].share)}` : ""}`]);
+  // The worst zone first; in none, it says so once.
+  if (a.flood) out.push(["flood zone", a.flood.length ? a.flood.map((f) => `${pct(f.share)} ${floodLabel(f.kind).toLowerCase()}`).join("\n") : "none"]);
   // A normal year's whole growth over the paddock, where USDA gives it for most of the ground.
   const known = soils.filter((s) => s.production_kg_ha_yr !== undefined);
   const share = known.reduce((n, s) => n + s.share, 0);

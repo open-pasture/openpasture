@@ -1,4 +1,4 @@
-// Slope, low ground, soil and greenness on the map: the server's grid as an image, one pixel a cell,
+// Slope, low ground, soil, flood zones and greenness on the map: the server's grid as an image, one pixel a cell,
 // in slot-fill (above the imagery, under the paddock outlines). In 3D it lies on the ground.
 
 import type { ImageSource, MapMouseEvent } from "maplibre-gl";
@@ -9,9 +9,11 @@ import { errorText } from "../../store/action";
 import { LAYER_OF, paint, rule, valueAt, type LandKind } from "./cells";
 import { landHere, landKey } from "./state";
 
-export const TITLES: Record<LandKind, string> = { slope: "Slope", low: "Low ground", soil: "Soil", green: "Greenness", grass: "Grass" };
+export const TITLES: Record<LandKind, string> = { slope: "Slope", low: "Low ground", soil: "Soil", flood: "Flood zones", green: "Greenness", grass: "Grass" };
 const STRIPS: Partial<Record<LandKind, [string, string]>> = { green: ["bare or dormant", "dense"], grass: ["short", "tall"] };
 const NOTES: Partial<Record<LandKind, string>> = { grass: "An estimate from weather, soil, satellite and grazing." };
+// What a cell without a value means.
+const NOTHING: Partial<Record<LandKind, string>> = { green: "Not seen that day", flood: "In no flood zone" };
 // Days that saw less of the farm than this would show mostly holes.
 const MIN_CLEAR = 0.5;
 
@@ -29,7 +31,7 @@ export function mountLand(ctx: OverlayCtx, kind: LandKind): OverlayHandle {
 
   const here = () => {
     const v = at && shown ? valueAt(shown, at.lng, at.lat) : undefined;
-    landHere.set(v === undefined ? "" : v === null ? (kind === "green" ? "Not seen that day" : "Unknown here") : rule(kind, shown!, unitsNow().units).say(v));
+    landHere.set(v === undefined ? "" : v === null ? NOTHING[kind] ?? "Unknown here" : rule(kind, shown!, unitsNow().units).say(v));
   };
   const point = (e: MapMouseEvent) => {
     at = e.lngLat;
@@ -54,7 +56,8 @@ export function mountLand(ctx: OverlayCtx, kind: LandKind): OverlayHandle {
       map.addLayer({ id, type: "raster", source: id, paint: { "raster-resampling": "nearest", "raster-fade-duration": 0 } }, ctx.beforeId("slot-fill"));
     }
     (map.getSource(id) as ImageSource).updateImage({ image: canvas });
-    landKey.set({ ...head, steps: r.steps, days, day: l.meta.date, today, pick: load });
+    const note = kind === "flood" && !l.values.some((v) => v !== null) ? "FEMA maps no flood zone on this farm." : head.note;
+    landKey.set({ ...head, note, steps: r.steps, days, day: l.meta.date, today, pick: load });
     here();
   };
 

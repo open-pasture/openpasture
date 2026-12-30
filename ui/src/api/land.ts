@@ -1,11 +1,11 @@
-// Land data: elevation, soil, weather and satellite greenness imported for the farm's own ground, and
+// Land data: elevation, soil, flood zones, weather and satellite greenness imported for the farm's own ground, and
 // the standing grass modelled from them
 // (docs/API.md, "Land data").
 
 import { get, post } from "./http";
 
 export interface LandSource {
-  source: "elevation" | "soil" | "weather" | "satellite";
+  source: "elevation" | "soil" | "flood" | "weather" | "satellite";
   provider: string;
   status: "pending" | "importing" | "ready" | "unavailable" | "failed";
   reason?: string;
@@ -20,11 +20,14 @@ export interface LandData {
   satellite: { passes: number; first: string | null; last: string | null };
 }
 
-export type LandLayerName = "elevation" | "slope" | "aspect" | "wetness" | "soil" | "ndvi" | "grass";
+export type LandLayerName = "elevation" | "slope" | "aspect" | "wetness" | "soil" | "flood" | "ndvi" | "grass";
 export interface SoilUnit { key: string; name: string; drainage?: string; flooding?: string; available_water_cm?: number; production_kg_ha_yr?: number; ecological_site?: string }
+// FEMA's zones. high: under water in the flood with a 1% chance each year; floodway: its current;
+// moderate: up to a 0.2% chance, or behind a levee; undetermined: nobody has worked it out.
+export interface FloodZone { kind: "undetermined" | "moderate" | "high" | "floodway"; zone: string }
 export interface LandLayer {
   name: LandLayerName;
-  meta: { wet_from?: number; units?: SoilUnit[]; date?: string };
+  meta: { wet_from?: number; units?: SoilUnit[]; zones?: FloodZone[]; date?: string };
   bbox: [number, number, number, number]; // west, south, east, north
   cell_m: number; nx: number; ny: number;
   values: (number | null)[]; // row by row from the north-west; null is unknown
@@ -44,6 +47,7 @@ export interface LandArea {
   covered: number;
   terrain?: { elevation_min_m: number; elevation_max_m: number; slope_mean_pct: number; steep_share: number; faces: Partial<Record<"north" | "east" | "south" | "west" | "flat", number>>; wet_share: number };
   soils?: (SoilUnit & { share: number })[];
+  flood?: (FloodZone & { share: number })[]; // empty: mapped, and in no zone. Absent: no map.
   greenness?: { latest?: LandSeen; usual_ndvi?: number; usual_passes: number; recent?: LandSeen[] };
   grass?: LandGrass;
 }

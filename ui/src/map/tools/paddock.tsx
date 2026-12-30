@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type Paddock } from "../../api";
+import { ask } from "../../shell/bus";
 import { store } from "../../store";
 import { Button, Input } from "../../ui";
 import { attempt } from "../../util";
@@ -20,9 +21,11 @@ export function PaddockTool({ draw, done }: ToolProps) {
     const g = current(draw);
     if (!g) return;
     return attempt(async () => {
-      await api.createPaddock({ name: name.trim() || nextName(store.get().state?.paddocks ?? []), geometry: g });
+      const p = await api.createPaddock({ name: name.trim() || nextName(store.get().state?.paddocks ?? []), geometry: g });
       done();
       await store.refresh();
+      // What is known about the ground just drawn.
+      ask({ k: "paddock", id: p.id, still: true });
     }, { busy: setBusy, failed: setErr });
   };
 

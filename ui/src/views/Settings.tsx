@@ -45,7 +45,7 @@ export function SettingsView({ rest }: { rest: string }) {
     },
     {
       id: "land", group: "Farm", label: "Land data", order: SETTINGS.land,
-      about: "Weather comes without a key. A Firecrawl key adds satellite grass readings, drought and flood risk for each paddock, on the map and in decisions.",
+      about: "Weather, soils, flood zones and greenness come without a key. A Firecrawl key adds weather alerts, drought, rain since 1895, satellite photos and research to Land, to the daily decision and for your agents.",
       node: <Secret name="firecrawl_api_key" set={isSet("firecrawl_api_key")} onSaved={reload} />,
     },
     {
