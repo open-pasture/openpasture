@@ -614,7 +614,8 @@ async fn a_measured_height_or_logged_hay_changes_the_grass() {
     let grass = async || t.describe(json!({ "paddock_id": paddock })).await.unwrap()["grass"].clone();
     let before = grass().await;
 
-    for d in 0..8 {
+    // From tomorrow back: an hour on from late evening is the next day.
+    for d in -1..8 {
         sqlx::query("INSERT INTO feed_log (id, herd_id, date, kg_dm, kind, created_at) VALUES (?, ?, ?, 1180, 'hay', '')")
             .bind(format!("fed_{d}"))
             .bind(&herd)
@@ -630,14 +631,15 @@ async fn a_measured_height_or_logged_hay_changes_the_grass() {
     assert_eq!(fed["eaten_kg_ha_week"], 0.0, "all hay: {fed}");
     assert!(fed["standing_kg_ha"].as_f64() > before["standing_kg_ha"].as_f64());
 
+    let then = t.soon() + chrono::Duration::hours(1);
     sqlx::query("INSERT INTO paddock_heights (id, paddock_id, at, height_cm, by, created_at) VALUES ('hgt_1', ?, ?, 12.7, '{}', ?)")
         .bind(&paddock)
-        .bind(time::to_db(&time::now()))
-        .bind(time::to_db(&time::now()))
+        .bind(time::to_db(&then))
+        .bind(time::to_db(&then))
         .execute(t.ctx.db())
         .await
         .unwrap();
-    t.run(t.soon() + chrono::Duration::hours(1)).await;
+    t.run(then).await;
     let v = grass().await;
     assert!((v["standing_kg_ha"].as_f64().unwrap() - 1680.0).abs() < 5.0, "5 inches at 336 kg/ha: {v}");
     let width = |v: &Value| (v["likely_high_kg_ha"].as_f64().unwrap() - v["likely_low_kg_ha"].as_f64().unwrap()) / v["standing_kg_ha"].as_f64().unwrap();
