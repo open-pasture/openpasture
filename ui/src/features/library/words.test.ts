@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Polygon } from "../../api";
-import { awayText, crop, droughtClass, droughtWord, fields, gridFrame, ground, hashAt, linked, missingText, nearest, parseAt, path, pixel, rankText, safeUrl, spanText, stepText, ticks, weekOf, yearsOn, type Frame } from "./words";
+import { awayText, crop, droughtClass, droughtWord, fields, gridFrame, ground, hashAt, linked, missingText, nearest, nearestEnd, parseAt, path, pixel, rankText, safeUrl, spanText, stateText, stepText, ticks, weekOf, yearsOn, type Frame } from "./words";
 
 const near = (a: number, b: number, by = 1e-6) => expect(Math.abs(a - b)).toBeLessThan(by);
 
@@ -94,6 +94,20 @@ describe("records", () => {
     expect(spanText({ from: "2018-01-25", to: "2018-01-25" })).toBe("Jan 25, 2018"); // fixed-date: long past
     expect(spanText({ from: "2018-01-25", to: null })).toBe("since Jan 25, 2018"); // fixed-date: long past
     expect(spanText({ from: null, to: null })).toBeUndefined();
+  });
+  test("from another day are as far off as their nearer end", () => {
+    const year = { from: "2019-01-01", to: "2019-12-31" }; // fixed-date: long past
+    expect([nearestEnd(year, "2022-06-30"), nearestEnd(year, "2012-06-30")]).toEqual(["2019-12-31", "2019-01-01"]); // fixed-date: long past
+    expect(nearestEnd({ from: null, to: "2019-12-31" }, "2012-06-30")).toBe("2019-12-31"); // fixed-date: long past
+    expect(nearestEnd(undefined, "2012-06-30")).toBeUndefined(); // fixed-date: long past
+  });
+  test("say why there is none, without hiding those from other days", () => {
+    const one = { summary: "Deed" };
+    const say = (status: string, nearby = [] as { summary: string }[], records = [] as { summary: string }[]) => stateText({ status, records, nearby });
+    expect(say("empty")).toBe("Looked, and there is nothing on record.");
+    expect(say("empty", [one])).toBe("Nothing for that day. The nearest on record:");
+    expect(say("inferred", [], [one])).toBeUndefined();
+    expect(say("a_new_one")).toBe("Nothing came back for this.");
   });
   test("open onto their own fields, whatever they are", () => {
     expect(fields({ class: "Agricultural", value: { land: 1200, building: null }, buyers: ["A", "B"], lots: [{ n: 1 }] })).toEqual([["class", "Agricultural"], ["value land", "1200"], ["buyers", "A, B"], ["lots 1 n", "1"]]);

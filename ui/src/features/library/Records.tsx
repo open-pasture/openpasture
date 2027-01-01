@@ -4,14 +4,7 @@
 
 import type { LandRecord, Records } from "../../api/library";
 import { Out, Prose } from "./Bits";
-import { awayText, fields, recordName, RECORDS, spanText } from "./words";
-
-const STATE: Record<string, string> = {
-  empty: "Looked, and there is nothing on record.",
-  no_coverage: "No source covers this for the county.",
-  nearby_only: "Nothing for that day. The nearest on record:",
-  error: "The source didn't answer.",
-};
+import { awayText, fields, nearestEnd, recordName, RECORDS, spanText, stateText } from "./words";
 
 export function RecordList({ r, of, day }: { r: Records; of?: "farm"; day?: string }) {
   // Those with a name of their own first, in its order.
@@ -28,7 +21,7 @@ export function RecordList({ r, of, day }: { r: Records; of?: "farm"; day?: stri
       {layers.map(([name, l]) => (
         <section key={name}>
           <h3>{recordName(name)}{spanText(l.known_dates) && <span>on record {spanText(l.known_dates)}</span>}</h3>
-          {STATE[l.status] && !l.records.length && <p className="lnone">{STATE[l.status]}</p>}
+          {stateText(l) && <p className="lnone">{stateText(l)}</p>}
           <ul>{l.records.map((x, i) => <One key={i} r={x} />)}</ul>
           {l.nearby.length > 0 && <ul className="lnear" aria-label="Nearest on record">{l.nearby.map((x, i) => <One key={i} r={x} day={day} />)}</ul>}
         </section>
@@ -40,7 +33,7 @@ export function RecordList({ r, of, day }: { r: Records; of?: "farm"; day?: stri
 function One({ r, day }: { r: LandRecord; day?: string }) {
   const rows = fields(r.data);
   const span = spanText(r.describes);
-  const at = r.describes?.from ?? r.describes?.to;
+  const at = day && nearestEnd(r.describes, day);
   const head = (
     <>
       <b>{r.summary ?? "A record"}</b>

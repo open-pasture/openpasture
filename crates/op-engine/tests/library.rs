@@ -497,6 +497,23 @@ async fn the_parcels_records_come_once_alexandria_has_them() {
     assert!(look().await.get("of").is_none());
 }
 
+/// A farm that has been told there is no such tool starts using it by itself once there is.
+#[tokio::test]
+async fn a_farm_already_running_notices_when_the_records_arrive() {
+    let t = setup(World::default()).await;
+    t.set_key();
+    t.draw_boundary().await;
+    let mut last = None;
+    library::keep_current(&t.ctx, &t.service, t.soon(), &mut last).await.unwrap();
+    assert_eq!(t.look(None).await["layers"]["records"]["status"], "not_yet");
+    t.asked();
+
+    t.world.lock().unwrap().records = true;
+    library::keep_current(&t.ctx, &t.service, t.soon() + chrono::Duration::hours(1), &mut last).await.unwrap();
+    assert_eq!(t.asked(), ["history"], "nothing else is asked twice");
+    assert_eq!(t.look(None).await["layers"]["records"]["status"], "hit");
+}
+
 #[tokio::test]
 async fn agents_read_for_free_and_spend_only_as_a_manager() {
     let t = setup(World::default()).await;

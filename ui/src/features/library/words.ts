@@ -1,7 +1,7 @@
 // What the land library says, in a farmer's words, and where a point of the ground falls in a
 // picture of it. Pure, so it is tested without a page.
 
-import type { Climate, ClimateMonth, DroughtClass, LayerName, Photo } from "../../api/library";
+import type { Climate, ClimateMonth, DroughtClass, LayerName, Photo, RecordLayer } from "../../api/library";
 import type { LonLat, Polygon } from "../../api";
 import { num, type Units } from "../../units";
 
@@ -141,6 +141,19 @@ export const photoFor = (photos: Photo[], day?: string) => nearest(photos, day);
 export const RECORDS: Record<string, string> = { assessor: "Parcel and value", deeds: "Deeds", zoning: "Zoning", imagery: "Old aerial photos" };
 export const recordName = (k: string) => RECORDS[k] ?? (k.charAt(0).toUpperCase() + k.slice(1)).replace(/_/g, " ");
 
+const RECORD_STATE: Record<string, string> = {
+  empty: "Looked, and there is nothing on record.",
+  no_coverage: "No source covers this for the county.",
+  nearby_only: "Nothing for that day. The nearest on record:",
+  present_only: "Only today's is on record, not that day's:",
+  skipped: "Not looked up this time: the lookup reached its cost or time limit.",
+  error: "The source didn't answer.",
+};
+
+// Why a layer has no record of its own. One it looked through and found empty may still have some from other days.
+export const stateText = (l: RecordLayer): string | undefined =>
+  l.records.length ? undefined : l.status === "empty" && l.nearby.length ? RECORD_STATE.nearby_only : RECORD_STATE[l.status] ?? "Nothing came back for this.";
+
 // The dates a record describes: "Jan 25, 2018" | "2005" | "Jan 25, 2018 to Mar 2, 2020" | "since …".
 export function spanText(d: { from: string | null; to: string | null } | null | undefined): string | undefined {
   if (!d || (!d.from && !d.to)) return undefined;
@@ -151,6 +164,11 @@ export function spanText(d: { from: string | null; to: string | null } | null | 
     return `${dayText(from)} to ${dayText(to)}`;
   }
   return from ? `since ${dayText(from)}` : `until ${dayText(to!)}`;
+}
+
+// The end of a record's dates nearer the day asked about: how far off it is counts from there.
+export function nearestEnd(d: { from: string | null; to: string | null } | null | undefined, day: string): string | undefined {
+  return (d?.to && d.to < day ? d.to : d?.from ?? d?.to) ?? undefined;
 }
 
 // A record's own fields as rows, nested ones by their path. What isn't a plain value is left out.
