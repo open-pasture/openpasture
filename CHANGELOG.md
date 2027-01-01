@@ -29,9 +29,9 @@ cut a release (see `docs/RELEASING.md`).
   budgets, strip sizes and forage figures don't use it yet. Weather comes from Open-Meteo.
 - Land: a page with everything on record about the farm or a paddock, now or on any past day: weather
   alerts, drought since 2000, rain and temperature since 1895, satellite photos and greenness, and
-  the parcel's deeds, zoning and old aerial photos once their source has them. Search extension
-  guides, papers and thousands of data tools there, or ask a question and your decision engine looks
-  it up. It uses Firecrawl Alexandria with your own Firecrawl key, at most 200 credits a day unless you
+  records of the place (grass grown by year, deeds, crops, fires, old maps and more) once their source
+  has them. Search extension guides, papers and thousands of data tools there, or ask a question and
+  your decision engine looks it up. It uses Firecrawl Alexandria with your own Firecrawl key, at most 200 credits a day unless you
   change it in Settings > Land lookups. **If a Firecrawl key is already saved, lookups start by themselves
   after this update**; turn them off there.
 - Agents get the same: `look_up_land`, `fetch_land`, `find_data_sources` and `query_data_source` over

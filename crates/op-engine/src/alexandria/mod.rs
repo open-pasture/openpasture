@@ -10,6 +10,7 @@ pub(crate) mod routes;
 
 use chrono::{DateTime, Utc};
 pub use client::{Call, Failure, Service};
+use futures::{StreamExt, stream};
 use op_core::{Actor, Ctx, time};
 pub use routes::{router, tools};
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,8 @@ pub const SECRET: &str = "firecrawl_api_key";
 const SETTINGS_KEY: &str = "alexandria";
 /// What nearly every call costs, for one whose price isn't known.
 pub const USUAL_CREDITS: i64 = 5;
+/// Requests under way at once, for one asker.
+const AT_ONCE: usize = 3;
 /// A request that never came back (the server stopped) is given up after this.
 const STALE: chrono::Duration = chrono::Duration::minutes(15);
 /// Answers agents and people asked for are kept this long.
@@ -236,37 +239,42 @@ pub async fn run(ctx: &Ctx, s: &Service, by: &Actor, wants: &[Want], again: bool
         tx.commit().await?;
         // By itself, so an answer is paid for once and kept even when whoever asked stops waiting.
         let (ctx, s) = (ctx.clone(), s.clone());
-        let held: Vec<(usize, i64, Call)> = held.into_iter().map(|(i, id)| (i, id, wants[i].call.clone())).collect();
-        let answers = tokio::spawn(async move {
-            let mut got = Vec::with_capacity(held.len());
-            for batch in held.chunks(client::BATCH) {
-                let calls: Vec<Call> = batch.iter().map(|(.., c)| c.clone()).collect();
-                let answers = client::send(&s, &key, &op_core::id::new_id("opa"), &calls).await;
-                for ((i, id, call), answer) in batch.iter().zip(answers) {
-                    record(&ctx, *id, &call_key(call), &answer).await?;
-                    got.push((*i, answer));
+        let calls: Vec<Call> = held.iter().map(|(i, _)| wants[*i].call.clone()).collect();
+        let ids: Vec<i64> = held.iter().map(|(_, id)| *id).collect();
+        let replies = tokio::spawn(async move {
+            let (ctx, s, key, calls, ids) = (&ctx, &s, &key, &calls, &ids);
+            let request = |at: Vec<usize>| async move {
+                let batch: Vec<Call> = at.iter().map(|n| calls[*n].clone()).collect();
+                let replies = client::send(s, key, &op_core::id::new_id("opa"), &batch).await;
+                for (n, r) in at.iter().zip(&replies) {
+                    record(ctx, ids[*n], &call_key(&calls[*n]), r).await?;
                 }
-            }
-            anyhow::Ok(got)
+                anyhow::Ok(at.into_iter().zip(replies).collect::<Vec<_>>())
+            };
+            // Every one runs to its end: a record that failed to save is no reason to drop answers on their way.
+            let done: Vec<_> = stream::iter(client::requests(calls)).map(request).buffer_unordered(AT_ONCE).collect().await;
+            done.into_iter().collect::<anyhow::Result<Vec<_>>>()
         });
-        for (i, answer) in answers.await?? {
-            out[i] = Some(answer.map(|p| Answer { at: now, credits: p.credits, stored: false, data: p.data }));
+        for (n, r) in replies.await??.into_iter().flatten() {
+            let i = held[n].0;
+            let credits = r.credits.unwrap_or(wants[i].credits);
+            out[i] = Some(r.answer.map(|data| Answer { at: now, credits, stored: false, data }));
         }
     }
     Ok(out.into_iter().flatten().collect())
 }
 
-async fn record(ctx: &Ctx, id: i64, key: &str, answer: &Result<client::Paid, Failure>) -> anyhow::Result<()> {
-    // Without a price, what was held back for it stays spent: the limit is a promise.
-    let (status, credits, error, data) = match answer {
-        Ok(p) => ("ok", Some(p.credits), None, Some(p.data.to_string())),
-        Err(f) => ("error", (!f.may_have_cost()).then_some(0), Some(serde_json::to_string(f)?), None),
+async fn record(ctx: &Ctx, id: i64, key: &str, r: &client::Reply) -> anyhow::Result<()> {
+    let (status, error, data) = match &r.answer {
+        Ok(data) => ("ok", None, Some(data.to_string())),
+        Err(f) => ("error", Some(serde_json::to_string(f)?), None),
     };
     let ok = data.is_some();
     let mut tx = op_core::store::begin_immediate(ctx.db()).await?;
     sqlx::query("UPDATE alexandria_calls SET status = ?, credits = COALESCE(?, credits), error = ?, data = ? WHERE id = ?")
         .bind(status)
-        .bind(credits)
+        // Without a price, what was held back for it stays spent: the limit is a promise.
+        .bind(r.credits)
         .bind(error)
         .bind(data)
         .bind(id)
@@ -366,9 +374,11 @@ pub async fn known(ctx: &Ctx, provider: &str, capability: &str, expand: &[&str])
     Ok(was.and_then(|a| entry_of(catalogue(&a.data), provider, capability)))
 }
 
-/// The most a call is expected to cost: its own `max_credits`, else the price in the catalogue.
+/// The most a call is expected to cost: its own `max_credits` or the tool's
+/// default for it, else the price in the catalogue.
 fn expected(tool: Option<&Tool>, options: &Value) -> i64 {
-    let n = |k: &str| options.get(k).and_then(Value::as_i64).filter(|v| *v >= 0);
+    let listed = |k: &str| tool?.options.as_array()?.iter().find(|o| o["name"] == k)?["default"].as_i64();
+    let n = |k: &str| options.get(k).and_then(Value::as_i64).or_else(|| listed(k)).filter(|v| *v >= 0);
     let priced = tool.map_or(USUAL_CREDITS, |t| if t.per_record { t.credits * n("limit").unwrap_or(25) } else { t.credits });
     n("max_credits").map_or(priced, |m| m.max(priced))
 }
@@ -383,7 +393,7 @@ pub async fn ask(ctx: &Ctx, s: &Service, by: &Actor, call: Call, again: bool) ->
     if !again && let Some(a) = stored(ctx, &call).await?.answer.filter(|a| time::now() - a.at < ASKED_FRESH) {
         return Ok(Ok(a));
     }
-    let tool = match look_up(ctx, s, by, &call.provider, &call.capability, &[]).await? {
+    let tool = match look_up(ctx, s, by, &call.provider, &call.capability, &["options"]).await? {
         Ok(Some(t)) => Some(t),
         Ok(None) => {
             let m = format!("Alexandria has no {}/{}. Find what it has first.", call.provider, call.capability);
@@ -465,5 +475,8 @@ mod tests {
         assert_eq!(expected(Some(&t(2, false)), &json!({ "limit": 100 })), 2);
         assert_eq!(expected(Some(&t(2, true)), &json!({ "limit": 100 })), 200);
         assert_eq!(expected(Some(&t(0, false)), &json!({ "max_credits": 25 })), 25);
+        // Free in the catalogue, and it may spend a hundred unless told otherwise.
+        let meta = Tool { options: json!([{ "name": "max_credits", "default": 100 }]), ..t(0, false) };
+        assert_eq!((expected(Some(&meta), &json!({})), expected(Some(&meta), &json!({ "max_credits": 0 }))), (100, 0));
     }
 }

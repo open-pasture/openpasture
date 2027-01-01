@@ -27,6 +27,10 @@ pub struct Land {
     /// Only this layer: alerts, weather, drought, place, climate, photos or records. Repeat for more.
     #[arg(long = "layer", value_name = "LAYER")]
     layers: Vec<String>,
+    /// All of this kind of record, as `records` names it (crops, old_maps); with --fetch, look up these
+    /// and not the usual ones. Repeat for more.
+    #[arg(long = "kind", value_name = "KIND")]
+    kinds: Vec<String>,
     /// Ask Alexandria for what is missing first, and wait for it. Spends Firecrawl credits.
     #[arg(long)]
     fetch: bool,
@@ -133,14 +137,19 @@ fn print(v: &Value) -> anyhow::Result<()> {
     }
 }
 
-pub async fn land(data_dir: PathBuf, l: Land) -> anyhow::Result<()> {
+pub async fn land(data_dir: PathBuf, mut l: Land) -> anyhow::Result<()> {
+    if l.layers.is_empty() && !l.kinds.is_empty() {
+        l.layers.push("records".into());
+    }
     let s = Server::of(&data_dir).await?;
     let mut query = vec![("brief", (!l.series).to_string())];
     query.extend(l.paddock.clone().map(|p| ("paddock_id", p)));
     query.extend(l.date.clone().map(|d| ("date", d)));
     query.extend((!l.layers.is_empty()).then(|| ("layers", l.layers.join(","))));
+    query.extend((!l.kinds.is_empty()).then(|| ("kinds", l.kinds.join(","))));
     if l.fetch {
-        let mut v = s.post("/api/library/land", &json!({ "paddock_id": l.paddock, "date": l.date, "layers": l.layers, "again": l.again })).await?;
+        let mut v =
+            s.post("/api/library/land", &json!({ "paddock_id": l.paddock, "date": l.date, "layers": l.layers, "kinds": l.kinds, "again": l.again })).await?;
         let until = std::time::Instant::now() + PATIENCE;
         while v["asking"] == true && std::time::Instant::now() < until {
             tokio::time::sleep(POLL).await;

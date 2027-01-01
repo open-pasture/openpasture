@@ -9,7 +9,7 @@ const COMING_MS = 3000;
 // Alerts are asked for by the server every quarter of an hour; the page follows.
 const SETTLED_MS = 5 * 60_000;
 
-export interface Looked { look?: Look; error?: string; again(): Promise<void>; ask(layers?: LayerName[]): Promise<Look>; }
+export interface Looked { look?: Look; error?: string; again(): Promise<void>; ask(layers?: LayerName[], kinds?: string[]): Promise<Look>; }
 
 // `where` null: nothing to read.
 export function useLook(where: Where | null): Looked {
@@ -35,8 +35,8 @@ export function useLook(where: Where | null): Looked {
     const t = setInterval(() => document.visibilityState !== "hidden" && void again(), coming ? COMING_MS : SETTLED_MS);
     return () => clearInterval(t);
   }, [key, coming, again]);
-  const ask = useCallback(async (layers?: LayerName[]) => {
-    const asked = await library.fetch({ ...where, layers });
+  const ask = useCallback(async (layers?: LayerName[], kinds?: string[]) => {
+    const asked = await library.fetch({ ...where, layers, kinds });
     // The answer is about the layers asked for; the page shows them all.
     const look = { ...(await library.look(where ?? {})), refused: asked.refused };
     if (at.current === key) setGot({ key, look });

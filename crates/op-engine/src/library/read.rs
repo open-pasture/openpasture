@@ -261,36 +261,47 @@ pub fn climate(m: &Months, day: Option<NaiveDate>, list: bool) -> Option<Value> 
 
 // ---- place/history ---------------------------------------------------------
 
-/// Longest run of records passed on for one layer.
-const MAX_RECORDS: usize = 50;
+/// Records passed on of one kind: all a source gives at once, or the few an agent reads first.
+pub const MOST_RECORDS: usize = 60;
+pub const FEW_RECORDS: usize = 8;
 
-/// A place's records as `firecrawl/place/history` gives them, kept to what is
+/// One kind of record as `firecrawl/place/history` gives it, kept to what is
 /// understood: what isn't stays out rather than being guessed at.
-pub fn records(v: &Value) -> Value {
+pub fn records(l: &Value, day: Option<NaiveDate>, most: usize) -> Value {
+    let keep =
+        |v: &Value, keys: &[&str]| -> Map<String, Value> { keys.iter().filter(|k| !v[**k].is_null()).map(|k| ((*k).to_owned(), v[*k].clone())).collect() };
     let record = |r: &Value| {
-        let mut out = Map::new();
-        for k in ["summary", "data", "describes", "match", "days_away", "evidence", "source"] {
-            if !r[k].is_null() {
-                out.insert(k.into(), r[k].clone());
-            }
+        let mut out = keep(r, &["summary", "data", "describes", "match", "days_away", "evidence"]);
+        let source = keep(&r["source"], &["name", "url", "license", "retrieved_at"]);
+        if !source.is_empty() {
+            out.insert("source".into(), Value::Object(source));
         }
         (!out.is_empty()).then_some(Value::Object(out))
     };
-    let list = |v: &Value| v.as_array().into_iter().flatten().filter_map(record).take(MAX_RECORDS).collect::<Vec<_>>();
-    let layers: Map<String, Value> = v["layers"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(name, l)| {
-            let status = l["status"].as_str().unwrap_or("error");
-            (name.clone(), json!({ "status": status, "known_dates": l["known_dates"], "records": list(&l["records"]), "nearby": list(&l["nearby"]) }))
-        })
-        .collect();
+    let all = |k: &str| l[k].as_array().into_iter().flatten().filter_map(record).collect::<Vec<_>>();
+    let (mut records, mut nearby) = (all("records"), all("nearby"));
+    let total = l["total"].as_u64().unwrap_or(0).max(records.len() as u64);
+    if day.is_none() {
+        // Every one there is: the newest say most about the ground now.
+        let end = |r: &Value| r["describes"]["to"].as_str().or(r["describes"]["from"].as_str()).unwrap_or_default().to_owned();
+        records.sort_by_key(|r| std::cmp::Reverse(end(r)));
+    }
+    records.truncate(most);
+    nearby.truncate(most);
+    let mut out = keep(l, &["known_dates", "missing_years", "note"]);
+    out.extend([
+        ("status".to_owned(), json!(l["status"].as_str().unwrap_or("error"))),
+        ("total".to_owned(), json!(total)),
+        ("records".to_owned(), json!(records)),
+        ("nearby".to_owned(), json!(nearby)),
+    ]);
+    Value::Object(out)
+}
+
+/// Where the records are of: the lot, when one was found.
+pub fn location(v: &Value) -> Value {
     let l = &v["location"];
-    json!({
-        "location": { "matched": l["matched"], "parcel": l["parcel"], "jurisdiction": l["jurisdiction"], "point_basis": l["point_basis"], "warnings": l["warnings"] },
-        "layers": layers,
-    })
+    json!({ "radius_m": l["radius_m"], "jurisdiction": l["jurisdiction"], "parcel": l["parcel"] })
 }
 
 #[cfg(test)]
@@ -413,14 +424,21 @@ mod tests {
 
     #[test]
     fn records_keep_their_dates_and_what_they_are_not() {
-        let v = json!({ "location": { "matched": "X", "parcel": { "id": "5149019029" } }, "layers": {
-            "deeds": { "status": "empty", "records": [], "nearby": [{ "summary": "File Correction", "match": "before", "describes": { "from": "2018-01-25", "to": "2018-01-25", "basis": "recorded" }, "internal": 1 }] },
-            "zoning": { "status": "no_coverage", "records": [] } } });
-        let r = records(&v);
-        assert_eq!(r["location"]["parcel"]["id"], "5149019029");
-        assert_eq!(r["layers"]["deeds"]["records"], json!([]));
-        assert_eq!(r["layers"]["deeds"]["nearby"][0]["match"], "before");
-        assert!(r["layers"]["deeds"]["nearby"][0].get("internal").is_none());
-        assert_eq!(r["layers"]["zoning"]["status"], "no_coverage");
+        // fixed-date: long past
+        let of = |from: &str, to: &str| json!({ "summary": to, "match": "on_date", "describes": { "from": from, "to": to, "basis": "recorded" }, "internal": 1, "source": { "name": "County", "license": "Public", "provider": "x" } });
+        let deeds = json!({ "status": "hit", "total": 70, "note": "1 of 3 sources could not be read.", "checked": [], "records": [of("1998-04-02", "1998-04-02"), of("2018-01-25", "2018-01-25"), of("2005-01-01", "2005-12-31")] });
+        let now = records(&deeds, None, 2);
+        let names = |v: &Value| v["records"].as_array().unwrap().iter().map(|r| r["summary"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        assert_eq!(names(&now), ["2018-01-25", "2005-12-31"], "the newest first");
+        assert_eq!((now["total"].as_u64(), now["note"].as_str()), (Some(70), Some("1 of 3 sources could not be read.")));
+        assert_eq!(now["records"][0]["source"], json!({ "name": "County", "license": "Public" }));
+        assert!(now["records"][0].get("internal").is_none());
+        let empty = json!({ "status": "empty", "records": [], "nearby": [{ "summary": "File Correction", "match": "before", "data": {} }] });
+        let on = records(&empty, d("2012-07-15"), 50);
+        assert_eq!(
+            (on["status"].as_str(), on["records"].as_array().map(Vec::len), on["nearby"][0]["match"].as_str()),
+            (Some("empty"), Some(0), Some("before"))
+        );
+        assert_eq!(records(&json!({ "status": "no_coverage" }), None, 50)["nearby"], json!([]), "a list it leaves out is empty");
     }
 }

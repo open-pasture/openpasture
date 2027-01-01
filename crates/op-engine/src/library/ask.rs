@@ -6,7 +6,6 @@
 
 use chrono::{Datelike, Duration, Months, NaiveDate};
 use op_core::Polygon;
-use op_geo::LonLat;
 use op_geo::projection::distance_m;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -28,7 +27,8 @@ pub enum Layer {
     Climate,
     /// Satellite photos.
     Photos,
-    /// The parcel, its deeds, zoning and old aerial photos: `firecrawl/place/history`.
+    /// What else is on record: grass grown by year, deeds, zoning, crops, fires,
+    /// old maps and more, from `firecrawl/place/history`.
     Records,
 }
 
@@ -181,19 +181,140 @@ pub fn photo(g: &Ground, scene_id: &str) -> Want {
 pub const PHOTO_CALL: (&str, &str) = (SATELLITE, "satellite-imagery/render_clip");
 
 pub const RECORDS: (&str, &str) = ("firecrawl", "place/history");
-/// The layers it is designed to start with, when its contract doesn't list them.
-pub const RECORD_LAYERS: [&str; 4] = ["assessor", "deeds", "zoning", "imagery"];
-/// Its own default cap on what one call may spend.
-const RECORD_CREDITS: i64 = 75;
+/// The kinds of record a grazier asks of ground first, in this order. What else
+/// there is, is there to ask for by name.
+const KINDS: [&str; 16] = [
+    "biomass_grass",
+    "deeds",
+    "parcels",
+    "zoning",
+    "land_grants",
+    "tax",
+    "crops",
+    "fire",
+    "farming",
+    "old_maps",
+    "water",
+    "protected_land",
+    "permits",
+    "habitat",
+    "forest_work",
+    "mines_energy",
+];
+/// The farm has its own of these, for free.
+const HAVE: [&str; 2] = ["weather", "soils"];
+/// What the kinds asked for without a name may cost together.
+pub const RECORD_CREDITS: i64 = 75;
+/// A kind may have to find the county first, which its price leaves out.
+const COUNTY_CREDITS: i64 = 5;
+/// The most one call takes as its limit.
+const MOST_CREDITS: i64 = 200;
+/// The first day it takes.
+const RECORDS_FROM: &str = "1600-01-01";
 
-/// The records of the parcel at a point, on a day or for all time.
-pub fn records(at: LonLat, day: Option<NaiveDate>, layers: &[String]) -> Want {
-    let round = |v: f64| (v * 1e5).round() / 1e5;
-    let mut options = json!({ "lon": round(at[0]), "lat": round(at[1]), "layers": layers, "limit": 25, "max_credits": RECORD_CREDITS });
-    if let Some(d) = day {
-        options["date"] = json!(d.to_string());
+/// One kind of record Alexandria can look up at a place, as its free list says.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Kind {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// About what it costs; not for one it can't look up here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credits: Option<i64>,
+    /// Where it has this kind instead, when not here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub covers: Option<String>,
+}
+
+impl Kind {
+    pub fn is_here(&self) -> bool {
+        self.credits.is_some()
     }
-    Want { credits: RECORD_CREDITS, ..want(RECORDS.0, RECORDS.1, options, day.is_none().then(|| Duration::days(180))) }
+
+    /// What is held back for it, and the limit it is asked with.
+    pub fn most(&self) -> i64 {
+        (self.credits.unwrap_or(0) + COUNTY_CREDITS).min(MOST_CREDITS)
+    }
+
+    /// Whether its record reaches a day. An end it doesn't say as a date is open.
+    fn reaches(&self, day: NaiveDate) -> bool {
+        let end = |d: &Option<String>| d.as_deref().and_then(|d| d.parse::<NaiveDate>().ok());
+        self.from.as_deref() != Some("today") && end(&self.from).is_none_or(|f| f <= day) && end(&self.to).is_none_or(|t| t >= day)
+    }
+}
+
+/// The kinds in a free list, without those the farm has of its own.
+pub fn kinds(listing: &Value) -> Vec<Kind> {
+    let kind = |l: &Value| {
+        let text = |k: &str| l[k].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned);
+        let here = l["available"] != false;
+        Some(Kind {
+            name: text("name")?,
+            group: text("group"),
+            about: text("about"),
+            from: text("from"),
+            to: text("to"),
+            credits: here.then(|| l["credits"].as_i64().unwrap_or(USUAL_CREDITS).max(0)),
+            covers: text("covers").filter(|_| !here),
+        })
+    };
+    listing["available_layers"].as_array().into_iter().flatten().filter_map(kind).filter(|k| !HAVE.contains(&k.name.as_str())).collect()
+}
+
+/// Those asked for when nobody names any: what matters most on this ground and
+/// day, up to [`RECORD_CREDITS`].
+pub fn usual(all: &[Kind], day: Option<NaiveDate>) -> Vec<&Kind> {
+    let mut left = RECORD_CREDITS;
+    KINDS
+        .iter()
+        .filter_map(|n| all.iter().find(|k| k.name == *n && k.is_here() && day.is_none_or(|d| k.reaches(d))))
+        .filter(|k| {
+            let fits = k.most() <= left;
+            left -= if fits { k.most() } else { 0 };
+            fits
+        })
+        .collect()
+}
+
+/// Where a piece of ground is asked about: a point inside it, as round as it can
+/// be and still be inside, so a nudged fence is the same question and the parcel
+/// is the right one; and how far round it to look.
+fn spot(shape: &Polygon) -> Option<Value> {
+    let at = shape.interior_point()?;
+    let round = |steps: f64| at.map(|v| (v * steps).round() / steps);
+    let p = [200.0, 1000.0, 10_000.0].map(round).into_iter().find(|p| shape.contains(*p)).unwrap_or_else(|| round(1e5));
+    let far = shape.coordinates.iter().flatten().map(|c| distance_m(p, *c)).fold(0.0, f64::max);
+    let radius = [250, 500, 1000, 2000].into_iter().find(|r| far <= f64::from(*r)).unwrap_or(5000);
+    Some(json!({ "lon": p[0], "lat": p[1], "radius_m": radius }))
+}
+
+/// What can be looked up on this ground. Free.
+pub fn record_kinds(shape: &Polygon) -> Option<Want> {
+    Some(Want { credits: 0, ..want(RECORDS.0, RECORDS.1, spot(shape)?, Some(Duration::days(7))) })
+}
+
+/// One kind of record of this ground, on a day or for all time: up to the start
+/// of this half year, so the question stays the same until the next. Each kind is
+/// a call of its own: a slow source holds up no other, and one is never paid for
+/// again for another's sake.
+pub fn records(shape: &Polygon, day: Option<NaiveDate>, today: NaiveDate, k: &Kind) -> Option<Want> {
+    let mut options = spot(shape)?;
+    options["layers"] = json!([k.name]);
+    options["max_credits"] = json!(k.most());
+    match day {
+        Some(d) => options["date"] = json!(d.to_string()),
+        None => {
+            options["from"] = json!(RECORDS_FROM);
+            options["to"] = json!(format!("{}-{}-01", today.year(), if today.month() < 7 { "01" } else { "07" }));
+        }
+    }
+    Some(Want { credits: k.most(), ..want(RECORDS.0, RECORDS.1, options, Some(Duration::days(365))) })
 }
 
 #[cfg(test)]
@@ -244,5 +365,46 @@ mod tests {
         assert_eq!(span(Some("2019-01-02")), span(Some("2019-01-31")));
         assert_eq!(span(Some("2026-10-20")), ("2026-09-01".into(), None), "the window isn't over");
         assert_eq!(span(None), ("2026-09-01".into(), None));
+    }
+
+    fn kind(name: &str, credits: i64, from: &str) -> Value {
+        json!({ "name": name, "group": "land", "available": true, "from": from, "to": "today", "credits": credits })
+    }
+
+    #[test]
+    fn the_kinds_that_matter_come_first_and_within_their_cost() {
+        let list = json!({ "available_layers": [
+            kind("people", 5, "1790-01-01"), kind("weather", 5, "1981-01-01"), kind("water", 20, "1900-01-01"), kind("crops", 5, "2008-01-01"), kind("fire", 5, "1984-01-01"),
+            kind("farming", 60, "1950-01-01"), kind("biomass_grass", 5, "1986-01-01"), { "name": "deeds", "available": false, "covers": "Los Angeles County" } ] });
+        let all = kinds(&list);
+        assert!(all.iter().all(|k| k.name != "weather"), "the farm has its own");
+        assert_eq!(all.iter().find(|k| k.name == "deeds").unwrap().covers.as_deref(), Some("Los Angeles County"));
+        let names = |day: Option<&str>| usual(&all, day.map(d)).iter().map(|k| k.name.as_str()).collect::<Vec<_>>();
+        assert_eq!(names(None), ["biomass_grass", "crops", "fire", "water"], "one that doesn't fit leaves room for the next");
+        // fixed-date: made-up history, never meets the clock
+        assert_eq!(names(Some("1990-06-01")), ["biomass_grass", "fire", "water"], "crops start in 2008");
+    }
+
+    #[test]
+    fn records_are_asked_at_a_point_that_stays() {
+        let of = |w: f64, day: Option<&str>, today: &str| {
+            records(&farm(w), day.map(d), d(today), &kinds(&json!({ "available_layers": [kind("deeds", 10, "1900-01-01")] }))[0]).unwrap()
+        };
+        // fixed-date: pure calendar math, never meets the clock
+        let (a, b) = ("2026-07-02", "2026-12-31");
+        let w = of(-96.4781, None, a);
+        assert_eq!(w.call, of(-96.4799, None, b).call, "a nudged fence, and the rest of the half year");
+        assert_eq!(
+            w.call.options,
+            json!({ "lon": -96.475, "lat": 38.59, "radius_m": 1000, "layers": ["deeds"], "from": "1600-01-01", "to": "2026-07-01", "max_credits": 15 })
+        );
+        assert_eq!(w.credits, 15);
+        let on = of(-96.4781, Some("2012-07-15"), a).call.options;
+        assert!(on["date"] == "2012-07-15" && on.get("from").is_none() && on.get("to").is_none(), "one way to say when: {on}");
+        // Too small for a round point: still inside.
+        let small = Polygon::from_ring(vec![[-96.4779, 38.5861], [-96.4771, 38.5861], [-96.4771, 38.5869], [-96.4779, 38.5869], [-96.4779, 38.5861]]);
+        let o = record_kinds(&small).unwrap().call.options;
+        assert!(small.contains([o["lon"].as_f64().unwrap(), o["lat"].as_f64().unwrap()]), "{o}");
+        assert!(o.get("layers").is_none() && o["radius_m"] == 250);
     }
 }

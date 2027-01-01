@@ -52,12 +52,21 @@ export interface LandRecord {
   summary?: string; data?: unknown;
   describes?: { from: string | null; to: string | null; basis?: string };
   match?: string; days_away?: number; evidence?: unknown;
-  source?: { publisher?: string; name?: string; url?: string };
+  // license: the source's own terms, shown with every record.
+  source?: { name?: string; url?: string; license?: string; retrieved_at?: string };
 }
-export interface RecordLayer { status: string; known_dates?: { from: string | null; to: string | null } | null; records: LandRecord[]; nearby: LandRecord[] }
+// One kind of record. total: how many there are, when more than are here.
+export interface RecordLayer {
+  status: string; reason?: string | null; about?: string | null; group?: string | null; note?: string;
+  known_dates?: { from: string | null; to: string | null } | null; missing_years?: string[];
+  total: number; records: LandRecord[]; nearby: LandRecord[];
+}
+// A kind nobody looked up here. credits: about what it costs; without it there is no source here, and covers says where there is.
+export interface RecordKind { name: string; group?: string; about?: string; from?: string; to?: string; credits?: number; covers?: string }
 export interface Records {
-  location: { matched?: string | null; parcel?: { id?: string } | null; jurisdiction?: unknown; point_basis?: string | null; warnings?: string[] | null };
+  location: { radius_m?: number | null; parcel?: { id?: string; assessor_address?: string } | null; jurisdiction?: unknown };
   layers: Record<string, RecordLayer>;
+  more: RecordKind[]; elsewhere: RecordKind[];
 }
 
 export interface DayWeather { temp_min_c: number; temp_max_c: number; rain_mm: number; rain_30_days_mm: number }
@@ -115,7 +124,7 @@ function picture(id: number): Promise<string> {
 export const library = {
   look: (w: Where) => get<Look>("/api/library/land", { ...w }),
   // Spends. Answers with what is on record a moment later; `asking` says more is on its way.
-  fetch: (w: Where & { layers?: LayerName[]; again?: boolean }) => post<Look>("/api/library/land", w),
+  fetch: (w: Where & { layers?: LayerName[]; kinds?: string[]; again?: boolean }) => post<Look>("/api/library/land", w),
   picture,
   research: (q: string) => post<Research>("/api/library/research", { q }),
   ask: (question: string, w: Where) => post<{ id: string }>("/api/library/ask", { question, ...w }),

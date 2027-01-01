@@ -138,12 +138,21 @@ export const photoFor = (photos: Photo[], day?: string) => nearest(photos, day);
 
 // ---- records ----------------------------------------------------------------------------------
 
-export const RECORDS: Record<string, string> = { assessor: "Parcel and value", deeds: "Deeds", zoning: "Zoning", imagery: "Old aerial photos" };
+// The kinds of record in a farmer's words, what matters most first. One without words here goes by its own name.
+export const RECORDS: Record<string, string> = {
+  biomass_grass: "Grass grown each year", crops: "Crops each year", farming: "Farmland and irrigation", fire: "Wildfires", water: "Streams, wells and floods",
+  parcels: "The lot", deeds: "Sales and deeds", tax: "Assessed value", zoning: "Zoning", permits: "Permits", liens: "Liens", land_grants: "First title",
+  old_maps: "Old maps", photos: "Aerial photos", land_cover: "Ground cover each year", forest_work: "Forest work and grazing", protected_land: "Protected land", habitat: "Habitat",
+  species: "Plants and animals seen", biomass_forest: "Trees", forest_change: "Trees lost", mines_energy: "Oil wells, mines and pipelines", contamination: "Spills and polluted sites",
+  hazards: "Storms and quakes", geology: "Rock", built_land: "Built up", past_places: "What stood here", heritage: "Historic places", people: "People counted",
+  ancient_life: "Fossils", research: "Field studies", books: "Books and newspapers", articles: "Articles",
+};
 export const recordName = (k: string) => RECORDS[k] ?? (k.charAt(0).toUpperCase() + k.slice(1)).replace(/_/g, " ");
 
 const RECORD_STATE: Record<string, string> = {
   empty: "Looked, and there is nothing on record.",
-  no_coverage: "No source covers this for the county.",
+  no_coverage: "No source covers this here.",
+  asking: "Asking. It shows here in a moment.",
   nearby_only: "Nothing for that day. The nearest on record:",
   present_only: "Only today's is on record, not that day's:",
   skipped: "Not looked up this time: the lookup reached its cost or time limit.",
@@ -151,8 +160,12 @@ const RECORD_STATE: Record<string, string> = {
 };
 
 // Why a layer has no record of its own. One it looked through and found empty may still have some from other days.
-export const stateText = (l: RecordLayer): string | undefined =>
-  l.records.length ? undefined : l.status === "empty" && l.nearby.length ? RECORD_STATE.nearby_only : RECORD_STATE[l.status] ?? "Nothing came back for this.";
+export const stateText = (l: Pick<RecordLayer, "status" | "reason" | "records" | "nearby">): string | undefined =>
+  l.records.length ? undefined : l.status === "empty" && l.nearby.length ? RECORD_STATE.nearby_only : l.reason ?? RECORD_STATE[l.status] ?? "Nothing came back for this.";
+
+// How a record bears on the day, when it isn't simply of it.
+const MATCH: Record<string, string> = { bracketed: "worked out from the copies either side", about: "some time in these dates", published: "printed then" };
+export const matchText = (m: string | undefined) => (m ? MATCH[m] : undefined);
 
 // The dates a record describes: "Jan 25, 2018" | "2005" | "Jan 25, 2018 to Mar 2, 2020" | "since …".
 export function spanText(d: { from: string | null; to: string | null } | null | undefined): string | undefined {
@@ -215,7 +228,7 @@ export const stepText = (s: string) => {
 
 // ---- what is missing --------------------------------------------------------------------------
 
-const LAYER: Record<string, string> = { alerts: "weather alerts", weather: "that day's weather", drought: "drought", place: "county and watershed", climate: "rain since 1895", photos: "satellite photo", records: "county records" };
+const LAYER: Record<string, string> = { alerts: "weather alerts", weather: "that day's weather", drought: "drought", place: "county and watershed", climate: "rain since 1895", photos: "satellite photo", records: "records of the place" };
 export function missingText(layers: LayerName[]): string {
   const names = layers.map((l) => LAYER[l] ?? l);
   return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;

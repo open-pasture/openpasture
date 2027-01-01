@@ -1785,14 +1785,15 @@ Seen = { date, ndvi, p10, p90, clear }
 ## Land library (op-engine)
 
 What is on record about the farm's ground beyond its own land data, now or on any past day: weather
-alerts, drought, rain and temperature, satellite photos, and the parcel's deeds, zoning and old aerial
-photos. It comes from Firecrawl Alexandria with the farm's own key (next section). Once there is a key
-and a farm boundary the server asks by itself and keeps it current, unless `automatic` is off.
+alerts, drought, rain and temperature, satellite photos, and the records of the place: grass grown by
+year, deeds, crops, fires, old maps and more. It comes from Firecrawl Alexandria with the farm's own key
+(next section). Once there is a key and a farm boundary the server asks by itself and keeps it current,
+unless `automatic` is off.
 
 | Method | Path | Body / query | Returns |
 | --- | --- | --- | --- |
-| GET | `/api/library/land` | `?paddock_id` (id or name) or `?geometry=<GeoJSON Polygon>`, else the farm; `?date=YYYY-MM-DD`, else now; `?layers=drought,climate`; `?brief=true` as an agent reads it: no long series, with `notes` | `Look`. Never spends |
-| POST | `/api/library/land` | `{ paddock_id? \| geometry?, date?, layers?, again? }` (manager) | `Look`, after asking for what is missing. Answers within about 3 s; while `asking`, read it again. `again` also asks for what is still fresh |
+| GET | `/api/library/land` | `?paddock_id` (id or name) or `?geometry=<GeoJSON Polygon>`, else the farm; `?date=YYYY-MM-DD`, else now; `?layers=drought,climate`; `?kinds=crops,old_maps`; `?brief=true` as an agent reads it: no long series, with `notes` | `Look`. Never spends |
+| POST | `/api/library/land` | `{ paddock_id? \| geometry?, date?, layers?, kinds?, again? }` (manager) | `Look`, after asking for what is missing. Answers within about 3 s; while `asking`, read it again. `again` also asks for what is still fresh |
 | GET | `/api/library/photos/:id` | | the PNG |
 | POST | `/api/library/research` | `{ q }` (manager) | `{ guides, papers, credits, failed }`: university extension guides and research papers, each `{ title, summary, url, from, year }` |
 | POST | `/api/library/ask` | `{ question, paddock_id?, date? }` (manager) | 202 `{ id }`. The farm's brain answers, looking further with the tools below. 409 when the brain can't |
@@ -1815,11 +1816,30 @@ Layer = { status: "hit"|"empty"|"asking"|"not_asked"|"error"|"no_coverage"|"not_
 - `alerts` is for now only; `weather` only for a past day the farm's own weather doesn't reach (from
   1940). `drought` is weekly by county since 2000, `climate` monthly since 1895 against 1991 to 2020,
   `photos` since November 2016.
-- Layers are for the farm and its county. `records` is for the parcel at one point inside the ground asked
-  about; a paddock nobody asked about by itself shows the farm's, with `of: "farm"`.
+- Layers are for the farm and its county. `records` is for a point inside the ground asked about and the
+  land round it; a paddock nobody asked about by itself shows the farm's, with `of: "farm"`.
 - `records` is `firecrawl/place/history`. Until Alexandria's catalogue lists it, its status is `not_yet`.
+  Its `data`:
+
+```ts
+Records = { location: { radius_m, parcel?: { id, assessor_address? }, jurisdiction? },
+  layers: Record<Kind, { status, reason?, about, group, note?, known_dates?: { from, to }, missing_years?: string[],
+                         total, records: Record[], nearby: Record[] }>,   // looked up
+  more: { name: Kind, group, about, from, to, credits /* about */ }[],    // can be, for a price
+  elsewhere: { name: Kind, group, about, covers }[] }                     // no source here
+Record = { summary, data?, describes: { from, to, basis }, match, days_away?, evidence?,
+           source: { name, url, license?, retrieved_at } }
+```
+
+- The kinds are Alexandria's own, from its free list for that spot, so new ones show up by themselves.
+  Without `kinds` a lookup gets those that matter most to a grazier, up to 75 credits together; `kinds`
+  looks up exactly those. Each kind is a call of its own, so one slow or failed source holds up no other.
+  `weather` and `soils` are left out: the farm has its own.
+- On a day, only what is under `records` is about that day: `nearby` is from other dates. Without a day
+  they are all there are, newest first. `brief` keeps 8 of each kind unless `kinds` names it; `total` says
+  how many there are. Show `source.name` and `source.license` with a record.
 - What never changes is asked for once. Alerts are asked again after 12 hours, the drought map after 4
-  days, photos after 6, this year's drought after 7, recent months after 20 and the parcel's records after 180.
+  days, photos after 6, this year's drought after 7, recent months after 20, and the records of the place twice a year.
 
 ## Alexandria (op-engine)
 

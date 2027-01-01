@@ -42,10 +42,23 @@ impl Call {
     pub fn new(provider: &str, capability: &str, options: Value) -> Self {
         Self { provider: provider.into(), capability: capability.into(), options }
     }
+
+    /// It asks many sources itself and may take a minute of the two a request
+    /// has: it goes alone.
+    fn is_long(&self) -> bool {
+        (self.provider.as_str(), self.capability.as_str()) == ("firecrawl", "place/history") && self.options.get("layers").is_some()
+    }
+}
+
+/// The calls of each request, by their place in `calls`.
+pub fn requests(calls: &[Call]) -> Vec<Vec<usize>> {
+    let (long, short): (Vec<usize>, Vec<usize>) = (0..calls.len()).partition(|i| calls[*i].is_long());
+    short.chunks(BATCH).map(<[usize]>::to_vec).chain(long.into_iter().map(|i| vec![i])).collect()
 }
 
 /// Why a call has no answer. `code` is Alexandria's, or one of ours: `no_key`,
-/// `daily_limit`, `busy`, `unreachable` (it was never sent), `no_reply`, `bad_answer`.
+/// `daily_limit`, `busy`, `unreachable` (it was never sent), `no_reply`,
+/// `bad_answer`, `unfinished` (it answered, and none of its sources did).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Failure {
     pub code: String,
@@ -73,42 +86,65 @@ impl Failure {
     }
 }
 
+/// What became of a call.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Paid {
-    pub credits: i64,
-    pub data: Value,
+pub struct Reply {
+    /// What it cost; `None` when nobody can say yet.
+    pub credits: Option<i64>,
+    pub answer: Result<Value, Failure>,
+}
+
+impl Reply {
+    fn failed(f: Failure) -> Self {
+        Self { credits: (!f.may_have_cost()).then_some(0), answer: Err(f) }
+    }
 }
 
 /// Run up to [`BATCH`] calls, answers in the order asked. `id` names the
 /// request: sent again after a lost connection it is answered, not charged, twice.
-pub async fn send(s: &Service, key: &str, id: &str, calls: &[Call]) -> Vec<Result<Paid, Failure>> {
+pub async fn send(s: &Service, key: &str, id: &str, calls: &[Call]) -> Vec<Reply> {
     match request(s, key, id, calls).await {
-        Ok(items) => (0..calls.len()).map(|i| items.get(i).map_or_else(|| Err(no_answer()), one)).collect(),
+        Ok(items) => (0..calls.len()).map(|i| items.get(i).map_or_else(no_answer, one)).collect(),
         // A call the server refuses outright takes the others in its request with it.
         Err((status, _)) if calls.len() > 1 && matches!(status, 400 | 403 | 404) => {
             let mut out = Vec::with_capacity(calls.len());
             for (i, call) in calls.iter().enumerate() {
                 out.push(match request(s, key, &format!("{id}-{i}"), std::slice::from_ref(call)).await {
-                    Ok(items) => items.first().map_or_else(|| Err(no_answer()), one),
-                    Err((_, f)) => Err(f),
+                    Ok(items) => items.first().map_or_else(no_answer, one),
+                    Err((_, f)) => Reply::failed(f),
                 });
             }
             out
         }
-        Err((_, f)) => calls.iter().map(|_| Err(f.clone())).collect(),
+        Err((_, f)) => calls.iter().map(|_| Reply::failed(f.clone())).collect(),
     }
 }
 
-fn no_answer() -> Failure {
-    Failure::new("bad_answer", "Alexandria answered without a result for this call.")
+fn no_answer() -> Reply {
+    Reply::failed(Failure::new("bad_answer", "Alexandria answered without a result for this call."))
 }
 
-fn one(item: &Value) -> Result<Paid, Failure> {
+fn one(item: &Value) -> Reply {
     if let Some(e) = item.get("error").filter(|e| !e.is_null()) {
-        return Err(failure(e, item));
+        return Reply::failed(failure(e, item));
     }
-    let Some(data) = item.get("data").filter(|d| !d.is_null()) else { return Err(no_answer()) };
-    Ok(Paid { credits: item["creditsCost"].as_i64().unwrap_or(0).max(0), data: data.clone() })
+    let Some(data) = item.get("data").filter(|d| !d.is_null()) else { return no_answer() };
+    // A tool that asks others is free itself: what they cost is in its answer, and may not be all in yet.
+    let cost = item["creditsCost"].as_i64().unwrap_or(0).max(data["providerCredits"].as_i64().unwrap_or(0)).max(0);
+    Reply { credits: (data["billingComplete"] != false).then_some(cost), answer: unfinished(data).map_or_else(|| Ok(data.clone()), Err) }
+}
+
+/// Why an answer in layers isn't one: every layer failed or was left out, which
+/// says nothing about the place.
+fn unfinished(data: &Value) -> Option<Failure> {
+    let layers = data["layers"].as_object().filter(|l| !l.is_empty())?;
+    if !layers.values().all(|l| matches!(l["status"].as_str(), Some("error" | "skipped"))) {
+        return None;
+    }
+    let skipped = layers.values().all(|l| l["status"] == "skipped");
+    let why = if skipped { "It wasn't looked up: the lookup reached its cost or time limit." } else { "The source didn't answer." };
+    let note = layers.values().find_map(|l| l["note"].as_str()).map(str::trim).filter(|n| !n.is_empty()).unwrap_or(why);
+    Some(Failure::new("unfinished", note.chars().take(500).collect::<String>()))
 }
 
 /// An error in either of its places: a call's `{ error: { code, message } }`,
@@ -178,7 +214,7 @@ mod tests {
     #[test]
     fn errors_are_read_where_ever_they_are() {
         let item = json!({ "provider": "x", "capability": "y", "error": { "code": "outside_coverage", "message": "Not in the US." } });
-        let f = one(&item).unwrap_err();
+        let f = one(&item).answer.unwrap_err();
         assert_eq!((f.code.as_str(), f.message.as_str(), f.is_settled()), ("outside_coverage", "Not in the US.", true));
         let whole = json!({ "success": false, "code": "THIRD_PARTY_DATA_TERMS_REQUIRED", "error": "Terms.", "requiresAction": { "type": "accept_terms", "url": "https://www.firecrawl.dev/app/terms" } });
         let f = named(403, failure(&whole["error"], &whole));
@@ -190,7 +226,35 @@ mod tests {
 
     #[test]
     fn an_answer_without_data_is_not_an_answer() {
-        assert_eq!(one(&json!({ "creditsCost": 5 })).unwrap_err().code, "bad_answer");
-        assert_eq!(one(&json!({ "creditsCost": 5, "data": {} })).unwrap(), Paid { credits: 5, data: json!({}) });
+        assert_eq!(one(&json!({ "creditsCost": 5 })).answer.unwrap_err().code, "bad_answer");
+        assert_eq!(one(&json!({ "creditsCost": 5, "data": {} })), Reply { credits: Some(5), answer: Ok(json!({})) });
+    }
+
+    #[test]
+    fn a_tool_that_asks_others_costs_what_they_do() {
+        let of = |data: Value| one(&json!({ "creditsCost": 0, "data": data }));
+        assert_eq!(of(json!({ "providerCredits": 15, "billingComplete": true })).credits, Some(15));
+        assert_eq!(of(json!({ "providerCredits": 15, "billingComplete": false })).credits, None, "more may come");
+    }
+
+    #[test]
+    fn a_source_that_did_not_answer_is_not_an_empty_one() {
+        let of = |status: &str, note: Value| {
+            one(&json!({ "data": { "providerCredits": 5, "layers": { "deeds": { "status": status, "records": [], "note": note } } } }))
+        };
+        assert!(of("empty", Value::Null).answer.is_ok() && of("no_coverage", Value::Null).answer.is_ok());
+        let down = of("error", json!("The county is down."));
+        assert_eq!((down.credits, down.answer.unwrap_err()), (Some(5), Failure::new("unfinished", "The county is down.")));
+        assert!(of("skipped", Value::Null).answer.unwrap_err().message.contains("limit"));
+        let some = json!({ "data": { "layers": { "deeds": { "status": "error" }, "tax": { "status": "hit" } } } });
+        assert!(one(&some).answer.is_ok(), "the other one is an answer");
+    }
+
+    #[test]
+    fn a_long_call_goes_alone() {
+        let c = |capability: &str, options: Value| Call::new("firecrawl", capability, options);
+        let mut calls = vec![c("place/history", json!({ "layers": ["deeds"] })), c("place/history", json!({}))];
+        calls.extend((0..10).map(|_| c("other", json!({}))));
+        assert_eq!(requests(&calls), [(1..11).collect(), vec![11], vec![0]]);
     }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Polygon } from "../../api";
-import { awayText, crop, droughtClass, droughtWord, fields, gridFrame, ground, hashAt, linked, missingText, nearest, nearestEnd, parseAt, path, pixel, rankText, safeUrl, spanText, stateText, stepText, ticks, weekOf, yearsOn, type Frame } from "./words";
+import { awayText, crop, droughtClass, droughtWord, fields, gridFrame, ground, hashAt, linked, matchText, missingText, nearest, nearestEnd, parseAt, path, pixel, rankText, recordName, safeUrl, spanText, stateText, stepText, ticks, weekOf, yearsOn, type Frame } from "./words";
 
 const near = (a: number, b: number, by = 1e-6) => expect(Math.abs(a - b)).toBeLessThan(by);
 
@@ -108,6 +108,11 @@ describe("records", () => {
     expect(say("empty", [one])).toBe("Nothing for that day. The nearest on record:");
     expect(say("inferred", [], [one])).toBeUndefined();
     expect(say("a_new_one")).toBe("Nothing came back for this.");
+    expect(stateText({ status: "error", reason: "The map server is down.", records: [], nearby: [] })).toBe("The map server is down.");
+  });
+  test("go by a farmer's words, or their own name when they are new", () => {
+    expect([recordName("biomass_grass"), recordName("rail_lines")]).toEqual(["Grass grown each year", "Rail lines"]);
+    expect([matchText("about"), matchText("on_date"), matchText(undefined)]).toEqual(["some time in these dates", undefined, undefined]);
   });
   test("open onto their own fields, whatever they are", () => {
     expect(fields({ class: "Agricultural", value: { land: 1200, building: null }, buyers: ["A", "B"], lots: [{ n: 1 }] })).toEqual([["class", "Agricultural"], ["value land", "1200"], ["buyers", "A, B"], ["lots 1 n", "1"]]);

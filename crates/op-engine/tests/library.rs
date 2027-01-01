@@ -16,7 +16,7 @@ use op_core::features::{FeatureGeometry, FeatureKind, NewFeature, insert_feature
 use op_core::tools::ToolScope;
 use op_core::{Ctx, Identity, Polygon, Role, Via, time};
 use op_engine::alexandria::{self, Call, Limits, SECRET, Service};
-use op_engine::library::{self, Due, Layer, Scope};
+use op_engine::library::{self, Due, Layer, Scope, What};
 use serde_json::{Value, json};
 
 const KEY: &str = "fc-test";
@@ -29,6 +29,8 @@ struct World {
     records: bool,
     /// Refuse this provider's terms, as a whole request.
     terms: Option<&'static str>,
+    /// Kinds of record whose source doesn't answer.
+    down: Vec<&'static str>,
     /// Fail these capabilities.
     broken: Vec<&'static str>,
     /// Answer this many requests with 503 first.
@@ -91,11 +93,6 @@ fn answer(what: &str, o: &Value) -> Value {
             json!({ "date": format!("{}-{}-{}", &id[..4], &id[4..6], &id[6..]), "width": 90, "height": 220, "epsg": 32614, "pixel_size_m": 10, "image_png_base64": PNG,
                     "bounds_utm": { "xmin": 719_500.0, "ymin": 4_273_000.0, "xmax": 720_400.0, "ymax": 4_275_200.0 }, "sources": source("Element 84 Earth Search") })
         }
-        "firecrawl/place/history" => {
-            json!({ "location": { "matched": "Butler County, KS", "parcel": { "id": "0081" } }, "window": o["date"], "layers": {
-                "deeds": { "status": "hit", "records": [{ "summary": "Warranty deed", "match": "on_date", "describes": { "from": "1998-04-02", "to": "2011-06-30", "basis": "recorded" } }], "nearby": [] },
-                "zoning": { "status": "no_coverage", "records": [], "nearby": [] } } })
-        }
         "psu-edu/university/search_extension_guides" => json!({ "items": [{ "name": "Fescue", "summary": "S", "url": "https://extension.psu.edu/fescue" }] }),
         "wisc-edu/university/search_extension" => {
             json!({ "posts": [{ "title": "Clover", "excerpt": "<p>E</p>", "url": "https://extension.wisc.edu/clover" }] })
@@ -105,9 +102,65 @@ fn answer(what: &str, o: &Value) -> Value {
     }
 }
 
+/// What `place/history` can look up at the farm, and about what for.
+const KINDS: [(&str, i64); 6] = [("biomass_grass", 5), ("crops", 5), ("fire", 5), ("old_maps", 10), ("people", 5), ("soils", 5)];
+
+/// `place/history` by its own rules: what it would refuse is refused here. Free
+/// itself, it says what its sources cost.
+fn history(w: &World, o: &Value) -> Result<Value, Value> {
+    let no = |m: &str| Err(json!({ "code": "invalid_option", "message": m, "status": 400 }));
+    let takes = ["lat", "lon", "address", "geometry", "parcel_id", "radius_m", "place_name", "date", "from", "to", "layers", "include_nearby", "max_credits"];
+    if let Some(k) = o.as_object().unwrap().keys().find(|k| !takes.contains(&k.as_str())) {
+        return no(&format!("place/history does not take {k}."));
+    }
+    let place = json!({ "lat": o["lat"], "lon": o["lon"], "radius_m": o["radius_m"], "basis": "point sent" });
+    if !o["lat"].is_f64() || !o["lon"].is_f64() || o["radius_m"].as_i64().is_none_or(|r| !(50..=5000).contains(&r)) {
+        return no("Say where.");
+    }
+    let Some(layers) = o.get("layers") else {
+        let mut list: Vec<Value> = KINDS
+            .iter()
+            .map(|(n, c)| json!({ "name": n, "group": "land", "available": true, "about": "A", "from": "1986-01-01", "to": "today", "credits": c }))
+            .collect();
+        list.push(json!({ "name": "deeds", "group": "developer", "available": false, "about": "Sales and deeds", "covers": "Los Angeles County" }));
+        return Ok(json!({ "status": "layers_available", "location": place, "available_layers": list, "providerCredits": 0, "billingComplete": true }));
+    };
+    let day = |k: &str| o[k].as_str().and_then(|d| d.parse::<NaiveDate>().ok()).filter(|d| *d <= time::now().date_naive());
+    let window = match (day("date"), day("from"), day("to")) {
+        (Some(d), None, None) => [d, d],
+        (None, Some(f), Some(t)) if f <= t => [f, t],
+        _ => return no("Layers need a time: send date for one day, or from with to."),
+    };
+    let most = o["max_credits"].as_i64().unwrap_or(100);
+    assert!((0..=200).contains(&most));
+    let mut spent = 0;
+    let mut of = serde_json::Map::new();
+    for name in layers.as_array().unwrap().iter().map(|l| l.as_str().unwrap()) {
+        let Some((_, cost)) = KINDS.iter().find(|k| k.0 == name) else { return no("layers must be a non-empty list.") };
+        let source = json!({ "name": "The Archive", "url": "https://example.org/", "license": "CC0 1.0", "provider": "x", "retrieved_at": "today" });
+        let year = json!({ "from": "2012-01-01", "to": "2012-12-31", "basis": "calendar year" });
+        let hit = window[0].year() <= 2012 && window[1].year() >= 2012;
+        let record = json!({ "summary": format!("{name} in 2012"), "data": { "year": 2012 }, "describes": year, "source": source, "match": if hit { "on_date" } else { "before" } });
+        of.insert(
+            name.into(),
+            match name {
+                _ if w.down.contains(&name) => json!({ "status": "error", "records": [], "note": "The map server is down." }),
+                "fire" => json!({ "status": "empty", "records": [] }),
+                _ if hit => json!({ "status": "hit", "records": [record] }),
+                _ => json!({ "status": "nearby_only", "records": [], "nearby": [record] }),
+            },
+        );
+        spent += if w.down.contains(&name) { 0 } else { *cost };
+    }
+    assert!(spent <= most);
+    Ok(
+        json!({ "status": "hit", "location": place, "window": { "from": window[0], "to": window[1] }, "layers": of, "providerCredits": spent, "maxCredits": most, "billingComplete": true }),
+    )
+}
+
 /// As the live one answers: a name it doesn't list, or one with its provider in front, fails the search.
 fn catalogue(w: &World, o: &Value) -> Result<Value, Value> {
-    let all = [("droughtmonitor-unl-edu", "drought/drought_current", 5), ("x", "dear", 500), ("firecrawl", "place/history", 5)];
+    let all = [("droughtmonitor-unl-edu", "drought/drought_current", 5), ("x", "dear", 500), ("firecrawl", "place/history", 0)];
     let named = |list: &Value, v: &str| list.as_array().is_none_or(|l| l.iter().any(|x| x == v));
     let there = || all.iter().filter(|t| w.records || t.1 != "place/history");
     if let Some(no) = o["capabilities"].as_array().into_iter().flatten().find(|c| !there().any(|t| **c == t.1)) {
@@ -116,7 +169,7 @@ fn catalogue(w: &World, o: &Value) -> Result<Value, Value> {
     let items: Vec<Value> = there()
         .filter(|t| named(&o["providers"], t.0) && named(&o["capabilities"], t.1))
         .map(|(p, c, credits)| json!({ "id": format!("{p}/{c}"), "provider": p, "capability": c, "name": c, "description": "D", "creditsCost": credits, "execute": { "provider": p, "capability": c },
-            "options": [{ "name": "layers", "type": "array", "enum": ["deeds", "zoning"] }] }))
+            "options": [{ "name": "layers", "type": "string[]", "about": "What to read" }, { "name": "max_credits", "type": "number", "default": if *c == "place/history" { 100 } else { *credits } }] }))
         .collect();
     Ok(json!({ "total": items.len(), "items": items }))
 }
@@ -161,7 +214,13 @@ async fn scrape(State(w): State<W>, headers: HeaderMap, Json(body): Json<Value>)
             if w.broken.iter().any(|b| what.contains(b)) {
                 return with(json!({ "error": { "code": "upstream_error", "message": "The source is down.", "status": 502 } }));
             }
-            with(json!({ "creditsCost": if what.contains("place/history") { 40 } else { 5 }, "data": answer(&what, &c["options"]) }))
+            if what == "firecrawl/place/history" {
+                return with(match history(&w, &c["options"]) {
+                    Ok(data) => json!({ "creditsCost": 0, "data": data }),
+                    Err(e) => json!({ "error": e }),
+                });
+            }
+            with(json!({ "creditsCost": 5, "data": answer(&what, &c["options"]) }))
         })
         .collect();
     Json(json!({ "success": true, "data": { "alexandria": results } })).into_response()
@@ -228,11 +287,11 @@ impl T {
     }
 
     async fn look(&self, day: Option<NaiveDate>) -> Value {
-        library::look(&self.ctx, &self.farm().await, day, &Layer::ALL, true).await.unwrap()
+        library::look(&self.ctx, &What::all(self.farm().await, day), true).await.unwrap()
     }
 
     async fn fetch(&self, scope: &Scope, day: Option<NaiveDate>, due: Due) -> Vec<alexandria::Failure> {
-        library::fetch(&self.ctx, &self.service, &Identity::system().actor(), scope, day, &Layer::ALL, due).await.unwrap()
+        library::fetch(&self.ctx, &self.service, &Identity::system().actor(), &What::all(scope.clone(), day), due).await.unwrap()
     }
 
     async fn spent(&self) -> i64 {
@@ -471,30 +530,98 @@ async fn a_day_in_the_past_is_its_own_question() {
     assert_eq!(old["layers"]["photos"]["data"]["photos"].as_array().unwrap().len(), 2, "still there to look at");
 }
 
+/// The kinds of record asked for since the last look, and when they were asked about.
+fn kinds_asked(t: &T) -> Vec<String> {
+    let asked = std::mem::take(&mut t.world.lock().unwrap().asked);
+    let mut v: Vec<String> = asked.iter().filter(|a| a.0.ends_with("place/history")).filter_map(|a| a.1["layers"][0].as_str().map(str::to_owned)).collect();
+    v.sort();
+    v
+}
+
 #[tokio::test]
-async fn the_parcels_records_come_once_alexandria_has_them() {
+async fn the_records_of_the_place_come_once_alexandria_has_them() {
     let t = setup(World { records: true, ..Default::default() }).await;
     t.set_key();
     t.draw_boundary().await;
     t.run().await;
-    let asked = t.world.lock().unwrap().asked.clone();
-    let (_, options) = asked.iter().find(|a| a.0 == "firecrawl/place/history").unwrap();
-    assert_eq!((&options["layers"], &options["max_credits"]), (&json!(["deeds", "zoning"]), &json!(75)), "the layers its contract lists, within its cost");
+    assert_eq!(kinds_asked(&t), ["biomass_grass", "crops", "fire", "old_maps"], "what matters to a grazier, not the soils the farm has nor the census");
     let v = t.look(None).await;
     let r = &v["layers"]["records"];
-    assert_eq!((r["status"].as_str(), r["data"]["layers"]["deeds"]["records"][0]["summary"].as_str()), (Some("hit"), Some("Warranty deed")));
-    assert_eq!(t.spent().await, 5 * first_day().len() as i64 + 40, "what it cost, not what it might have");
+    assert_eq!(r["status"], "hit", "{r}");
+    let d = &r["data"];
+    let grass = &d["layers"]["biomass_grass"];
+    assert_eq!((grass["records"][0]["summary"].as_str(), grass["records"][0]["source"]["license"].as_str()), (Some("biomass_grass in 2012"), Some("CC0 1.0")));
+    assert_eq!(d["layers"]["fire"]["status"], "empty");
+    assert_eq!((d["more"][0]["name"].as_str(), d["more"][0]["credits"].as_i64(), d["more"].as_array().map(Vec::len)), (Some("people"), Some(5), Some(1)));
+    assert_eq!(d["elsewhere"][0]["covers"], "Los Angeles County");
+    assert!(v.get("missing").is_none(), "{v}");
+    assert_eq!(t.spent().await, 5 * first_day().len() as i64 + 25, "what its sources cost, though the tool itself is free");
+    t.run().await;
+    assert!(t.asked().is_empty(), "once");
 
     // A paddock nobody asked about by itself has the farm's; its own point is its own question.
     let shape: Polygon = serde_json::from_value(json!({ "type": "Polygon", "coordinates": rect(-96.479, 38.587, -96.476, 38.593) })).unwrap();
     let paddock = Scope { kind: "paddock", id: Some("pad_1".into()), name: None, shape };
-    let look = async || library::look(&t.ctx, &paddock, None, &Layer::ALL, false).await.unwrap()["layers"]["records"].clone();
-    assert_eq!(look().await["of"], "farm");
-    assert!(library::look(&t.ctx, &paddock, None, &Layer::ALL, false).await.unwrap().get("missing").is_none(), "nothing it lacks");
-    t.asked();
+    let look = async || library::look(&t.ctx, &What::all(paddock.clone(), None), false).await.unwrap();
+    let before = look().await;
+    assert_eq!((before["layers"]["records"]["of"].as_str(), before.get("missing")), (Some("farm"), None), "nothing it lacks");
     t.fetch(&paddock, None, Due::Failed).await;
-    assert_eq!(t.asked(), ["history"], "the rest is the farm's already");
-    assert!(look().await.get("of").is_none());
+    assert_eq!(kinds_asked(&t).len(), 4);
+    assert!(look().await["layers"]["records"].get("of").is_none());
+}
+
+#[tokio::test]
+async fn a_kind_of_record_can_be_asked_for_by_name_and_for_a_day() {
+    let t = setup(World { records: true, ..Default::default() }).await;
+    t.set_key();
+    t.draw_boundary().await;
+    t.run().await;
+    t.asked();
+    let farm = t.farm().await;
+    let fetch = async |day: Option<NaiveDate>, kinds: &[&str]| {
+        let what = What { layers: vec![Layer::Records], kinds: kinds.iter().map(|k| (*k).to_owned()).collect(), ..What::all(farm.clone(), day) };
+        library::fetch(&t.ctx, &t.service, &Identity::system().actor(), &what, Due::Failed).await.unwrap()
+    };
+    assert!(fetch(None, &["people"]).await.is_empty());
+    assert_eq!(kinds_asked(&t), ["people"]);
+    let d = t.look(None).await["layers"]["records"]["data"].clone();
+    assert!(d["layers"]["people"]["status"] == "hit" && d["more"] == json!([]), "{d}");
+    let no = fetch(None, &["deeds"]).await;
+    assert!(no[0].code == "unknown_kind" && no[0].message.contains("old_maps"), "{no:?}");
+    assert!(kinds_asked(&t).is_empty());
+
+    // fixed-date: long past
+    let day: NaiveDate = "2017-07-12".parse().unwrap();
+    assert!(t.look(Some(day)).await["missing"]["layers"].as_array().unwrap().contains(&json!("records")), "a day is its own question");
+    fetch(Some(day), &["crops"]).await;
+    assert_eq!(kinds_asked(&t), ["crops"]);
+    let crops = t.look(Some(day)).await["layers"]["records"]["data"]["layers"]["crops"].clone();
+    assert_eq!(
+        (crops["status"].as_str(), crops["records"].as_array().map(Vec::len), crops["nearby"][0]["match"].as_str()),
+        (Some("nearby_only"), Some(0), Some("before"))
+    );
+}
+
+#[tokio::test]
+async fn a_record_source_that_is_down_is_not_an_answer() {
+    let t = setup(World { records: true, down: vec!["crops"], ..Default::default() }).await;
+    t.set_key();
+    t.draw_boundary().await;
+    let mut last = None;
+    library::keep_current(&t.ctx, &t.service, t.soon(), &mut last).await.unwrap();
+    let v = t.look(None).await;
+    let r = &v["layers"]["records"];
+    assert_eq!((r["status"].as_str(), r["data"]["layers"]["crops"]["status"].as_str()), (Some("hit"), Some("error")), "the others still came: {r}");
+    let crops = &r["data"]["layers"]["crops"];
+    assert_eq!((crops["reason"].as_str(), crops["total"].as_i64()), (Some("The map server is down."), Some(0)));
+    assert_eq!(v["missing"], json!({ "layers": ["records"], "credits": 10 }));
+    t.world.lock().unwrap().down.clear();
+    t.asked();
+    t.fetch(&t.farm().await, None, Due::Waited).await;
+    assert!(t.asked().is_empty(), "unasked, not again today");
+    t.fetch(&t.farm().await, None, Due::Failed).await;
+    assert_eq!(kinds_asked(&t), ["crops"], "at once when somebody asks, and only that one");
+    assert_eq!(t.look(None).await["layers"]["records"]["data"]["layers"]["crops"]["status"], "hit");
 }
 
 /// A farm that has been told there is no such tool starts using it by itself once there is.
@@ -510,8 +637,26 @@ async fn a_farm_already_running_notices_when_the_records_arrive() {
 
     t.world.lock().unwrap().records = true;
     library::keep_current(&t.ctx, &t.service, t.soon() + chrono::Duration::hours(1), &mut last).await.unwrap();
-    assert_eq!(t.asked(), ["history"], "nothing else is asked twice");
+    assert_eq!(t.asked(), ["history"; 5], "what there is and the four that matter; nothing else is asked twice");
     assert_eq!(t.look(None).await["layers"]["records"]["status"], "hit");
+}
+
+/// An agent that leaves the tool's own cap at its default may spend all of it: the limit counts that.
+#[tokio::test]
+async fn a_tool_that_asks_others_is_held_to_the_daily_limit() {
+    let t = setup(World { records: true, ..Default::default() }).await;
+    t.set_key();
+    alexandria::set_limits(&t.ctx, &Limits { daily_credits: 90, automatic: false }).await.unwrap();
+    let ask = async |more: Value| {
+        let mut options = json!({ "lat": 38.59, "lon": -96.475, "radius_m": 500, "date": "2012-07-15", "layers": ["crops", "old_maps"] }); // fixed-date: long past
+        options.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let call = Call::new("firecrawl", "place/history", options);
+        alexandria::ask(&t.ctx, &t.service, &Identity::owner(Via::Local).actor(), call, false).await.unwrap()
+    };
+    let e = ask(json!({})).await.unwrap_err();
+    assert!(e.code == "daily_limit" && e.message.contains("100 credits"), "{e:?}");
+    assert_eq!(ask(json!({ "max_credits": 20 })).await.unwrap().credits, 15);
+    assert_eq!(t.spent().await, 15);
 }
 
 #[tokio::test]

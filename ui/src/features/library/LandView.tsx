@@ -47,7 +47,7 @@ export function LandView({ rest }: { rest: string }) {
   const toDay = (d: string) => go({ paddock: paddock?.id, date: d });
 
   // Spends, so only a press does it. What the page shows of now learns from a past day too.
-  const lookUp = useAction((layers: LayerName[]) => it.ask(layers), { after: () => date && now.again() });
+  const lookUp = useAction((layers: LayerName[], kinds?: string[]) => it.ask(layers, kinds), { after: () => date && now.again() });
   const refused = look?.refused;
   const ask = mayAsk && look?.needs === undefined ? (l: LayerName[]) => void lookUp.run(l) : undefined;
   const addYear = useAction((year: number) => library.fetch({ paddock_id: paddock?.id, date: `${year}-07-01`, layers: ["drought"] }), { after: now.again });
@@ -158,9 +158,11 @@ export function LandView({ rest }: { rest: string }) {
       )}
 
       {layers?.records && has(layers.records, look) && (
-        <Block label="Deeds and records">
-          {layers.records.data ? <><RecordList r={layers.records.data} of={layers.records.of} day={date} />
-            {layers.records.of === "farm" && ask && <p className="lnone"><Button small disabled={lookUp.busy} onClick={() => ask(["records"])}>Look up {name} by itself</Button></p>}<From sources={layers.records.sources} at={layers.records.asked_at} /></> : <Standing layer={layers.records} name="records" ask={ask} />}
+        <Block label="Records" about={layers.records.data && "What others have on record of this ground. Each record says the dates it is about and who keeps it."}>
+          {layers.records.data ? <>
+            {layers.records.of === "farm" && ask && <p className="lnone">For the farm as a whole, not this paddock. <Button small disabled={lookUp.busy} onClick={() => ask(["records"])}>Look up {name} by itself</Button></p>}
+            <RecordList r={layers.records.data} day={date} ask={ask && ((kind) => void lookUp.run(["records"], [kind]))} busy={lookUp.busy} />
+          </> : <Standing layer={layers.records} name="records" ask={ask} />}
         </Block>
       )}
 

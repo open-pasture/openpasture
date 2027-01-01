@@ -23,6 +23,7 @@ serde_json.workspace = true
 sqlx.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
+futures.workspace = true
 reqwest.workspace = true
 rust-embed.workspace = true
 sha2.workspace = true

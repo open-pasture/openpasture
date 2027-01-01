@@ -1,54 +1,101 @@
-// The parcel's own records: who holds it on the county's books, its deeds, its zoning, and the old
-// photos taken over it. A record says the dates it describes; one from another date is never passed
-// off as the day's.
+// What others have on record of the ground: grass and crops by year, deeds, fires, old maps and more.
+// A record says the dates it is about and who keeps it; one from another date is never passed off
+// as the day's. Kinds nobody looked up are listed with their price.
 
-import type { LandRecord, Records } from "../../api/library";
+import { useState } from "react";
+import type { LandRecord, RecordKind, RecordLayer, Records } from "../../api/library";
+import { Button } from "../../ui";
 import { Out, Prose } from "./Bits";
-import { awayText, fields, nearestEnd, recordName, RECORDS, spanText, stateText } from "./words";
+import { awayText, costText, fields, matchText, nearestEnd, recordName, RECORDS, spanText, stateText } from "./words";
 
-export function RecordList({ r, of, day }: { r: Records; of?: "farm"; day?: string }) {
-  // Those with a name of their own first, in its order.
-  const known = Object.keys(RECORDS);
-  const at = (k: string) => (known.includes(k) ? known.indexOf(k) : known.length);
-  const layers = Object.entries(r.layers).sort(([a], [b]) => at(a) - at(b));
+// Those with words of their own first, in their order.
+const known = Object.keys(RECORDS);
+const place = (k: string) => (known.includes(k) ? known.indexOf(k) : known.length);
+// As many as a glance takes in.
+const FIRST = 4;
+
+export function RecordList({ r, day, ask, busy }: { r: Records; day?: string; ask?: (kind: string) => void; busy?: boolean }) {
+  const layers = Object.entries(r.layers).sort(([a], [b]) => place(a) - place(b));
+  const more = [...r.more].sort((a, b) => place(a.name) - place(b.name));
+  const lot = r.location.parcel;
   return (
     <div className="lrecords">
-      <ul className="lplace">
-        {of === "farm" && <li>For the farm's ground as a whole, not this paddock by itself.</li>}
-        {r.location.parcel?.id && <li>Parcel {r.location.parcel.id}{r.location.matched && `, ${r.location.matched}`}</li>}
-        {(r.location.warnings ?? []).map((w) => <li key={w}>{w}</li>)}
-      </ul>
-      {layers.map(([name, l]) => (
-        <section key={name}>
-          <h3>{recordName(name)}{spanText(l.known_dates) && <span>on record {spanText(l.known_dates)}</span>}</h3>
-          {stateText(l) && <p className="lnone">{stateText(l)}</p>}
-          <ul>{l.records.map((x, i) => <One key={i} r={x} />)}</ul>
-          {l.nearby.length > 0 && <ul className="lnear" aria-label="Nearest on record">{l.nearby.map((x, i) => <One key={i} r={x} day={day} />)}</ul>}
-        </section>
-      ))}
+      {lot?.id && <p className="lplace">Lot {lot.id}{lot.assessor_address && `, ${lot.assessor_address}`}</p>}
+      {layers.map(([name, l]) => <Kind key={name} name={name} l={l} day={day} again={ask && !busy && l.status === "error" ? () => ask(name) : undefined} />)}
+      {more.length > 0 && (
+        <details className="lmore">
+          <summary>{more.length} more kinds of record, not looked up{day ? " for this day" : ""}</summary>
+          <ul className="lkinds">{more.map((k) => <More key={k.name} k={k} ask={ask} busy={busy} />)}</ul>
+        </details>
+      )}
+      {r.elsewhere.length > 0 && <p className="lfrom">No source here yet: {r.elsewhere.map((k) => recordName(k.name).toLowerCase()).join(", ")}.</p>}
     </div>
   );
 }
 
-function One({ r, day }: { r: LandRecord; day?: string }) {
+function More({ k, ask, busy }: { k: RecordKind; ask?: (kind: string) => void; busy?: boolean }) {
+  return (
+    <li>
+      <div><b>{recordName(k.name)}</b>{k.about && <span>{k.about}</span>}</div>
+      {ask && <Button small disabled={busy} onClick={() => ask(k.name)}>Look it up, {costText(k.credits ?? 0)}</Button>}
+    </li>
+  );
+}
+
+function Kind({ name, l, day, again }: { name: string; l: RecordLayer; day?: string; again?: () => void }) {
+  const state = stateText(l);
+  return (
+    <section>
+      <h3>{recordName(name)}{spanText(l.known_dates) && <span>on record {spanText(l.known_dates)}</span>}</h3>
+      {state && <p className="lnone">{state}{again && <Button small onClick={again}>Try again</Button>}</p>}
+      <List of={l.records} />
+      {l.total > l.records.length && l.records.length > 0 && <p className="lfrom">{l.records.length} of {l.total} on record.</p>}
+      {l.nearby.length > 0 && <List of={l.nearby} day={day} near />}
+      {(l.missing_years?.length ?? 0) > 0 && <p className="lfrom">Missing: {l.missing_years!.join(", ")}.</p>}
+      {l.note && <p className="lfrom"><Prose text={l.note} /></p>}
+    </section>
+  );
+}
+
+// The first few, and the rest when asked.
+function List({ of, day, near }: { of: LandRecord[]; day?: string; near?: boolean }) {
+  const [all, setAll] = useState(false);
+  if (!of.length) return null;
+  const shown = all ? of : of.slice(0, FIRST);
+  // A source they all share is said once.
+  const same = of.length > 1 && of.every((x) => x.source?.name === of[0].source?.name && x.source?.license === of[0].source?.license);
+  return (
+    <>
+      <ul className={near ? "lnear" : undefined} aria-label={near ? "Nearest on record" : undefined}>{shown.map((x, i) => <One key={i} r={x} day={day} from={!same} />)}</ul>
+      {shown.length < of.length && <Button small onClick={() => setAll(true)}>Show {of.length - shown.length} more</Button>}
+      {same && <Keeper r={of[0]} />}
+    </>
+  );
+}
+
+// Who keeps a record, and on what terms.
+function Keeper({ r }: { r: LandRecord }) {
+  return r.source ? <p className="lfrom"><Out url={r.source.url}>{r.source.name ?? "The source"}</Out>{r.source.license && <>. <Prose text={r.source.license} /></>}</p> : null;
+}
+
+function One({ r, day, from }: { r: LandRecord; day?: string; from: boolean }) {
   const rows = fields(r.data);
-  const span = spanText(r.describes);
   const at = day && nearestEnd(r.describes, day);
   const head = (
     <>
       <b>{r.summary ?? "A record"}</b>
-      <span>{[span, day && at && awayText(at, day), r.match === "bracketed" && "worked out from the copies either side"].filter(Boolean).join(", ")}</span>
+      <span>{[spanText(r.describes), day && at && awayText(at, day), matchText(r.match)].filter(Boolean).join(", ")}</span>
     </>
   );
-  const from = r.source && <p className="lfrom"><Out url={r.source.url}>{r.source.publisher ?? r.source.name ?? "The source"}</Out></p>;
-  if (!rows.length) return <li className="lrec">{head}{from}</li>;
+  const keeper = from && <Keeper r={r} />;
+  if (!rows.length) return <li className="lrec">{head}{keeper}</li>;
   return (
     <li className="lrec">
       <details>
         <summary>{head}</summary>
         <ul className="kv">{rows.map(([k, v], i) => <li key={i}><span>{k}</span><b><Prose text={v} /></b></li>)}</ul>
-        {from}
       </details>
+      {keeper}
     </li>
   );
 }

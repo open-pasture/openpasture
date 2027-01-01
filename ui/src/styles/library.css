@@ -137,7 +137,6 @@ rect[data-on]{stroke:var(--fg);stroke-width:1.5}
 /* records */
 .lrecords{display:grid;gap:20px}
 .lplace{font-size:var(--fs-sm);line-height:20px;color:var(--fg2)}
-.lplace:empty{display:none}
 .lrecords h3 span{font-weight:400;font-size:var(--fs-sm);color:var(--fg3);margin-left:10px}
 .lrec{border-top:1px solid var(--line);padding:9px 0;font-size:var(--fs);line-height:20px;max-width:760px}
 .lrec>b,.lrec summary b{display:block;font-weight:500}
@@ -146,11 +145,16 @@ rect[data-on]{stroke:var(--fg);stroke-width:1.5}
 .lrec summary::-webkit-details-marker{display:none}
 .lrec summary::before{content:"";position:absolute;left:3px;top:6px;width:6px;height:6px;border:solid var(--fg3);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);transition:transform .12s}
 .lrec details[open] summary::before{transform:rotate(45deg)}
-.lrec details>:not(summary),.lrec:not(:has(details)){padding-left:18px}
+.lrec details>:not(summary),.lrec:not(:has(details)),.lrec details+.lfrom{padding-left:18px}
 .lrec summary:hover b{text-decoration:underline;text-decoration-color:var(--fg3);text-underline-offset:3px}
 .lrec .kv{margin-top:6px;max-width:560px}
 .lrec .lfrom{margin-top:4px}
 .lnear{opacity:.85}
+.lkinds{margin-top:8px;max-width:760px}
+.lkinds li{display:flex;justify-content:space-between;align-items:center;gap:8px 16px;border-top:1px solid var(--line);padding:9px 0;line-height:20px}
+.lkinds b{display:block;font-weight:500}
+.lkinds span{font-size:var(--fs-sm);color:var(--fg3)}
+.lkinds .btn{flex:none}
 
 /* the ground */
 .lground{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:24px 40px;align-items:start}

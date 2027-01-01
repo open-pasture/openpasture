@@ -18,7 +18,7 @@ use op_core::{ApiError, ApiJson, ApiResult, Ctx, Identity, Polygon, Role, time};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Due, Layer, NOTES, Scope, asking, fetch, look, photo_png, research};
+use super::{Due, Layer, NOTES, Scope, What, asking, fetch, look, photo_png, research};
 use crate::alexandria::routes::refuse;
 use crate::alexandria::{self, Service};
 
@@ -39,14 +39,10 @@ struct About {
     geometry: Option<Value>,
     date: Option<String>,
     layers: Option<Vec<String>>,
+    /// Kinds of record, by the names the records list them under.
+    kinds: Vec<String>,
     /// Ask again for what changes, though it is fresh.
     again: bool,
-}
-
-struct What {
-    scope: Scope,
-    day: Option<NaiveDate>,
-    layers: Vec<Layer>,
 }
 
 impl About {
@@ -86,12 +82,12 @@ impl About {
             }
             _ => return Err(ApiError::bad_request("Give paddock_id or geometry, not both.")),
         };
-        Ok(What { scope, day, layers })
+        Ok(What { scope, day, layers, kinds: self.kinds.iter().map(|k| k.trim().to_owned()).filter(|k| !k.is_empty()).collect() })
     }
 }
 
 async fn look_with_credits(ctx: &Ctx, w: &What, list: bool) -> ApiResult<Value> {
-    let mut v = look(ctx, &w.scope, w.day, &w.layers, list).await?;
+    let mut v = look(ctx, w, list).await?;
     let daily = alexandria::limits(ctx).await?.daily_credits;
     let left = (daily - alexandria::spent_today(ctx, time::now()).await?).max(0);
     v["credits"] = json!({ "daily": daily, "left": left });
@@ -104,8 +100,15 @@ async fn look_route(State(ctx): State<Ctx>, Query(q): Query<HashMap<String, Stri
         Some(g) => Some(serde_json::from_str(g).map_err(|_| ApiError::bad_request("geometry must be a GeoJSON Polygon."))?),
         None => None,
     };
-    let layers = q.get("layers").map(|l| l.split(',').map(str::to_owned).collect());
-    let about = About { paddock_id: q.get("paddock_id").cloned(), geometry, date: q.get("date").cloned(), layers, again: false };
+    let names = |k: &str| q.get(k).map(|l| l.split(',').map(str::to_owned).collect::<Vec<_>>());
+    let about = About {
+        paddock_id: q.get("paddock_id").cloned(),
+        geometry,
+        date: q.get("date").cloned(),
+        layers: names("layers"),
+        kinds: names("kinds").unwrap_or_default(),
+        again: false,
+    };
     // As an agent reads it: without the long series, with how to read the rest.
     let brief = q.get("brief").is_some_and(|b| b == "true");
     let mut v = look_with_credits(&ctx, &about.read(&ctx).await?, !brief).await?;
@@ -123,9 +126,9 @@ const SOON: Duration = Duration::from_secs(3);
 async fn fetch_route(State(ctx): State<Ctx>, identity: Identity, ApiJson(b): ApiJson<About>) -> ApiResult<Json<Value>> {
     identity.require(Role::Manager)?;
     let w = b.read(&ctx).await?;
-    let (c, by, scope, day, layers) = (ctx.clone(), identity.actor(), w.scope.clone(), w.day, w.layers.clone());
+    let (c, by, what) = (ctx.clone(), identity.actor(), w.clone());
     let due = if b.again { Due::All } else { Due::Failed };
-    let job = tokio::spawn(async move { fetch(&c, &Service::default(), &by, &scope, day, &layers, due).await });
+    let job = tokio::spawn(async move { fetch(&c, &Service::default(), &by, &what, due).await });
     let refused = match tokio::time::timeout(SOON, job).await {
         Ok(done) => done.map_err(anyhow::Error::from)??,
         Err(_) => vec![],
@@ -198,7 +201,7 @@ async fn ask_route(State(ctx): State<Ctx>, identity: Identity, ApiJson(b): ApiJs
     }
     let w = About { paddock_id: b.paddock_id, date: b.date, ..Default::default() }.read(&ctx).await?;
     let brain = op_brain::resolve(&ctx).await.map_err(|e| ApiError::conflict(format!("The decision engine can't answer: {e:#}.")))?;
-    let mut land = look(&ctx, &w.scope, w.day, &w.layers, false).await?;
+    let mut land = look(&ctx, &w, false).await?;
     land["notes"] = json!(NOTES);
     let context = json!({ "farm": ctx.store().get_farm().await?.map(|f| f.name), "units": ctx.settings().await?.units, "land_library": land });
     let id = op_core::id::new_id("ask");
@@ -251,7 +254,8 @@ pub fn tools() -> [ToolSpec; 2] {
             "paddock_id": { "type": "string", "description": "A paddock's id or name. Without it or geometry: the whole farm." },
             "geometry": { "type": "object", "description": "GeoJSON Polygon, [longitude, latitude]." },
             "date": { "type": "string", "description": "YYYY-MM-DD, a past day. Without it: now." },
-            "layers": { "type": "array", "items": { "type": "string", "enum": Layer::ALL.map(Layer::name) }, "description": "Only these. Default all." }
+            "layers": { "type": "array", "items": { "type": "string", "enum": Layer::ALL.map(Layer::name) }, "description": "Only these. Default all." },
+            "kinds": { "type": "array", "items": { "type": "string" }, "description": "Kinds of record, by their names in records.data.layers and records.data.more, with layers: [\"records\"]. look_up_land then gives all of each, fetch_land looks up these and not the usual ones." }
         },
         "required": [],
         "additionalProperties": false
@@ -267,7 +271,7 @@ pub fn tools() -> [ToolSpec; 2] {
     [
         ToolSpec {
             name: "look_up_land",
-            description: "Everything on record about the farm, a paddock or any shape on it, now or on a past day: its land data (slope, soils, flood zones, greenness, standing grass), weather alerts, a past day's weather since 1940, drought since 2000, rain and temperature by month since 1895 against normal, satellite photo dates since 2016, and the parcel's deeds, zoning and old aerial photos where Alexandria has them. Free. missing lists what isn't on record yet: fetch_land gets it. notes says how to read it.",
+            description: "Everything on record about the farm, a paddock or any shape on it, now or on a past day: its land data (slope, soils, flood zones, greenness, standing grass), weather alerts, a past day's weather since 1940, drought since 2000, rain and temperature by month since 1895 against normal, satellite photo dates since 2016, and where Alexandria has them records of the place: grass grown by year, deeds, zoning, crops, fires, old maps and more. Free. missing lists what isn't on record yet: fetch_land gets it. notes says how to read it.",
             input_schema: schema.clone(),
             read: true,
             brain: true,
@@ -284,7 +288,7 @@ pub fn tools() -> [ToolSpec; 2] {
             min_role: Role::Manager,
             run: ToolSpec::run_fn(|c: ToolCall| async move {
                 let w = read(&c).await?;
-                let refused = fetch(&c.ctx, &Service::default(), &c.identity.actor(), &w.scope, w.day, &w.layers, Due::Failed).await?;
+                let refused = fetch(&c.ctx, &Service::default(), &c.identity.actor(), &w, Due::Failed).await?;
                 let mut v = told(&c, &w).await?;
                 if let Some(f) = refused.into_iter().next() {
                     v["refused"] = json!(f);
