@@ -1721,14 +1721,15 @@ LandSource = { source: "elevation"|"soil"|"weather"|"satellite", provider,
 AreaLand = { covered /* share on the grid */,
   terrain?: { elevation_min_m, elevation_max_m, slope_mean_pct, steep_share /* over 15 % */,
               faces: { north?, east?, south?, west?, flat? } /* shares */, wet_share },
-  soils?: { share, key, name, drainage?, flooding?, available_water_cm?, production_kg_ha_yr?, ecological_site? }[],
+  soils?: { share, key, name, drainage?, flooding?, available_water_cm?, production_kg_ha_yr?,
+            pasture_kg_ha_yr?, ecological_site? }[],
   greenness?: { latest?: Seen, usual_ndvi?, usual_passes, recent?: Seen[] /* last 90 days */ },
-  grass?: { date, standing_kg_ha, p10, p90, above_residual_kg_ha /* over 3 in */, green_share,
+  grass?: { date, open_share, standing_kg_ha, likely_low_kg_ha, likely_high_kg_ha, p10, p90, above_residual_kg_ha /* over 3 in */, green_share,
             growth_kg_ha_day /* mean of the last week */, eaten_kg_ha_week, soil_water_share,
             held_by?: "cold"|"heat"|"dry soil", in_a_week_kg_ha? /* forecast weather, left ungrazed */,
             days?: [date, kg_ha][] /* area route and describe_land only */ } }
 GrassModel = { date, weather_holds?: "cold"|"heat", last_pass?: date,
-  check: { passes, green_seen_kg_ha, off_kg_ha, bias_kg_ha, unchanged_off_kg_ha } }
+  check: { passes, green_seen_kg_ha, off_kg_ha, bias_kg_ha, unchanged_off_kg_ha, beats_no_change } }
 Seen = { date, ndvi, p10, p90, clear }
 ```
 
@@ -1739,7 +1740,8 @@ Seen = { date, ndvi, p10, p90, clear }
   aspect and a topographic wetness index come from it. `wet_share` is the part of an area in the
   grid's wettest tenth by that index: where water gathers, not whether it is wet now.
 - **Soil** is USDA's SSURGO survey (United States). `production_kg_ha_yr` is its estimate of a
-  normal year's whole growth on rangeland, not standing grass.
+  normal year's whole growth on rangeland, and `pasture_kg_ha_yr` of a normal year's yield as pasture
+  or grass hay (the better of the two). Neither is standing grass.
 - **Satellite** is Sentinel-2 at 10 m, anywhere: three years of days whose images are under 60 %
   cloud, then a look for new ones every 12 hours. Cells under cloud, shadow, snow or water are
   unknown. `latest` is the newest day that saw at least half the area; `usual_ndvi` is the mean
@@ -1749,15 +1751,26 @@ Seen = { date, ndvi, p10, p90, clear }
   the farm's middle to a hundredth of a degree.
 - **Grass** is an estimate, not a measurement: standing dry matter, green and dead, per cell inside the
   boundary and the paddocks, for UTC days. Growth is light caught by green leaf, held back by cold,
-  heat and dry soil, scaled so an average ungrazed year grows what USDA says the soil does. Each
+  heat and dry soil, scaled so an average ungrazed year grows what USDA says the soil does as range,
+  or else what it yields as pasture and the third that is never harvested. Each
   herd's day of eating (11.8 kg an animal unit, less logged feed) comes off the cells its collars were
   in, else evenly off the paddock imported positions or the farm record have it in. Each clear pass
-  moves green toward what it saw, and a measured height sets what stands. How the grass wakes and dies
-  back is fitted weekly to the farm's own passes once there are 30.
+  moves green toward what its NDVI saw, and everything standing toward what its two shortwave infrared
+  bands saw (NDTI, which dead grass shows in too), so grazing or mowing nobody recorded still counts. A
+  measured height sets what stands. When the grass wakes, the warmth it likes (fescue or bermudagrass)
+  and how it dies back are fitted weekly to the farm's own passes once there are 30.
   It is made whole from the records each hour, and when a source, pass or height arrives.
   `check` compares, over the past year, the green modelled for the day of each pass with what the pass
   then showed: `off_kg_ha` is the mean miss of a cell, `unchanged_off_kg_ha` the miss had nothing
-  changed since the pass before. Standing dead grass is seen by no pass, so it is the least certain part.
+  changed since the pass before, and `beats_no_change` whether the model did at least 5 % better than that.
+  `likely_low_kg_ha` to `likely_high_kg_ha` holds what really stands about four times in five: half to
+  1.55 times the estimate, closer for 60 days after a measured height, wider when no pass has seen the
+  ground for a month. That is how far off it was on 1,016 measurements of grazed plots in Colorado from
+  2020 to 2023 that it was not fitted to (mean miss 222 kg/ha where 696 stood, 8 low on average;
+  USDA-ARS, doi 10.15482/USDA.ADC/31271986). Humid and heavy pastures haven't been checked; wet ground
+  reads somewhat high.
+  Ground that ESA's WorldCover map (10 m, 2021, CC BY 4.0) has as trees, buildings, water or mangrove
+  grows none: `open_share` is the rest, and the other figures are per hectare of that.
   The decision context has it per paddock in `land.paddocks[id].grass` and `land.grass_model`; the
   grazing signals' `forage`, feed budgets and strip sizes don't use it.
 - A source that fails is tried again after an hour and holds up no other. `unavailable` means it

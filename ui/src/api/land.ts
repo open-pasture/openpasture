@@ -21,7 +21,7 @@ export interface LandData {
 }
 
 export type LandLayerName = "elevation" | "slope" | "aspect" | "wetness" | "soil" | "ndvi" | "grass";
-export interface SoilUnit { key: string; name: string; drainage?: string; flooding?: string; available_water_cm?: number; production_kg_ha_yr?: number; ecological_site?: string }
+export interface SoilUnit { key: string; name: string; drainage?: string; flooding?: string; available_water_cm?: number; production_kg_ha_yr?: number; pasture_kg_ha_yr?: number; ecological_site?: string }
 export interface LandLayer {
   name: LandLayerName;
   meta: { wet_from?: number; units?: SoilUnit[]; date?: string };
@@ -34,7 +34,7 @@ export interface LandPass { date: string; clear: number }
 export interface LandSeen { date: string; ndvi: number; p10: number; p90: number; clear: number }
 // Standing dry matter by the server's model, kg/ha.
 export interface LandGrass {
-  date: string; standing_kg_ha: number; p10: number; p90: number; above_residual_kg_ha: number; green_share: number;
+  date: string; open_share: number; standing_kg_ha: number; likely_low_kg_ha: number; likely_high_kg_ha: number; p10: number; p90: number; above_residual_kg_ha: number; green_share: number;
   growth_kg_ha_day: number; eaten_kg_ha_week: number; soil_water_share: number;
   held_by?: "cold" | "heat" | "dry soil"; in_a_week_kg_ha?: number; days?: [date: string, kg_ha: number][];
 }
@@ -46,6 +46,7 @@ export interface LandArea {
   soils?: (SoilUnit & { share: number })[];
   greenness?: { latest?: LandSeen; usual_ndvi?: number; usual_passes: number; recent?: LandSeen[] };
   grass?: LandGrass;
+  grass_model?: { check: { passes: number; beats_no_change: boolean } };
 }
 
 export const land = {

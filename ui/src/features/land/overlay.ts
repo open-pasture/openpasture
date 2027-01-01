@@ -11,7 +11,7 @@ import { landHere, landKey } from "./state";
 
 export const TITLES: Record<LandKind, string> = { slope: "Slope", low: "Low ground", soil: "Soil", green: "Greenness", grass: "Grass" };
 const STRIPS: Partial<Record<LandKind, [string, string]>> = { green: ["bare or dormant", "dense"], grass: ["short", "tall"] };
-const NOTES: Partial<Record<LandKind, string>> = { grass: "An estimate from weather, soil, satellite and grazing." };
+const NOTES: Partial<Record<LandKind, string>> = { grass: "An estimate from satellite, weather, soil and grazing. It can be half or half again as much." };
 // Days that saw less of the farm than this would show mostly holes.
 const MIN_CLEAR = 0.5;
 
