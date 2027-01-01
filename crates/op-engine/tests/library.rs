@@ -105,7 +105,7 @@ fn answer(what: &str, o: &Value) -> Value {
     }
 }
 
-/// As the live one answers (2027-01-01): a name it doesn't list, or one with its provider in front, fails the search.
+/// As the live one answers: a name it doesn't list, or one with its provider in front, fails the search.
 fn catalogue(w: &World, o: &Value) -> Result<Value, Value> {
     let all = [("droughtmonitor-unl-edu", "drought/drought_current", 5), ("x", "dear", 500), ("firecrawl", "place/history", 5)];
     let named = |list: &Value, v: &str| list.as_array().is_none_or(|l| l.iter().any(|x| x == v));
