@@ -26,7 +26,7 @@ One Rust server with the web UI built in. The desktop app runs that server for y
 | Server, Linux arm64 (e.g. Raspberry Pi 4 or 5, 64-bit OS) | [openpasture-server-linux-arm64.tar.gz](https://github.com/open-pasture/openpasture/releases/latest/download/openpasture-server-linux-arm64.tar.gz) |
 | Server, macOS Apple Silicon | [openpasture-server-macos-arm64.tar.gz](https://github.com/open-pasture/openpasture/releases/latest/download/openpasture-server-macos-arm64.tar.gz) |
 | Server, macOS Intel | [openpasture-server-macos-x64.tar.gz](https://github.com/open-pasture/openpasture/releases/latest/download/openpasture-server-macos-x64.tar.gz) |
-| Docker | `ghcr.io/open-pasture/openpasture` |
+| Docker | [Build it from source](#docker) |
 
 The desktop app is macOS only for now; the server runs on Linux and macOS. Checksums are in
 `SHA256SUMS` on each [release](https://github.com/open-pasture/openpasture/releases), and what
@@ -56,8 +56,13 @@ backup.
 
 ### Docker
 
+There is no public image yet, so build it:
+
 ```
-docker run -d --name openpasture -p 7878:7878 -v openpasture:/data ghcr.io/open-pasture/openpasture
+git clone https://github.com/open-pasture/openpasture
+cd openpasture
+docker build -t openpasture .
+docker run -d --name openpasture -p 7878:7878 -v openpasture:/data openpasture
 docker exec openpasture openpasture token
 ```
 
