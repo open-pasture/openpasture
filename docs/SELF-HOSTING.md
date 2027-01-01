@@ -42,10 +42,13 @@ on a clean stop; one left by a crash is ignored, because nothing holds the lock.
 `Ctrl-C` and `SIGTERM` both stop the server cleanly: it finishes open requests (up to 5 s), lets
 the background jobs stop (up to 10 s), closes the database and removes `server.json`.
 
-Docker:
+Docker (there is no public image yet, so build it):
 
 ```
-docker run -d --name openpasture --restart unless-stopped -p 127.0.0.1:7878:7878 -v openpasture:/data ghcr.io/open-pasture/openpasture
+git clone https://github.com/open-pasture/openpasture
+cd openpasture
+docker build -t openpasture .
+docker run -d --name openpasture --restart unless-stopped -p 127.0.0.1:7878:7878 -v openpasture:/data openpasture
 docker exec openpasture openpasture token
 ```
 
