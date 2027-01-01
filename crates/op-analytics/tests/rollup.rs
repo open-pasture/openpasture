@@ -3,9 +3,9 @@
 //! rolls up and its battery history still shows, and pasture history is as
 //! of the end of the range asked for.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -15,6 +15,7 @@ use op_analytics::range::TimeRange;
 use op_core::*;
 use op_geo::{LonLat, Projection};
 use serde_json::Value;
+use sqlx::sqlite::SqliteOperation;
 use tower::ServiceExt;
 
 const ORIGIN: LonLat = [-93.62, 42.03];
@@ -101,6 +102,35 @@ impl App {
         sqlx::query_scalar(sql).fetch_one(self.ctx.db()).await.unwrap()
     }
 
+    /// From here on, how many fixes each write transaction deleted, on any connection of the pool.
+    async fn deletes_per_commit(&self) -> Arc<Mutex<Vec<i64>>> {
+        let commits = Arc::new(Mutex::new(Vec::new()));
+        let pool = self.ctx.db();
+        // All of them at once, so none is opened later without the hooks.
+        let mut all = Vec::new();
+        for _ in 0..pool.options().get_max_connections() {
+            all.push(pool.acquire().await.unwrap());
+        }
+        for c in &mut all {
+            let deleted = Arc::new(AtomicI64::new(0));
+            let (commits, counted) = (commits.clone(), deleted.clone());
+            let mut db = c.lock_handle().await.unwrap();
+            db.set_update_hook(move |u| {
+                if u.table == "fixes" && matches!(u.operation, SqliteOperation::Delete) {
+                    counted.fetch_add(1, Ordering::Relaxed);
+                }
+            });
+            db.set_commit_hook(move || {
+                match deleted.swap(0, Ordering::Relaxed) {
+                    0 => {}
+                    n => commits.lock().unwrap().push(n),
+                }
+                true
+            });
+        }
+        commits
+    }
+
     async fn get(&self, path: &str) -> Value {
         let res = self.router.clone().oneshot(Request::builder().uri(path).body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK, "{path}");
@@ -131,39 +161,32 @@ async fn a_day_streams_to_parquet_in_short_write_locks_while_reports_land() {
     let day = TimeRange::new(time::from_unix_ms(day0), time::from_unix_ms(day0 + DAY_MS));
     let hot = op_analytics::routes::track_points(&app.ctx, day, None, Some("herd_1"), 300).await.unwrap();
 
-    let done = Arc::new(AtomicBool::new(false));
-    let worst = Arc::new(AtomicU64::new(0));
-    let reports = {
-        let (ctx, done, worst) = (app.ctx.clone(), done.clone(), worst.clone());
-        tokio::spawn(async move {
-            let mut n = 0;
-            while !done.load(Ordering::Relaxed) {
-                let started = Instant::now();
-                let mut tx = op_core::store::begin_immediate(ctx.db()).await.unwrap();
-                sqlx::query("INSERT INTO fixes (collar_id, herd_id, at, t, lon, lat, accuracy_m) VALUES ('col_1', 'herd_1', 'x', ?, 0, 0, 3)")
-                    .bind(time::now().timestamp_millis())
-                    .execute(&mut *tx)
-                    .await
-                    .unwrap();
-                tx.commit().await.unwrap();
-                worst.fetch_max(started.elapsed().as_millis() as u64, Ordering::Relaxed);
-                n += 1;
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            n
-        })
-    };
-    let rolled = op_analytics::rollup::rollup(&app.ctx, 3, now).await.unwrap();
-    done.store(true, Ordering::Relaxed);
-    let landed = reports.await.unwrap();
-    let worst = worst.load(Ordering::Relaxed);
+    // A report takes the write lock and keeps it until the day's file is there: a rollup that
+    // wanted the lock to read or write the day would never get that far.
+    let commits = app.deletes_per_commit().await;
+    let mut report = op_core::store::begin_immediate(app.ctx.db()).await.unwrap();
+    sqlx::query("INSERT INTO fixes (collar_id, herd_id, at, t, lon, lat, accuracy_m) VALUES ('col_1', 'herd_1', 'x', ?, 0, 0, 3)")
+        .bind(now.timestamp_millis())
+        .execute(&mut *report)
+        .await
+        .unwrap();
+    let file = op_analytics::telemetry::day_path(app.ctx.data_dir(), "fixes", time::from_unix_ms(day0).date_naive());
+    let ctx = app.ctx.clone();
+    let rollup = tokio::spawn(async move { op_analytics::rollup::rollup(&ctx, 3, now).await });
+    while !file.exists() {
+        assert!(!rollup.is_finished(), "the rollup gave up waiting for the write lock before it wrote the day: {:?}", rollup.await);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    report.commit().await.unwrap();
+    let rolled = rollup.await.unwrap().unwrap();
     assert_eq!(rolled.iter().find(|r| r.table == "fixes").unwrap().rows as i64, rows);
-    assert!(landed > 5, "{landed} reports landed while it ran");
-    // A day held in one write lock makes a report wait the whole rollup (seconds); a chunk
-    // takes tens of ms. The margin is for shared CI runners.
-    assert!(worst < 1000, "a report waited {worst} ms");
+    assert_eq!(app.count("SELECT COUNT(*) FROM fixes").await, 1, "the report landed and stayed");
+    // The rows leave a few at a time, so no report waits for the whole day's deletes.
+    let commits = commits.lock().unwrap().clone();
+    assert_eq!(commits.iter().sum::<i64>(), rows);
+    assert!(commits.iter().all(|n| *n <= op_analytics::rollup::DELETE_ROWS), "{commits:?}");
 
-    let (n, groups) = parquet_rows(&op_analytics::telemetry::day_path(app.ctx.data_dir(), "fixes", time::from_unix_ms(day0).date_naive()));
+    let (n, groups) = parquet_rows(&file);
     assert_eq!(n, rows);
     assert!(groups.len() >= 2 && groups.iter().all(|g| *g as usize <= op_analytics::rollup::CHUNK_ROWS), "{groups:?}");
     assert_eq!(app.count(&format!("SELECT COUNT(*) FROM fixes WHERE t < {}", day0 + DAY_MS)).await, 0);
