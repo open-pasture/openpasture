@@ -432,11 +432,7 @@ pub async fn look(ctx: &Ctx, scope: &Scope, day: Option<NaiveDate>, layers: &[La
             }
             Layer::Drought => {
                 let (map, years) = if day.is_some() { (None, &answers[..]) } else { (stored[0].answer.as_ref(), &answers[stored[0].answer.iter().count()..]) };
-                let weeks: Vec<read::Week> = {
-                    let mut w: Vec<read::Week> = years.iter().flat_map(read::weeks).collect();
-                    w.sort_by(|a, b| a.from.cmp(&b.from));
-                    w
-                };
+                let weeks = read::weeks(years);
                 let mut v = json!({ "county": years.first().map(|y| y["counties"][0]["name"].clone()) });
                 if let Some(a) = map {
                     v["now"] = read::drought_now(&a.data);

@@ -105,17 +105,20 @@ fn answer(what: &str, o: &Value) -> Value {
     }
 }
 
-fn catalogue(w: &World, o: &Value) -> Value {
+/// As the live one answers (2027-01-01): a name it doesn't list, or one with its provider in front, fails the search.
+fn catalogue(w: &World, o: &Value) -> Result<Value, Value> {
     let all = [("droughtmonitor-unl-edu", "drought/drought_current", 5), ("x", "dear", 500), ("firecrawl", "place/history", 5)];
     let named = |list: &Value, v: &str| list.as_array().is_none_or(|l| l.iter().any(|x| x == v));
-    let items: Vec<Value> = all
-        .iter()
-        .filter(|t| w.records || t.1 != "place/history")
+    let there = || all.iter().filter(|t| w.records || t.1 != "place/history");
+    if let Some(no) = o["capabilities"].as_array().into_iter().flatten().find(|c| !there().any(|t| **c == t.1)) {
+        return Err(json!({ "code": "invalid_option", "message": format!("Unknown or unavailable capabilities. Rejected: {no}."), "status": 400 }));
+    }
+    let items: Vec<Value> = there()
         .filter(|t| named(&o["providers"], t.0) && named(&o["capabilities"], t.1))
         .map(|(p, c, credits)| json!({ "id": format!("{p}/{c}"), "provider": p, "capability": c, "name": c, "description": "D", "creditsCost": credits, "execute": { "provider": p, "capability": c },
             "options": [{ "name": "layers", "type": "array", "enum": ["deeds", "zoning"] }] }))
         .collect();
-    json!({ "total": items.len(), "items": items })
+    Ok(json!({ "total": items.len(), "items": items }))
 }
 
 async fn scrape(State(w): State<W>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
@@ -149,7 +152,10 @@ async fn scrape(State(w): State<W>, headers: HeaderMap, Json(body): Json<Value>)
                 of
             };
             if what == "firecrawl/find-tools" {
-                return with(json!({ "creditsCost": 0, "data": catalogue(&w, &c["options"]) }));
+                return with(match catalogue(&w, &c["options"]) {
+                    Ok(data) => json!({ "creditsCost": 0, "data": data }),
+                    Err(e) => json!({ "error": e }),
+                });
             }
             w.asked.push((what.clone(), c["options"].clone()));
             if w.broken.iter().any(|b| what.contains(b)) {

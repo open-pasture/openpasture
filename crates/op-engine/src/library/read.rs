@@ -29,13 +29,18 @@ pub fn sources(data: &Value) -> Value {
 
 pub fn place(v: &Value) -> Value {
     let first = |k: &str| v[k].get(0).cloned().unwrap_or(Value::Null);
+    // The farm may lie in two: the source doesn't say which has more of it.
+    let all = |k: &str, of: &str| {
+        let names: Vec<&str> = v[k].as_array().into_iter().flatten().filter_map(|x| x[of].as_str()).collect();
+        (!names.is_empty()).then(|| names.join(", "))
+    };
     let county = first("counties");
     json!({
         "county": county["name"], "fips": county["id"], "state": county["state"],
         "counties": v["counties"].as_array().map_or(0, Vec::len),
-        "watershed": first("basins")["name"], "huc8": first("basins")["id"],
-        "climate_division": first("climate_divisions")["name"],
-        "forecast_office": first("forecast_offices")["name"],
+        "watershed": all("basins", "name"), "huc8": all("basins", "id"),
+        "climate_division": all("climate_divisions", "name"),
+        "forecast_office": all("forecast_offices", "name"),
     })
 }
 
@@ -118,12 +123,12 @@ impl Week {
 }
 
 /// Weeks of the first county the farm touches, oldest first. The Monitor's
-/// record is by county.
-pub fn weeks(v: &Value) -> Vec<Week> {
-    let mut out: Vec<Week> = v["counties"][0]["weeks"]
-        .as_array()
-        .into_iter()
-        .flatten()
+/// record is by county. A year's answer starts with the week its first day is
+/// in, which is the last one of the year before's answer too.
+pub fn weeks(years: &[Value]) -> Vec<Week> {
+    let mut out: Vec<Week> = years
+        .iter()
+        .flat_map(|v| v["counties"][0]["weeks"].as_array().into_iter().flatten())
         .filter_map(|w| {
             let from = w["valid_start"].as_str().or(w["map_date"].as_str())?.to_owned();
             let d = ["d0", "d1", "d2", "d3", "d4"].map(|k| w[k].as_f64().unwrap_or(0.0));
@@ -142,6 +147,9 @@ pub fn drought_history(weeks: &[Week], day: Option<NaiveDate>, list: bool) -> Va
     for w in weeks {
         years.entry(&w.from[..4]).or_default().push(w);
     }
+    // Only the week that runs into the next year: this one wasn't looked up.
+    years.retain(|y, w| w.iter().any(|w| w.to[..4] == **y));
+    let whole: Vec<&Week> = years.values().flatten().copied().collect();
     let years: Vec<Value> = years
         .into_iter()
         .map(|(y, w)| {
@@ -156,7 +164,7 @@ pub fn drought_history(weeks: &[Week], day: Option<NaiveDate>, list: bool) -> Va
     }
     if list {
         // [from, class or -1]: a class a week draws the chart.
-        v["weeks"] = weeks.iter().map(|w| json!([w.from, w.class().map_or(-1, |c| c as i64)])).collect();
+        v["weeks"] = whole.iter().map(|w| json!([w.from, w.class().map_or(-1, |c| c as i64)])).collect();
     }
     v
 }
@@ -355,13 +363,40 @@ mod tests {
             { "map_date": "2012-07-10", "valid_start": "2012-07-10", "valid_end": "2012-07-16", "none": 0, "d0": 10, "d1": 30, "d2": 40, "d3": 20, "d4": 0 },
             { "map_date": "2012-07-03", "valid_start": "2012-07-03", "valid_end": "2012-07-09", "none": 60, "d0": 40, "d1": 0, "d2": 0, "d3": 0, "d4": 0 },
         ] }] });
-        let w = weeks(&answer);
+        let w = weeks(&[answer]);
         assert_eq!(w.iter().map(Week::class).collect::<Vec<_>>(), [None, Some(2)], "oldest first");
         let v = drought_history(&w, d("2012-07-12"), false);
         assert_eq!(v["week"]["class"], "D2");
         assert_eq!(v["years"][0]["weeks_severe"], 1);
         assert!(drought_history(&w, d("2012-08-12"), false)["week"].is_null(), "not on record");
         assert_eq!(drought_history(&w, None, true)["weeks"], json!([["2012-07-03", -1], ["2012-07-10", 2]]));
+    }
+
+    #[test]
+    fn the_week_two_years_share_counts_once() {
+        let week = |from: &str, to: &str| json!({ "valid_start": from, "valid_end": to, "none": 0, "d0": 100, "d1": 0, "d2": 0, "d3": 0, "d4": 0 });
+        let year = |w: Vec<Value>| json!({ "counties": [{ "weeks": w }] });
+        let (shared, next) = (week("2023-12-26", "2024-01-01"), week("2024-01-02", "2024-01-08"));
+        let w = weeks(&[year(vec![shared.clone(), next]), year(vec![week("2022-12-27", "2023-01-02"), week("2023-01-03", "2023-01-09"), shared])]);
+        let v = drought_history(&w, d("2023-01-01"), true);
+        assert_eq!(
+            v["years"].as_array().unwrap().iter().map(|y| (y["year"].as_str().unwrap(), y["weeks"].as_u64().unwrap())).collect::<Vec<_>>(),
+            [("2023", 2), ("2024", 1)]
+        );
+        assert_eq!(v["weeks"][0][0], "2023-01-03", "2022 wasn't looked up");
+        assert_eq!(v["week"]["from"], "2022-12-27", "still the week of New Year's Day");
+    }
+
+    #[test]
+    fn ground_in_two_watersheds_names_both() {
+        let v = place(
+            &json!({ "counties": [{ "id": "20127", "name": "Morris County", "state": "KS" }], "basins": [{ "id": "11070201", "name": "Neosho Headwaters" }, { "id": "11070203", "name": "Lower Cottonwood" }], "forecast_offices": [] }),
+        );
+        assert_eq!(
+            (v["county"].as_str(), v["watershed"].as_str(), v["huc8"].as_str()),
+            (Some("Morris County"), Some("Neosho Headwaters, Lower Cottonwood"), Some("11070201, 11070203"))
+        );
+        assert!(v["forecast_office"].is_null() && v["climate_division"].is_null());
     }
 
     #[test]

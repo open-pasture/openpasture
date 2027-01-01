@@ -338,7 +338,8 @@ fn catalogue(data: &Value) -> Vec<Tool> {
 }
 
 fn entry_options(provider: &str, capability: &str, expand: &[&str]) -> Value {
-    json!({ "providers": [provider], "capabilities": [capability, format!("{provider}/{capability}")], "level": "tools", "expand": expand, "limit": 20 })
+    // Exactly the catalogue's own name: one it doesn't know fails the whole search.
+    json!({ "providers": [provider], "capabilities": [capability], "level": "tools", "expand": expand, "limit": 20 })
 }
 
 fn entry_of(tools: Vec<Tool>, provider: &str, capability: &str) -> Option<Tool> {
@@ -347,7 +348,16 @@ fn entry_of(tools: Vec<Tool>, provider: &str, capability: &str) -> Option<Tool> 
 
 /// One capability's entry, with its options; `Ok(None)` when the catalogue doesn't have it.
 pub async fn look_up(ctx: &Ctx, s: &Service, by: &Actor, provider: &str, capability: &str, expand: &[&str]) -> anyhow::Result<Result<Option<Tool>, Failure>> {
-    Ok(find(ctx, s, by, entry_options(provider, capability, expand)).await?.map(|(tools, _)| entry_of(tools, provider, capability)))
+    Ok(match find(ctx, s, by, entry_options(provider, capability, expand)).await? {
+        Ok((tools, _)) => Ok(entry_of(tools, provider, capability)),
+        Err(f) if not_listed(&f) => Ok(None),
+        Err(f) => Err(f),
+    })
+}
+
+/// How the catalogue says it has nothing by that name.
+fn not_listed(f: &Failure) -> bool {
+    f.code == "invalid_option" && f.message.to_lowercase().starts_with("unknown or unavailable")
 }
 
 /// [`look_up`] as last answered, asking nobody.
