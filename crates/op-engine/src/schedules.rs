@@ -11,7 +11,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use chrono::{DateTime, Days, Duration, LocalResult, NaiveDateTime, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, Days, Duration, NaiveTime, Utc};
 use chrono_tz::Tz;
 use op_core::brief::BriefLine;
 use op_core::schedule::{BackFence, Cadence, Schedule, ScheduleStatus, ScheduledMove};
@@ -44,19 +44,6 @@ pub async fn farm_tz(ctx: &Ctx) -> anyhow::Result<Tz> {
     Ok(ctx.store().get_farm().await?.and_then(|f| f.timezone.parse().ok()).unwrap_or(chrono_tz::UTC))
 }
 
-/// A farm-local time as UTC: the earlier of two in a fall-back hour, and in
-/// a spring-forward gap the first time after it.
-pub fn local_to_utc(tz: Tz, local: NaiveDateTime) -> DateTime<Utc> {
-    for step in 0..=6 {
-        match tz.from_local_datetime(&(local + Duration::minutes(30 * step))) {
-            LocalResult::Single(t) => return t.with_timezone(&Utc),
-            LocalResult::Ambiguous(a, _) => return a.with_timezone(&Utc),
-            LocalResult::None => continue,
-        }
-    }
-    Utc.from_utc_datetime(&local)
-}
-
 /// Occurrence `n` of `cadence` from `starts_at` (occurrence 0): the cadence's
 /// time on the farm-local date `n × every_days` days after the start's.
 pub fn occurrences(tz: Tz, starts_at: DateTime<Utc>, cadence: &Cadence) -> impl Fn(u32) -> DateTime<Utc> + Send + Sync + use<> {
@@ -68,7 +55,7 @@ pub fn occurrences(tz: Tz, starts_at: DateTime<Utc>, cadence: &Cadence) -> impl 
             return starts_at;
         }
         let date = day.checked_add_days(Days::new(every * u64::from(n))).unwrap_or(day);
-        local_to_utc(tz, date.and_time(at))
+        op_core::time::local_to_utc(&tz, date.and_time(at))
     }
 }
 
@@ -79,7 +66,7 @@ pub fn next_at(tz: Tz, now: DateTime<Utc>, cadence: &Cadence) -> DateTime<Utc> {
     let today = now.with_timezone(&tz).date_naive();
     (0..3)
         .filter_map(|d| today.checked_add_days(Days::new(d)))
-        .map(|d| local_to_utc(tz, d.and_time(at)))
+        .map(|d| op_core::time::local_to_utc(&tz, d.and_time(at)))
         .find(|t| *t > now + Duration::minutes(1))
         .unwrap_or(now + Duration::days(1))
 }
@@ -520,12 +507,12 @@ mod tests {
     }
 
     #[test]
-    fn a_time_the_clocks_skip_opens_just_after() {
+    fn a_time_the_clocks_skip_opens_an_hour_later() {
         let tz: Tz = "America/Chicago".parse().unwrap();
         let c = Cadence { every_days: 1, at: "02:30".into() };
         let occ = occurrences(tz, t("2027-03-13T08:30:00Z"), &c);
-        // 02:30 doesn't exist on 2027-03-14: 03:00 CDT.
-        assert_eq!(occ(1).with_timezone(&tz).format("%m-%d %H:%M").to_string(), "03-14 03:00");
+        // 02:30 doesn't exist on 2027-03-14: read with the offset before the gap, 03:30 CDT.
+        assert_eq!(occ(1).with_timezone(&tz).format("%m-%d %H:%M").to_string(), "03-14 03:30");
         // Every other day.
         let c2 = Cadence { every_days: 2, at: "07:00".into() };
         let o2 = occurrences(tz, t("2026-09-28T12:00:00Z"), &c2);
