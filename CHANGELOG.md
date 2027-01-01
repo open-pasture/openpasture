@@ -10,6 +10,8 @@ cut a release (see `docs/RELEASING.md`).
 
 ## Unreleased
 
+- After the server is updated, a page that was already open says "Openpasture was updated." with a
+  Reload button. Before, parts of it failed to load with a technical error. It never reloads by itself.
 - Security: dependency updates for RustSec advisories in lettre (SMTP alert email), cookie,
   rmcp, url, parquet, zip (file imports), serde_json and curve25519-dalek (command signing).
 - The herd panel says a herd is held only when its collars apply a boundary, and otherwise says

@@ -11,6 +11,9 @@
 .offline{margin-left:auto;font-size:var(--fs-sm);color:var(--fg3);display:flex;align-items:center;gap:8px}
 .offline::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--red);box-shadow:0 0 0 3px rgba(229,72,77,.18)}
 
+/* the server has a newer app than this page: over everything, at the top where no panel's buttons are */
+.updated{position:fixed;top:calc(52px + env(safe-area-inset-top));left:50%;translate:-50% 0;z-index:50;display:flex;align-items:center;gap:12px;max-width:calc(100vw - 24px);padding:6px 6px 6px 14px;border:1px solid var(--line2);border-radius:var(--r-lg);background:var(--glass2);backdrop-filter:blur(16px) saturate(1.4);-webkit-backdrop-filter:blur(16px) saturate(1.4);box-shadow:var(--shadow-pop);font-size:var(--fs);white-space:nowrap;animation:fade .2s both}
+
 /* ---- map view ---- */
 .mapview{position:relative;height:100%}
 .mapwrap{position:absolute;inset:0}

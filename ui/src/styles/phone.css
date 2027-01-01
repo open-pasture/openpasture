@@ -40,6 +40,8 @@
   .brand{min-height:44px;flex:0 1 auto;padding-left:4px;font-size:var(--fs-md)}
   .tright{gap:0;flex:none}
   .bfind,.atrigger{min-height:44px;justify-content:center}
+  /* under the map's Draw button */
+  .updated{top:calc(106px + env(safe-area-inset-top))}
   .atrigger{margin:0}
   .offline{margin-left:4px}
   .alist{position:fixed;top:calc(48px + env(safe-area-inset-top) + 6px);left:8px;right:8px;width:auto;max-height:70vh}
