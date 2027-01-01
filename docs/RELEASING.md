@@ -62,19 +62,18 @@ Farms run `:latest` or a version. To go back to an earlier edge, use its `edge-<
    pin is missing. The `vectors drift` workflow is green too: opencollar's main has no vectors
    that differ from the pinned ones. The release workflow
    runs all of CI again on the tagged commit and builds nothing unless it passes.
-2. On a branch, set the version and name the release in the changelog:
+2. On a branch, write the release's changes:
 
    ```
    git switch -c release/0.2.0
-   scripts/set-version.py 0.2.0      # Cargo.toml, Cargo.lock, tauri.conf.json, ui/package.json
+   scripts/cut-release.py            # what the release would hold
+   scripts/cut-release.py minor      # new features; patch for fixes only
    ```
 
-   In `CHANGELOG.md`, rename `## Unreleased` to `## 0.2.0 (YYYY-MM-DD)` and add a new empty
-   `## Unreleased` above it. Append the release's new migrations to
-   `crates/op-core/migrations/SHIPPED` under a `# v0.2.0` line
-   (`cargo test -p op-core --test migrations -- --nocapture` prints the lines); from then on they
-   can't be edited, and new migrations must be numbered above them. Commit ("Release 0.2.0"), open
-   a pull request, and merge it once CI passes.
+   It sets the version everywhere, names the Unreleased section of `CHANGELOG.md`, and records the
+   new migrations in `crates/op-core/migrations/SHIPPED`; from then on they can't be edited, and
+   new migrations must be numbered above them. Commit ("Release 0.2.0"), open a pull request, and
+   merge it once CI passes.
 
 3. Tag the merge commit on `main` and push the tag:
 
