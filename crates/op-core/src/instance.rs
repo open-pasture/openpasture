@@ -122,9 +122,9 @@ pub fn lock(data_dir: &Path) -> anyhow::Result<DirLock> {
 }
 
 fn lock_file(data_dir: &Path) -> anyhow::Result<DirLock> {
-    std::fs::create_dir_all(data_dir).with_context(|| format!("creating {}", data_dir.display()))?;
+    crate::perms::private_dir(data_dir).with_context(|| format!("creating {}", data_dir.display()))?;
     let path = data_dir.join(LOCK_FILE);
-    let file = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&path).with_context(|| format!("opening {}", path.display()))?;
+    let file = crate::perms::open_rw_private(&path).with_context(|| format!("opening {}", path.display()))?;
     match file.try_lock() {
         Ok(()) => Ok(DirLock { _file: file, dir: data_dir.to_path_buf() }),
         Err(TryLockError::WouldBlock) => Err(AlreadyRunning { data_dir: data_dir.to_path_buf(), server: read_server_file(data_dir) }.into()),
@@ -155,9 +155,7 @@ pub fn read_server_file(data_dir: &Path) -> Option<RunningServer> {
 /// Write `server.json` (temp file and rename, so a reader never sees half).
 pub fn write_server_file(data_dir: &Path, s: &RunningServer) -> anyhow::Result<()> {
     let path = data_dir.join(SERVER_FILE);
-    let tmp = data_dir.join(format!(".{SERVER_FILE}.{}.tmp", std::process::id()));
-    std::fs::write(&tmp, serde_json::to_vec_pretty(s)?).with_context(|| format!("writing {}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).with_context(|| format!("writing {}", path.display()))?;
+    crate::perms::write_private(&path, &serde_json::to_vec_pretty(s)?).with_context(|| format!("writing {}", path.display()))?;
     Ok(())
 }
 

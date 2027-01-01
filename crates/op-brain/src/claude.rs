@@ -66,11 +66,7 @@ pub fn write_mcp_config(dir: &std::path::Path, mcp_url: &str) -> anyhow::Result<
         server["headers"] = json!({ "Authorization": format!("Bearer {t}") });
     }
     let path = dir.join("mcp.json");
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-    let mut f = opts.open(&path)?;
+    let mut f = op_core::perms::create_new_private(&path)?;
     std::io::Write::write_all(&mut f, json!({ "mcpServers": { "openpasture": server } }).to_string().as_bytes())?;
     Ok(path)
 }

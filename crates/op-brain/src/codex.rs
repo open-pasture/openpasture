@@ -192,7 +192,7 @@ impl Brain for CodexBrain {
     async fn decide(&self, req: DecisionRequest) -> anyhow::Result<DecisionOutput> {
         let dir = tempfile::Builder::new().prefix("openpasture-codex-").tempdir()?;
         let schema = dir.path().join("decision.schema.json");
-        std::fs::write(&schema, serde_json::to_vec_pretty(&decision_schema())?)?;
+        op_core::perms::write_private(&schema, &serde_json::to_vec_pretty(&decision_schema())?)?;
         let last = dir.path().join("last-message.txt");
         let (mcp_url, mcp_token) = crate::split_mcp_token(&req.mcp_url);
         let args = args(dir.path(), &schema, &last, &mcp_url, mcp_token.is_some(), self.model.as_deref());
