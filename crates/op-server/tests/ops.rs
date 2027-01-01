@@ -55,12 +55,21 @@ async fn healthz_is_open_and_says_which_job_is_in_trouble() {
     let names: Vec<&str> = body["jobs"].as_array().unwrap().iter().map(|j| j["name"].as_str().unwrap()).collect();
     for job in [
         "alerts.engine",
+        "alerts.brief",
+        "alerts.reminders",
+        "alerts.twilio_poll",
+        "alerts.relay_inbox",
+        "alerts.hosting_deadman",
         "ingest.moves",
         "ingest.escapes",
         "ingest.schedules",
         "ingest.activations",
         "engine.scheduler",
         "analytics.rollup",
+        "analytics.days",
+        "analytics.welfare",
+        "fleet.in_service",
+        "fleet.rollouts",
         "store.checkpoint",
     ] {
         assert!(names.contains(&job), "{job} supervised: {names:?}");

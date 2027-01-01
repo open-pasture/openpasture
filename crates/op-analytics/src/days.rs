@@ -975,13 +975,14 @@ pub async fn aggregate(ctx: &Ctx, now: DateTime<Utc>) -> anyhow::Result<Aggregat
 /// The background task: a first pass a minute after start, then every 10
 /// minutes (see [`EVERY`]) until shutdown.
 pub fn spawn(ctx: Ctx) {
-    tokio::spawn(async move {
+    ctx.supervise("analytics.days", Some(AT_MOST), |ctx| async move {
         let mut wait = FIRST_AFTER;
         loop {
             tokio::select! {
                 _ = ctx.on_shutdown() => break,
                 _ = tokio::time::sleep(wait) => {}
             }
+            ctx.beat("analytics.days");
             let started = Instant::now();
             match aggregate(&ctx, op_core::time::now()).await {
                 Ok(a) if !a.coverage.is_empty() || !a.battery.is_empty() => {

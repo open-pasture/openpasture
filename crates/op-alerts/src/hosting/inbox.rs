@@ -558,12 +558,14 @@ pub async fn deadman_pass(ctx: &Ctx, at: DateTime<Utc>) -> anyhow::Result<Vec<Me
 
 /// Check for quiet keys every 30 s.
 pub fn start(ctx: Ctx) {
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(30));
+    let every = Duration::from_secs(30);
+    ctx.supervise("alerts.hosting_deadman", Some(every), move |ctx| async move {
+        let mut tick = tokio::time::interval(every);
         loop {
             tokio::select! {
                 _ = ctx.on_shutdown() => break,
                 _ = tick.tick() => {
+                    ctx.beat("alerts.hosting_deadman");
                     if let Err(e) = deadman_pass(&ctx, now()).await {
                         tracing::warn!("relay dead-man: {e:#}");
                     }

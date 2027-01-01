@@ -146,8 +146,9 @@ async fn check(ctx: &Ctx, channel: &str, base: &str, sid: &str, token: &str, fro
 
 /// Check every `poll_s` seconds while polling is the mode.
 pub fn spawn(ctx: Ctx) {
-    tokio::spawn(async move {
+    ctx.supervise("alerts.twilio_poll", Some(Duration::from_secs(300)), |ctx| async move {
         loop {
+            ctx.beat("alerts.twilio_poll");
             let wait = match super::load(&ctx).await {
                 Ok(c) => c.poll_s.clamp(5, 300),
                 Err(_) => 10,

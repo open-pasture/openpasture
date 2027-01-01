@@ -797,22 +797,23 @@ pub async fn sweep_in_service(ctx: &Ctx) -> anyhow::Result<()> {
 }
 
 pub fn spawn_in_service_watch(ctx: &Ctx) {
-    let ctx = ctx.clone();
-    let mut rx = ctx.subscribe();
-    tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                _ = ctx.on_shutdown() => break,
-                ev = rx.recv() => match ev {
-                    Ok(Event::Collar { collar }) if collar.last_seen.is_some() => {
-                        if let Err(e) = mark_in_service(&ctx, &collar.id).await {
-                            tracing::warn!(collar = %collar.id, "fleet in-service: {e:#}");
+    ctx.supervise("fleet.in_service", None, |ctx| {
+        let mut rx = ctx.subscribe();
+        async move {
+            loop {
+                tokio::select! {
+                    _ = ctx.on_shutdown() => break,
+                    ev = rx.recv() => match ev {
+                        Ok(Event::Collar { collar }) if collar.last_seen.is_some() => {
+                            if let Err(e) = mark_in_service(&ctx, &collar.id).await {
+                                tracing::warn!(collar = %collar.id, "fleet in-service: {e:#}");
+                            }
                         }
-                    }
-                    Ok(_) => {}
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                },
+                        Ok(_) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    },
+                }
             }
         }
     });
