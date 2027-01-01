@@ -1,4 +1,4 @@
-//! Land data: elevation, soil, weather and satellite greenness for this farm's ground,
+//! Land data: elevation, soil, weather, trees and satellite greenness for this farm's ground,
 //! imported onto one grid ([`grid::Grid`]) and kept here, so agents and the app
 //! read the farm's own copy and never wait on an outside service.
 //!
@@ -13,6 +13,7 @@ pub mod grid;
 mod routes;
 pub mod sources;
 pub mod terrain;
+pub mod trees;
 
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
@@ -53,13 +54,14 @@ pub enum Source {
     Elevation,
     Soil,
     Weather,
+    Trees,
     Satellite,
 }
 
 impl DbEnum for Source {}
 
 impl Source {
-    pub const ALL: [Source; 4] = [Source::Elevation, Source::Soil, Source::Weather, Source::Satellite];
+    pub const ALL: [Source; 5] = [Source::Elevation, Source::Soil, Source::Weather, Source::Trees, Source::Satellite];
 
     /// Who to credit, and where it came from.
     pub fn provider(self) -> &'static str {
@@ -67,6 +69,7 @@ impl Source {
             Source::Elevation => "USGS 3D Elevation Program",
             Source::Soil => "USDA NRCS soil survey (SSURGO)",
             Source::Weather => "Open-Meteo",
+            Source::Trees => "Meta and World Resources Institute canopy height v2 (CC BY 4.0)",
             Source::Satellite => "Copernicus Sentinel-2 and ESA WorldCover 2021, through Microsoft Planetary Computer",
         }
     }
@@ -113,7 +116,7 @@ impl SourceState {
             Status::Ready => match self.source {
                 Source::Satellite => older(chrono::Duration::hours(PASSES_EVERY_H)),
                 Source::Weather => older(chrono::Duration::hours(WEATHER_EVERY_H)),
-                Source::Elevation | Source::Soil => false,
+                Source::Elevation | Source::Soil | Source::Trees => false,
             },
             Status::Unavailable => false,
         }
@@ -276,6 +279,7 @@ pub async fn reconcile(ctx: &Ctx, services: &Services, now: DateTime<Utc>) -> an
             Source::Elevation => import_elevation(ctx, services, &grid).await,
             Source::Soil => import_soil(ctx, services, &grid).await,
             Source::Weather => import_weather(ctx, services, &grid, now).await,
+            Source::Trees => import_trees(ctx, services, &grid).await,
             Source::Satellite => import_satellite(ctx, services, &grid, now).await,
         };
         match done {
@@ -381,6 +385,16 @@ async fn import_weather(ctx: &Ctx, services: &Services, g: &Grid, now: DateTime<
     }
     sqlx::query("DELETE FROM land_weather WHERE date < ?").bind(first.to_string()).execute(&mut *tx).await?;
     tx.commit().await?;
+    Ok(None)
+}
+
+async fn import_trees(ctx: &Ctx, services: &Services, g: &Grid) -> Imported {
+    let Some(canopy) = sources::canopy(services, g).await? else {
+        return Ok(Some("There is no map of trees for this ground.".into()));
+    };
+    let grid = *g;
+    let found = tokio::task::spawn_blocking(move || trees::find(&canopy, &grid)).await?;
+    trees::store(ctx, &found).await?;
     Ok(None)
 }
 

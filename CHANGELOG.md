@@ -27,6 +27,11 @@ cut a release (see `docs/RELEASING.md`).
   is likely in, which a measured height narrows. Layers > Grass by day plays the last 90
   days and a week ahead; the paddock sheet and the agent's daily decision read it per paddock. Feed
   budgets, strip sizes and forage figures don't use it yet. Weather comes from Open-Meteo.
+- Trees and grass in 3D: every tree on and around the farm stands at its own height, bare or in leaf as
+  the satellite last saw it, and the grass is as tall and as green as the day's estimate. "Eye level"
+  puts you down in the grass, and Layers > Grass by day moves it all through the season. Trees come from
+  Meta and the World Resources Institute's map of canopy height (anywhere), a few years old: trees felled
+  for pasture since still show. A device too slow to draw them says so and shows the ground alone.
 - Security: dependency updates for RustSec advisories in lettre (SMTP alert email), cookie,
   rmcp, url, parquet, zip (file imports), serde_json and curve25519-dalek (command signing).
 - The herd panel says a herd is held only when its collars apply a boundary, and otherwise says

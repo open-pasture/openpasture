@@ -3,6 +3,7 @@
 //! and nothing else about it.
 
 use std::collections::BTreeMap;
+use std::io::Read as _;
 use std::time::Duration;
 
 use anyhow::{Context as _, bail, ensure};
@@ -28,6 +29,8 @@ pub struct Services {
     /// Open-Meteo's past days (`archive`) and its forecast.
     pub weather_past: String,
     pub weather_ahead: String,
+    /// Canopy height maps (`{quadkey}.tif`), read in pieces.
+    pub trees: String,
     /// Wait before the first retry; three times that before the second.
     pub retry: Duration,
 }
@@ -41,6 +44,7 @@ impl Default for Services {
             crop: "https://planetarycomputer.microsoft.com/api/data/v1/item/bbox".into(),
             weather_past: "https://archive-api.open-meteo.com/v1/archive".into(),
             weather_ahead: "https://api.open-meteo.com/v1/forecast".into(),
+            trees: "https://dataforgood-fb-data.s3.amazonaws.com/forests/v2/global/dinov3_global_chm_v2_ml3/chm".into(),
             retry: Duration::from_secs(3),
         }
     }
@@ -52,14 +56,20 @@ const ATTEMPTS: u32 = 3;
 /// The body of a good answer. These services drop requests now and then: a
 /// lost connection, a timeout, a 429 or a 5xx is tried again.
 async fn fetch(s: &Services, req: reqwest::RequestBuilder) -> anyhow::Result<Vec<u8>> {
+    fetch_some(s, req).await?.context("the service answered 404 Not Found")
+}
+
+/// [`fetch`], `None` for a file the service doesn't have.
+async fn fetch_some(s: &Services, req: reqwest::RequestBuilder) -> anyhow::Result<Option<Vec<u8>>> {
     let mut attempt = 1;
     loop {
         let sent = req.try_clone().context("request can't be repeated")?.send().await;
         let (error, again) = match sent {
             Ok(r) if r.status().is_success() => match r.bytes().await {
-                Ok(b) => return Ok(b.to_vec()),
+                Ok(b) => return Ok(Some(b.to_vec())),
                 Err(e) => (e.to_string(), true),
             },
+            Ok(r) if r.status() == reqwest::StatusCode::NOT_FOUND => return Ok(None),
             Ok(r) => {
                 let code = r.status();
                 (format!("{} answered {code}", r.url().host_str().unwrap_or("the service")), code.is_server_error() || code.as_u16() == 429)
@@ -130,12 +140,20 @@ fn le<const N: usize>(b: &[u8], at: usize) -> anyhow::Result<[u8; N]> {
     b.get(at..at + N).and_then(|s| s.try_into().ok()).context("the file is cut short")
 }
 
-/// The TIFF's first directory: each tag's value type, count, and where its values are.
-fn tiff_tags(b: &[u8]) -> anyhow::Result<BTreeMap<u16, (u16, usize, usize)>> {
+/// A TIFF directory: each tag's value type, count, and where its values are.
+type Tags = BTreeMap<u16, (u16, usize, usize)>;
+
+/// The TIFF's first directory.
+fn tiff_tags(b: &[u8]) -> anyhow::Result<Tags> {
     ensure!(b.starts_with(b"II*\0"), "not a little-endian TIFF");
-    let dir = u32::from_le_bytes(le(b, 4)?) as usize;
+    Ok(tiff_dir(b, u32::from_le_bytes(le(b, 4)?) as usize)?.0)
+}
+
+/// The directory at `dir`, and where the next one is (0 after the last).
+fn tiff_dir(b: &[u8], dir: usize) -> anyhow::Result<(Tags, usize)> {
     let mut tags = BTreeMap::new();
-    for i in 0..u16::from_le_bytes(le(b, dir)?) as usize {
+    let entries = u16::from_le_bytes(le(b, dir)?) as usize;
+    for i in 0..entries {
         let e = dir + 2 + 12 * i;
         let (tag, kind, count) = (u16::from_le_bytes(le(b, e)?), u16::from_le_bytes(le(b, e + 2)?), u32::from_le_bytes(le(b, e + 4)?) as usize);
         let size = match kind {
@@ -147,7 +165,14 @@ fn tiff_tags(b: &[u8]) -> anyhow::Result<BTreeMap<u16, (u16, usize, usize)>> {
         ensure!(count <= b.len(), "a tag is longer than the file");
         tags.insert(tag, (kind, count, if count * size <= 4 { e + 8 } else { u32::from_le_bytes(le(b, e + 8)?) as usize }));
     }
-    Ok(tags)
+    Ok((tags, u32::from_le_bytes(le(b, dir + 2 + 12 * entries)?) as usize))
+}
+
+/// The whole-number values of a tag from a place in it on.
+fn tiff_value(b: &[u8], tags: &Tags, tag: u16, k: usize) -> anyhow::Result<usize> {
+    let (kind, count, at) = *tags.get(&tag).with_context(|| format!("the image has no tag {tag}"))?;
+    ensure!(k < count, "tag {tag} is too short");
+    Ok(if kind == 3 { u16::from_le_bytes(le(b, at + 2 * k)?) as usize } else { u32::from_le_bytes(le(b, at + 4 * k)?) as usize })
 }
 
 /// Whether the image lies where it was asked to, by the place written in it
@@ -523,6 +548,138 @@ fn npy<'a>(b: &'a [u8], kind: &str, bands: usize, nx: usize, ny: usize) -> anyho
     b.get(head..head + bands * nx * ny * wide).context("the file is cut short")
 }
 
+// ---- trees: Meta and WRI canopy height ------------------------------------
+
+/// Half the web map's width in its own metres: its coordinates run from minus this to this.
+const WEB_EDGE: f64 = 20_037_508.342_789_244;
+/// One file is one square of the web map at this zoom, by quadkey.
+const TREE_ZOOM: u32 = 10;
+/// Pixels read at most: a big farm is read from the file's own coarser copies.
+const MAX_CANOPY: usize = 16_000_000;
+/// All of a file's directories are inside its first this many bytes.
+const TREE_HEAD: usize = 128 * 1024;
+/// Side of the squares a file is stored in, pixels.
+const BLOCK: usize = 512;
+/// Squares fetched at once.
+const BLOCKS_AT_ONCE: usize = 8;
+
+/// Height of the canopy over the grid's ground, on the web map's pixels.
+pub struct Canopy {
+    /// Web map metres of the north-west corner, and a pixel's side.
+    west: f64,
+    north: f64,
+    px: f64,
+    pub nx: usize,
+    pub ny: usize,
+    /// A pixel's side on the ground, m.
+    pub cell_m: f64,
+    /// Row by row from the north-west, 0 where there is no tree.
+    pub metres: Vec<u8>,
+}
+
+fn web_x(lon: f64) -> f64 {
+    lon / 180.0 * WEB_EDGE
+}
+
+fn web_y(lat: f64) -> f64 {
+    lat.to_radians().tan().asinh() / std::f64::consts::PI * WEB_EDGE
+}
+
+impl Canopy {
+    /// No trees yet on `px` wide pixels over the grid.
+    pub(super) fn empty(g: &Grid, px: f64) -> Canopy {
+        let [w, s, e, n] = g.bbox();
+        // On whole pixels of the web map, which is how the files have them.
+        let (x0, y0) = (((web_x(w) + WEB_EDGE) / px).floor(), ((WEB_EDGE - web_y(n)) / px).floor());
+        let nx = ((web_x(e) + WEB_EDGE) / px - x0).ceil() as usize;
+        let ny = ((WEB_EDGE - web_y(s)) / px - y0).ceil() as usize;
+        let cell_m = px * ((s + n) / 2.0).to_radians().cos();
+        Canopy { west: x0 * px - WEB_EDGE, north: WEB_EDGE - y0 * px, px, nx, ny, cell_m, metres: vec![0; nx * ny] }
+    }
+
+    /// Metres east and south of the grid's north-west corner of a pixel's middle.
+    pub(super) fn place(&self, x: usize, y: usize, g: &Grid) -> [f64; 2] {
+        let lon = (self.west + (x as f64 + 0.5) * self.px) / WEB_EDGE * 180.0;
+        let lat = ((self.north - (y as f64 + 0.5) * self.px) / WEB_EDGE * std::f64::consts::PI).sinh().atan().to_degrees();
+        [(lon - g.west) / g.dlon * g.cell_m, (g.north - lat) / g.dlat * g.cell_m]
+    }
+}
+
+fn quadkey(x: u32, y: u32) -> String {
+    (0..TREE_ZOOM).rev().map(|i| char::from(b'0' + ((x >> i & 1) + 2 * (y >> i & 1)) as u8)).collect()
+}
+
+/// Canopy height over the grid, from Meta and the World Resources Institute's
+/// worldwide 1.2 m map, made from satellite photos of 2009 on. `None` where it has nothing.
+pub async fn canopy(s: &Services, g: &Grid) -> anyhow::Result<Option<Canopy>> {
+    let finest = 2.0 * WEB_EDGE / f64::from(1u32 << TREE_ZOOM) / 32_768.0;
+    let (mut level, mut out) = (0, Canopy::empty(g, finest));
+    while out.nx * out.ny > MAX_CANOPY {
+        level += 1;
+        out = Canopy::empty(g, finest * f64::from(1u32 << level));
+    }
+    let size = 32_768usize >> level;
+    let (x0, y0) = (((out.west + WEB_EDGE) / out.px).round() as usize, ((WEB_EDGE - out.north) / out.px).round() as usize);
+    let http = client()?;
+    let mut any = false;
+    for (ty, tx) in (y0 / size..=(y0 + out.ny - 1) / size).flat_map(|ty| (x0 / size..=(x0 + out.nx - 1) / size).map(move |tx| (ty, tx))) {
+        let url = format!("{}/{}.tif", s.trees, quadkey(tx as u32, ty as u32));
+        let Some(head) = fetch_some(s, http.get(&url).header("Range", format!("bytes=0-{}", TREE_HEAD - 1))).await? else { continue };
+        any = true;
+        let blocks = tree_blocks(&head, size).context("reading the tree map")?;
+        // The part of this file the grid covers, in its own pixels.
+        let (px0, px1) = ((tx * size).max(x0) - tx * size, ((tx + 1) * size).min(x0 + out.nx) - tx * size);
+        let (py0, py1) = ((ty * size).max(y0) - ty * size, ((ty + 1) * size).min(y0 + out.ny) - ty * size);
+        let wanted: Vec<(usize, usize)> = (py0 / BLOCK..=(py1 - 1) / BLOCK).flat_map(|by| (px0 / BLOCK..=(px1 - 1) / BLOCK).map(move |bx| (bx, by))).collect();
+        for batch in wanted.chunks(BLOCKS_AT_ONCE) {
+            let mut set = tokio::task::JoinSet::new();
+            for (bx, by) in batch.iter().copied() {
+                let (at, count) = blocks[by * (size / BLOCK) + bx];
+                if count == 0 {
+                    continue;
+                }
+                let (s, req) = (s.clone(), http.get(&url).header("Range", format!("bytes={at}-{}", at + count - 1)));
+                set.spawn(async move {
+                    let body = fetch(&s, req).await?;
+                    ensure!(body.len() == count, "a piece of the tree map has {} bytes, not {count}", body.len());
+                    let mut heights = vec![0; BLOCK * BLOCK];
+                    flate2::read::ZlibDecoder::new(body.as_slice()).read_exact(&mut heights).context("unpacking the tree map")?;
+                    anyhow::Ok((bx, by, heights))
+                });
+            }
+            while let Some(done) = set.join_next().await {
+                let (bx, by, heights) = done??;
+                let (bx, by) = (bx * BLOCK, by * BLOCK);
+                let (from, to) = (bx.max(px0), (bx + BLOCK).min(px1));
+                for y in by.max(py0)..(by + BLOCK).min(py1) {
+                    let at = (ty * size + y - y0) * out.nx + tx * size + from - x0;
+                    let row = (y - by) * BLOCK;
+                    out.metres[at..at + to - from].copy_from_slice(&heights[row + from - bx..row + to - bx]);
+                }
+            }
+        }
+    }
+    Ok(any.then_some(out))
+}
+
+/// Where each stored square of the copy `size` pixels wide is in the file, and its length.
+fn tree_blocks(head: &[u8], size: usize) -> anyhow::Result<Vec<(usize, usize)>> {
+    ensure!(head.starts_with(b"II*\0"), "not a little-endian TIFF");
+    let mut dir = u32::from_le_bytes(le(head, 4)?) as usize;
+    // Each copy comes with a mask of the same size, of single bits.
+    while dir != 0 {
+        let (tags, next) = tiff_dir(head, dir)?;
+        let one = |tag: u16| tiff_value(head, &tags, tag, 0);
+        if one(256)? == size && one(258)? == 8 {
+            ensure!(one(257)? == size && one(322)? == BLOCK && one(323)? == BLOCK, "stored in another shape");
+            ensure!(one(259)? == 8 && one(277)? == 1 && one(317).unwrap_or(1) == 1, "packed in another way");
+            return (0..(size / BLOCK).pow(2)).map(|k| Ok((tiff_value(head, &tags, 324, k)?, tiff_value(head, &tags, 325, k)?))).collect();
+        }
+        dir = next;
+    }
+    bail!("no copy {size} pixels wide")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -554,7 +711,24 @@ mod tests {
     }
 
     #[test]
+    fn a_quadkey_names_the_square_of_the_web_map() {
+        // Microsoft's own example: tile 3, 5 at zoom 3 is "213".
+        assert_eq!(quadkey(3, 5), "0000000213");
+    }
+
+    #[test]
+    fn a_canopy_pixel_lies_where_the_grid_has_it() {
+        let g = Grid { west: -96.48, north: 38.6, dlon: 0.000_115, dlat: 0.000_09, cell_m: 10.0, nx: 100, ny: 100 };
+        let c = Canopy::empty(&g, 1.2);
+        let ([x0, y0], [x1, y1]) = (c.place(0, 0, &g), c.place(c.nx - 1, c.ny - 1, &g));
+        assert!(x0.abs() < 1.5 && y0.abs() < 1.5, "{x0} {y0}");
+        assert!((x1 - 1000.0).abs() < 1.5 && (y1 - 1000.0).abs() < 1.5, "{x1} {y1}");
+        assert!((c.cell_m - 0.938).abs() < 0.01, "{}", c.cell_m);
+    }
+
+    #[test]
     fn broken_files_are_errors_not_panics() {
+        assert!(tree_blocks(b"II*\0\x08\0\0\0\x01\0", 512).is_err());
         assert!(tiff_f32(b"<html>502</html>", 1, 1).is_err());
         assert!(tiff_f32(b"II*\0\x08\0\0\0\xff\xff", 1, 1).is_err());
         assert!(npy_u16(b"\x93NUMPY\x01\0\xff\xff", 1, 1).is_err());

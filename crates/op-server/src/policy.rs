@@ -248,6 +248,7 @@ pub const VIEWER: &[Rule] = &[
     ("GET", "/api/land-data/grass"),
     ("GET", "/api/land-data/layers/{name}"),
     ("GET", "/api/land-data/passes"),
+    ("GET", "/api/land-data/trees"),
     ("GET", "/api/land/{paddock_id}"),
     ("GET", "/api/layers/paddocks"),
     ("GET", "/api/layouts"),

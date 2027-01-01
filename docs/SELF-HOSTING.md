@@ -163,9 +163,10 @@ app marks simulated collars "Simulated" (`simulation/README.md`).
 
 ## Land data
 
-Once the farm boundary is drawn, the server fetches elevation from USGS, soil from USDA and
-satellite images from Microsoft Planetary Computer, and keeps them in its own database. Each of
-them learns the rectangle of ground around the farm, and nothing about the herd or who farms it.
+Once the farm boundary is drawn, the server fetches elevation from USGS, soil from USDA, weather from
+Open-Meteo, a map of tree heights that Meta publishes on Amazon S3, and satellite images from
+Microsoft Planetary Computer, and keeps them in its own database. Each of them learns roughly which
+ground was asked about, and nothing about the herd or who farms it.
 To never ask them, start the server with:
 
 ```

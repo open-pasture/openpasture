@@ -36,6 +36,8 @@ struct World {
     /// The west half of the farm is woods on the land cover map.
     woods: bool,
     cover_down: bool,
+    /// Nobody mapped trees here.
+    no_tree_map: bool,
     moves_the_box: bool,
     asked: Vec<&'static str>,
 }
@@ -180,6 +182,58 @@ async fn crop(State(w): State<W>, Path((_, size)): Path<(String, String)>, Query
     b
 }
 
+/// One file of the tree map: 32,768 pixels a side in squares of 512, each with one tree in its
+/// middle, 20 m high and 6 pixels in radius, over grass. Only the pieces asked for are made.
+async fn tree_map(State(w): State<W>, Path(file): Path<String>, headers: axum::http::HeaderMap) -> axum::response::Response {
+    use std::io::Write as _;
+    const SIDE: u32 = 32_768 / 512;
+    let mut w = w.lock().unwrap();
+    assert_eq!(file.len(), "0231301203.tif".len(), "{file}");
+    if w.no_tree_map {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let mut square = vec![0u8; 512 * 512];
+    for (i, h) in square.iter_mut().enumerate() {
+        let d = ((i % 512) as f64 - 256.0).hypot((i / 512) as f64 - 256.0);
+        *h = if d < 6.0 { (20.0 - d) as u8 } else { 0 };
+    }
+    let mut packed = flate2::write::ZlibEncoder::new(vec![], flate2::Compression::fast());
+    packed.write_all(&square).unwrap();
+    let packed = packed.finish().unwrap();
+    // Directory, then where each square is, then how long: all in the same place.
+    let (offsets, counts) = (200u32, 200 + SIDE * SIDE * 4);
+    let data = counts + SIDE * SIDE * 4;
+    let tags: [(u16, u32, u32); 9] = [
+        (256, 1, 32_768),
+        (257, 1, 32_768),
+        (258, 1, 8),
+        (259, 1, 8),
+        (277, 1, 1),
+        (322, 1, 512),
+        (323, 1, 512),
+        (324, SIDE * SIDE, offsets),
+        (325, SIDE * SIDE, counts),
+    ];
+    let mut b = b"II*\0\x08\0\0\0".to_vec();
+    b.extend((tags.len() as u16).to_le_bytes());
+    for (tag, count, v) in tags {
+        b.extend(tag.to_le_bytes());
+        b.extend(4u16.to_le_bytes());
+        b.extend([count, v].iter().flat_map(|v| v.to_le_bytes()));
+    }
+    b.resize(offsets as usize, 0);
+    b.extend(data.to_le_bytes().repeat((SIDE * SIDE) as usize));
+    b.extend((packed.len() as u32).to_le_bytes().repeat((SIDE * SIDE) as usize));
+    b.extend(packed);
+    let range = headers["range"].to_str().unwrap().strip_prefix("bytes=").unwrap();
+    let (from, to) = range.split_once('-').map(|(a, b)| (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap())).unwrap();
+    assert!(to - from < 200_000, "never the whole file");
+    if from == 0 {
+        w.asked.push("trees");
+    }
+    (StatusCode::PARTIAL_CONTENT, b[from..(to + 1).min(b.len())].to_vec()).into_response()
+}
+
 struct T {
     _dir: tempfile::TempDir,
     ctx: Ctx,
@@ -195,6 +249,7 @@ async fn setup(world: World) -> T {
         .route("/weather", get(weather))
         .route("/search", post(search))
         .route("/crop/{bbox}/{size}", get(crop))
+        .route("/trees/{file}", get(tree_map))
         .with_state(world.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let at = format!("http://{}", listener.local_addr().unwrap());
@@ -209,6 +264,7 @@ async fn setup(world: World) -> T {
         crop: format!("{at}/crop"),
         weather_past: format!("{at}/weather"),
         weather_ahead: format!("{at}/weather"),
+        trees: format!("{at}/trees"),
         retry: Duration::from_millis(1),
     };
     T { _dir: dir, ctx, world, services }
@@ -296,7 +352,7 @@ async fn drawing_the_boundary_imports_the_farms_ground_and_agents_can_read_it() 
     t.run(time::now()).await;
     assert!(t.asked().is_empty(), "still being drawn");
     t.run(t.soon()).await;
-    assert_eq!(t.status().await, [Status::Ready; 4]);
+    assert_eq!(t.status().await, [Status::Ready; 5]);
 
     let west_half = json!({ "type": "Polygon", "coordinates": rect(-96.479, 38.587, -96.476, 38.593) });
     let v = t.describe(json!({ "geometry": west_half })).await.unwrap();
@@ -353,7 +409,7 @@ async fn a_service_that_is_down_holds_up_nothing_else_and_is_tried_again() {
     let t = setup(World { passes: vec![GREEN], soil_down: true, ..Default::default() }).await;
     t.draw_boundary().await;
     t.run(t.soon()).await;
-    assert_eq!(t.status().await, [Status::Ready, Status::Failed, Status::Ready, Status::Ready]);
+    assert_eq!(t.status().await, [Status::Ready, Status::Failed, Status::Ready, Status::Ready, Status::Ready]);
     assert_eq!(t.asked().iter().filter(|a| **a == "soil").count(), 3, "three tries");
 
     t.world.lock().unwrap().soil_down = false;
@@ -379,7 +435,7 @@ async fn ground_the_us_surveys_do_not_cover_still_gets_satellite() {
     let t = setup(World { passes: vec![GREEN], abroad: true, ..Default::default() }).await;
     t.draw_boundary().await;
     t.run(t.soon()).await;
-    assert_eq!(t.status().await, [Status::Unavailable, Status::Unavailable, Status::Ready, Status::Ready]);
+    assert_eq!(t.status().await, [Status::Unavailable, Status::Unavailable, Status::Ready, Status::Ready, Status::Ready]);
     let v = t.describe(json!({ "geometry": { "type": "Polygon", "coordinates": rect(-96.479, 38.587, -96.476, 38.593) } })).await.unwrap();
     assert!(v.get("terrain").is_none() && v.get("soils").is_none() && v["greenness"]["latest"].is_object());
 }
@@ -399,7 +455,7 @@ async fn a_boundary_nudged_keeps_the_data_and_one_moved_away_starts_over() {
 
     op_core::features_api::update_feature(&t.ctx, &id, &to(rect(-96.52, 38.585, -96.47, 38.595))).await.unwrap();
     t.run(t.soon()).await;
-    assert_eq!(t.status().await, [Status::Ready; 4]);
+    assert_eq!(t.status().await, [Status::Ready; 5]);
     assert_ne!(load_grid(&t.ctx).await.unwrap().unwrap(), before);
 }
 
@@ -509,7 +565,7 @@ async fn an_older_import_is_brought_up_to_date() {
     assert_eq!(asked.iter().filter(|a| **a == "crop").count(), 1, "the clear day, not the cloudy one");
     let seen: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM land_scenes WHERE ndti IS NOT NULL").fetch_one(t.ctx.db()).await.unwrap();
     assert_eq!(seen, 1);
-    assert_eq!(t.status().await, [Status::Ready; 4]);
+    assert_eq!(t.status().await, [Status::Ready; 5]);
 }
 
 #[tokio::test]
@@ -518,7 +574,7 @@ async fn woods_hold_no_grass_and_cattle_eat_from_the_open_ground() {
     t.stock(7).await;
     t.draw_boundary().await;
     t.run(t.soon()).await;
-    assert_eq!(t.status().await, [Status::Ready; 4], "a map that is down holds up nothing");
+    assert_eq!(t.status().await, [Status::Ready; 5], "a map that is down holds up nothing");
     // 300 m either side of the farm's middle, and a strip wholly in the woods.
     let (both, wood) = (rect(-96.4785, 38.587, -96.4715, 38.593), rect(-96.479, 38.587, -96.477, 38.593));
     let grass = async |ring: &Vec<Vec<[f64; 2]>>| t.describe(json!({ "geometry": { "type": "Polygon", "coordinates": ring } })).await.unwrap()["grass"].clone();
@@ -619,7 +675,7 @@ async fn without_weather_there_is_no_grass_and_it_comes_when_the_weather_does() 
     let t = setup(World { passes: vec![GREEN], weather_down: true, ..Default::default() }).await;
     t.draw_boundary().await;
     t.run(t.soon()).await;
-    assert_eq!(t.status().await, [Status::Ready, Status::Ready, Status::Failed, Status::Ready]);
+    assert_eq!(t.status().await, [Status::Ready, Status::Ready, Status::Failed, Status::Ready, Status::Ready]);
     let v = t.describe(json!({ "geometry": west() })).await.unwrap();
     assert!(v.get("grass").is_none() && v["greenness"].is_object());
 
@@ -630,4 +686,64 @@ async fn without_weather_there_is_no_grass_and_it_comes_when_the_weather_does() 
     t.asked();
     t.run(t.soon() + chrono::Duration::hours(9)).await;
     assert_eq!(t.asked(), ["weather"]);
+}
+
+#[tokio::test]
+async fn trees_stand_where_the_map_has_them_until_the_satellite_sees_bare_ground() {
+    // Two hardly green summers ago, and now: 0.2, then 0.6.
+    let t = setup(World { passes: vec![("bare", 20, 2500, 5)], ..Default::default() }).await;
+    t.draw_boundary().await;
+    t.run(t.soon()).await;
+    assert!(t.asked().contains(&"trees"));
+    let none = t.get("/api/land-data/trees").await;
+    assert_eq!(none["trees"], json!([]), "nothing has been green here for a year: they were felled");
+
+    t.world.lock().unwrap().passes.push(GREEN);
+    t.run(t.soon() + chrono::Duration::hours(13)).await;
+    assert!(!t.asked().contains(&"trees"), "the map doesn't change: it is read once");
+    let v = t.get("/api/land-data/trees").await;
+    let trees = v["trees"].as_array().unwrap();
+    // The grid is about 1,870 by 2,110 m; the squares are 512 pixels of 1.19 m on the web map, 478 m here.
+    assert!((12..=20).contains(&trees.len()), "{v}");
+    let at = |t: &Value, k: usize| t[k].as_f64().unwrap();
+    let mut columns: Vec<f64> = trees.iter().map(|t| at(t, 0)).collect();
+    columns.sort_by(f64::total_cmp);
+    columns.dedup_by(|a, b| (*a - *b).abs() < 2.0);
+    assert!(columns.windows(2).all(|c| (c[1] - c[0] - 478.0).abs() < 3.0), "{columns:?}");
+    for tree in trees {
+        assert!((at(tree, 2) - 20.0).abs() <= 1.0 && (3.0..8.0).contains(&at(tree, 3)), "{tree}");
+        assert!(at(tree, 0) < v["width_m"].as_f64().unwrap() && at(tree, 1) < v["height_m"].as_f64().unwrap());
+    }
+    // Greenest today: in full leaf. Before that pass: a third of it, and a day long before any pass isn't known.
+    let today = time::now().date_naive();
+    let leaves = |d: i64| format!("/api/land-data/layers/leaves?date={}", today - chrono::Duration::days(d));
+    assert_eq!(t.get(&leaves(0)).await["values"][0], 1.0);
+    assert_eq!(t.get(&leaves(200)).await["values"][0], Value::Null);
+}
+
+#[tokio::test]
+async fn ground_nobody_mapped_trees_on_has_everything_else() {
+    let t = setup(World { passes: vec![GREEN], no_tree_map: true, ..Default::default() }).await;
+    t.draw_boundary().await;
+    t.run(t.soon()).await;
+    let s = states(&t.ctx).await.unwrap();
+    let of = |p: &str| s.iter().find(|s| s.provider.contains(p)).unwrap();
+    assert_eq!((of("canopy").status, of("Sentinel-2").status), (Status::Unavailable, Status::Ready));
+    assert!(of("canopy").reason.as_ref().unwrap().contains("no map of trees"));
+}
+
+#[tokio::test]
+async fn each_day_of_grass_says_how_green_it_is() {
+    let t = setup(World { passes: vec![GREEN], ..Default::default() }).await;
+    t.draw_boundary().await;
+    t.run(t.soon()).await;
+    let days = t.get("/api/land-data/grass").await;
+    assert!((days["kg_ha_per_cm"].as_f64().unwrap() - 132.3).abs() < 0.1, "{days}");
+    for day in [days["days"][0].clone(), days["date"].clone()] {
+        let of = |name: &str| format!("/api/land-data/layers/{name}?date={}", day.as_str().unwrap());
+        let (grass, green) = (t.get(&of("grass")).await, t.get(&of("grass_green")).await);
+        let known = |v: &Value| v["values"].as_array().unwrap().iter().filter_map(Value::as_f64).collect::<Vec<_>>();
+        assert_eq!(known(&grass).len(), known(&green).len());
+        assert!(!known(&green).is_empty() && known(&green).iter().all(|v| (0.05..=1.0).contains(v)), "{day}");
+    }
 }

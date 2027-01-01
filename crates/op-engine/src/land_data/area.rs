@@ -288,7 +288,7 @@ async fn area_grass(ctx: &Ctx, g: &Grid, cells: &[(&str, Vec<usize>, f64)], list
     let dates = grass::frame_dates(ctx).await?;
     let ahead = dates.last().filter(|d| **d > date).cloned();
     for day in if list { dates } else { ahead.iter().cloned().collect() } {
-        let Some(v) = grass::frame(ctx, g, &day).await? else { continue };
+        let Some(v) = grass::frame(ctx, g, "grass", &day).await? else { continue };
         for (id, c, _) in cells {
             let Some(a) = out.get_mut(*id) else { continue };
             let kg = round(mean(&known(&v, c)), 0);

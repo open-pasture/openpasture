@@ -30,8 +30,9 @@ const FIT_CELLS: usize = 400;
 const FIT_EVERY_DAYS: i64 = 7;
 /// Cells times days kept at most; a bigger farm keeps every second day, or third.
 const KEEP_CELLS: usize = 25_000_000;
-/// kg/ha a step of a stored day.
+/// kg/ha a step of a stored day, and steps of its green share.
 const STEP: f32 = 50.0;
+const GREEN_STEPS: f32 = 200.0;
 const UNKNOWN: u8 = u8::MAX;
 /// Ground no pass ever had a greenness for, after this many, is a pond or a roof.
 const NEVER_SEEN: usize = 10;
@@ -102,18 +103,23 @@ pub(super) async fn refresh(ctx: &Ctx, g: &Grid, now: DateTime<Utc>) -> anyhow::
     let grass: Vec<bool> = (0..own.len()).map(|c| input.passes.len() < NEVER_SEEN || input.passes.values().any(|p| !p.ndvi[c].is_nan())).collect();
     let mut tx = op_core::store::begin_immediate(ctx.db()).await?;
     let mut dates = Vec::new();
-    for (d, v) in &out.frames {
-        let mut data = vec![UNKNOWN; g.len()];
-        for ((c, kg), _) in own.iter().zip(v).zip(&grass).filter(|x| *x.1) {
-            data[*c] = (kg / STEP).round().clamp(0.0, 254.0) as u8;
+    for f in &out.frames {
+        let (mut data, mut green) = (vec![UNKNOWN; g.len()], vec![UNKNOWN; g.len()]);
+        for (i, c) in own.iter().enumerate().filter(|(i, _)| grass[*i]) {
+            data[*c] = (f.standing[i] / STEP).round().clamp(0.0, 254.0) as u8;
+            green[*c] = (f.green[i] * GREEN_STEPS).round() as u8;
         }
-        let date = input.days[*d].date.to_string();
+        let date = input.days[f.day].date.to_string();
         // Most of the past comes out the same each time: don't write it again.
-        sqlx::query("INSERT INTO land_grass (date, data) VALUES (?, ?) ON CONFLICT (date) DO UPDATE SET data = excluded.data WHERE data IS NOT excluded.data")
-            .bind(&date)
-            .bind(data)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "INSERT INTO land_grass (date, data, green) VALUES (?, ?, ?) ON CONFLICT (date) DO UPDATE SET data = excluded.data, green = excluded.green \
+             WHERE data IS NOT excluded.data OR green IS NOT excluded.green",
+        )
+        .bind(&date)
+        .bind(data)
+        .bind(green)
+        .execute(&mut *tx)
+        .await?;
         dates.push(date);
     }
     sqlx::query("DELETE FROM land_grass WHERE date NOT IN (SELECT value FROM json_each(?))").bind(json!(dates).to_string()).execute(&mut *tx).await?;
@@ -127,6 +133,7 @@ pub(super) async fn refresh(ctx: &Ctx, g: &Grid, now: DateTime<Utc>) -> anyhow::
     let meta = json!({
         "made_from": mark,
         "date": today.to_string(),
+        "kg_ha_per_cm": calc::round(calc::KG_DM_PER_HA_PER_INCH / 2.54, 1),
         "weather_holds": (warm < HELD).then_some(if mean_c < 18.0 { "cold" } else { "heat" }),
         "last_pass": last_pass,
         "check": {
@@ -428,12 +435,15 @@ fn around(g: &Grid, cell: Option<usize>) -> Vec<(Option<usize>, f64)> {
         .collect()
 }
 
-/// Standing grass at the end of a day, kg/ha; NaN off the farm's own ground.
-pub(super) async fn frame(ctx: &Ctx, g: &Grid, date: &str) -> anyhow::Result<Option<Vec<f32>>> {
-    let data: Option<Vec<u8>> = sqlx::query_scalar("SELECT data FROM land_grass WHERE date = ?").bind(date).fetch_optional(ctx.db()).await?;
-    let Some(data) = data else { return Ok(None) };
-    anyhow::ensure!(data.len() == g.len(), "grass of {date} has {} values for {} cells", data.len(), g.len());
-    Ok(Some(data.into_iter().map(|v| if v == UNKNOWN { f32::NAN } else { f32::from(v) * STEP }).collect()))
+/// A day's `grass` (standing at its end, kg/ha) or `grass_green` (the green share of it);
+/// NaN off the farm's own ground.
+pub(super) async fn frame(ctx: &Ctx, g: &Grid, name: &str, date: &str) -> anyhow::Result<Option<Vec<f32>>> {
+    let (column, step) = if name == "grass_green" { ("green", 1.0 / GREEN_STEPS) } else { ("data", STEP) };
+    let data: Option<Option<Vec<u8>>> =
+        sqlx::query_scalar(&format!("SELECT {column} FROM land_grass WHERE date = ?")).bind(date).fetch_optional(ctx.db()).await?;
+    let Some(Some(data)) = data else { return Ok(None) };
+    anyhow::ensure!(data.len() == g.len(), "{name} of {date} has {} values for {} cells", data.len(), g.len());
+    Ok(Some(data.into_iter().map(|v| if v == UNKNOWN { f32::NAN } else { f32::from(v) * step }).collect()))
 }
 
 pub(super) async fn frame_dates(ctx: &Ctx) -> anyhow::Result<Vec<String>> {

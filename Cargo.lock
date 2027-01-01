@@ -4825,6 +4825,7 @@ dependencies = [
  "axum",
  "chrono",
  "chrono-tz",
+ "flate2",
  "geo",
  "http-body-util",
  "op-analytics",
