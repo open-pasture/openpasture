@@ -155,6 +155,7 @@ rect[data-on]{stroke:var(--fg);stroke-width:1.5}
 .lkinds b{display:block;font-weight:500}
 .lkinds span{font-size:var(--fs-sm);color:var(--fg3)}
 .lkinds .btn{flex:none}
+.lnew{margin-left:8px;font-style:normal;font-size:var(--fs-sm);font-weight:500;color:var(--fg2)}
 
 /* the ground */
 .lground{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:24px 40px;align-items:start}

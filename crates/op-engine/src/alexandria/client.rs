@@ -46,7 +46,21 @@ impl Call {
     /// It asks many sources itself and may take a minute of the two a request
     /// has: it goes alone.
     fn is_long(&self) -> bool {
-        (self.provider.as_str(), self.capability.as_str()) == ("firecrawl", "place/history") && self.options.get("layers").is_some()
+        self.is_history() && self.options.get("layers").is_some()
+    }
+
+    fn is_history(&self) -> bool {
+        (self.provider.as_str(), self.capability.as_str()) == ("firecrawl", "place/history")
+    }
+
+    /// An answer that doesn't say what was asked isn't one, and mustn't replace
+    /// the last one that did: a list of what there is, without a list.
+    fn checked(&self, r: Reply) -> Reply {
+        let bare = |v: &Value| v["available_layers"].as_array().is_none_or(Vec::is_empty);
+        if self.is_history() && !self.is_long() && r.answer.as_ref().is_ok_and(bare) {
+            return Reply { answer: Err(Failure::new("bad_answer", "Alexandria didn't say which records it has here.")), ..r };
+        }
+        r
     }
 }
 
@@ -77,7 +91,13 @@ impl Failure {
     /// again soon gets the same.
     pub fn is_settled(&self) -> bool {
         let c = self.code.to_lowercase();
-        ["outside_coverage", "not_found", "invalid_input", "unknown_provider", "unknown_capability", "no_data"].contains(&c.as_str())
+        ["outside_coverage", "not_found", "invalid_input", "no_data"].contains(&c.as_str())
+    }
+
+    /// Alexandria no longer has the tool, or takes the question another way. It
+    /// says nothing about the ground, and only a change at either end mends it.
+    pub fn is_changed(&self) -> bool {
+        ["unknown_provider", "unknown_capability", "invalid_option"].contains(&self.code.to_lowercase().as_str())
     }
 
     /// It was sent and nobody said what became of it: it may have run, and been charged.
@@ -104,13 +124,13 @@ impl Reply {
 /// request: sent again after a lost connection it is answered, not charged, twice.
 pub async fn send(s: &Service, key: &str, id: &str, calls: &[Call]) -> Vec<Reply> {
     match request(s, key, id, calls).await {
-        Ok(items) => (0..calls.len()).map(|i| items.get(i).map_or_else(no_answer, one)).collect(),
+        Ok(items) => calls.iter().enumerate().map(|(i, c)| c.checked(items.get(i).map_or_else(no_answer, one))).collect(),
         // A call the server refuses outright takes the others in its request with it.
         Err((status, _)) if calls.len() > 1 && matches!(status, 400 | 403 | 404) => {
             let mut out = Vec::with_capacity(calls.len());
             for (i, call) in calls.iter().enumerate() {
                 out.push(match request(s, key, &format!("{id}-{i}"), std::slice::from_ref(call)).await {
-                    Ok(items) => items.first().map_or_else(no_answer, one),
+                    Ok(items) => call.checked(items.first().map_or_else(no_answer, one)),
                     Err((_, f)) => Reply::failed(f),
                 });
             }
@@ -248,6 +268,14 @@ mod tests {
         assert!(of("skipped", Value::Null).answer.unwrap_err().message.contains("limit"));
         let some = json!({ "data": { "layers": { "deeds": { "status": "error" }, "tax": { "status": "hit" } } } });
         assert!(one(&some).answer.is_ok(), "the other one is an answer");
+    }
+
+    #[test]
+    fn a_list_without_a_list_does_not_replace_the_last_one() {
+        let of = |options: Value, data: Value| Call::new("firecrawl", "place/history", options).checked(Reply { credits: Some(0), answer: Ok(data) }).answer;
+        assert_eq!(of(json!({}), json!({ "available_layers": [] })).unwrap_err().code, "bad_answer");
+        assert!(of(json!({}), json!({ "available_layers": [{ "name": "crops" }] })).is_ok());
+        assert!(of(json!({ "layers": ["crops"] }), json!({ "layers": {} })).is_ok(), "only the list");
     }
 
     #[test]

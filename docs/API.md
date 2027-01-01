@@ -1215,7 +1215,9 @@ What the engine hands a brain (`DecisionRequest.context`, also the `context` of
   land_reports: Record<paddock_id, { report_id, source, as_of, sections }>,
   land_report_notes: Record<paddock_id, string>,
   land: { paddocks: Record<paddock_id, AreaLand /* without recent */>, notes: string[] } | null /* see "Land data" */,
-  land_library: { alerts?, drought?, place?, climate? /* each a layer's data & { asked_at } */ } | null /* see "Land library" */,
+  land_library: { alerts?, drought?, place?, climate? /* each a layer's data & { asked_at } */,
+                  records?: { looked_up: Record<Kind, { status, about, total, asked_at, new_since?, newest?: { summary, describes, match }[] }>,
+                              more: { name, credits, about?, new_since? }[], note } } | null /* see "Land library" */,
   map_features: { id, kind, geometry, name?, paddock_id?, notes?, props? }[] /* in effect now: water, shade,
                   gates, hazards, roads, neighbour lines, exclusions */,
   knowledge: { id, title, kind, body, source }[],
@@ -1824,22 +1826,28 @@ Layer = { status: "hit"|"empty"|"asking"|"not_asked"|"error"|"no_coverage"|"not_
 ```ts
 Records = { location: { radius_m, parcel?: { id, assessor_address? }, jurisdiction? },
   layers: Record<Kind, { status, reason?, about, group, note?, known_dates?: { from, to }, missing_years?: string[],
-                         total, records: Record[], nearby: Record[] }>,   // looked up
-  more: { name: Kind, group, about, from, to, credits /* about */ }[],    // can be, for a price
+                         asked_at, new_since?, total, records: Record[], nearby: Record[] }>,   // looked up
+  more: { name: Kind, group, about, from, to, credits /* about */, new_since? }[],    // can be, for a price
   elsewhere: { name: Kind, group, about, covers }[] }                     // no source here
 Record = { summary, data?, describes: { from, to, basis }, match, days_away?, evidence?,
            source: { name, url, license?, retrieved_at } }
 ```
 
-- The kinds are Alexandria's own, from its free list for that spot, so new ones show up by themselves.
-  Without `kinds` a lookup gets those that matter most to a grazier, up to 75 credits together; `kinds`
-  looks up exactly those. Each kind is a call of its own, so one slow or failed source holds up no other.
+- The kinds are Alexandria's own, from its free list for that spot, read again each day. A kind or a source
+  it adds shows up by itself, with `new_since` for 60 days, and a kind already looked up is looked up again
+  when a source is added to it.
+- Without `kinds` a lookup gets those that matter most to a grazier, up to 75 credits together; now (not
+  on a day) also kinds this version has never heard of, up to 25; and what somebody looked up by name
+  before. `kinds` looks up exactly those. Each kind is a call of its own, so one slow or failed source holds up no other.
   `weather` and `soils` are left out: the farm has its own.
 - On a day, only what is under `records` is about that day: `nearby` is from other dates. Without a day
   they are all there are, newest first. `brief` keeps 8 of each kind unless `kinds` names it; `total` says
   how many there are. Show `source.name` and `source.license` with a record.
 - What never changes is asked for once. Alerts are asked again after 12 hours, the drought map after 4
-  days, photos after 6, this year's drought after 7, recent months after 20, and the records of the place twice a year.
+  days, photos after 6, this year's drought after 7, recent months after 20, and the records of the place twice a year, or after 30
+  days when a kind had nothing or one of its sources couldn't be read.
+- What fails is tried again by itself, and the last good answer stays until a better one comes: after an
+  hour, or a day when the try may have cost something or Alexandria has changed the tool.
 
 ## Alexandria (op-engine)
 

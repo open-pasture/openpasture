@@ -18,6 +18,7 @@ use op_core::{Ctx, Identity, Polygon, Role, Via, time};
 use op_engine::alexandria::{self, Call, Limits, SECRET, Service};
 use op_engine::library::{self, Due, Layer, Scope, What};
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
 
 const KEY: &str = "fc-test";
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUg==";
@@ -31,12 +32,20 @@ struct World {
     terms: Option<&'static str>,
     /// Kinds of record whose source doesn't answer.
     down: Vec<&'static str>,
+    /// Kinds of record added since, and about what for.
+    added: Vec<(&'static str, i64)>,
+    /// Who the crops come from, besides the archive.
+    crops_from: Vec<&'static str>,
+    /// It lists these before the others.
+    first: Vec<&'static str>,
+    /// It lists no kinds at all.
+    blank: bool,
     /// Fail these capabilities.
     broken: Vec<&'static str>,
     /// Answer this many requests with 503 first.
     unresolved: usize,
-    /// Take this long.
-    slow: Duration,
+    /// Answer nothing until this has a permit.
+    held: Option<Arc<Semaphore>>,
     /// `provider/capability` and options of every call that ran, free ones aside.
     asked: Vec<(String, Value)>,
     ids: Vec<String>,
@@ -118,10 +127,17 @@ fn history(w: &World, o: &Value) -> Result<Value, Value> {
         return no("Say where.");
     }
     let Some(layers) = o.get("layers") else {
+        let sources = |n: &str| ["The Archive"].into_iter().chain(w.crops_from.iter().copied().filter(|_| n == "crops")).collect::<Vec<_>>();
         let mut list: Vec<Value> = KINDS
             .iter()
-            .map(|(n, c)| json!({ "name": n, "group": "land", "available": true, "about": "A", "from": "1986-01-01", "to": "today", "credits": c }))
+            .chain(&w.added)
+            .filter(|_| !w.blank)
+            .map(|(n, c)| json!({ "name": n, "group": "land", "available": true, "about": "A", "from": "1986-01-01", "to": "today", "sources": sources(n), "credits": c }))
             .collect();
+        list.sort_by_key(|k| !w.first.iter().any(|f| k["name"] == *f));
+        if w.blank {
+            return Ok(json!({ "status": "layers_available", "location": place, "available_layers": list, "providerCredits": 0, "billingComplete": true }));
+        }
         list.push(json!({ "name": "deeds", "group": "developer", "available": false, "about": "Sales and deeds", "covers": "Los Angeles County" }));
         return Ok(json!({ "status": "layers_available", "location": place, "available_layers": list, "providerCredits": 0, "billingComplete": true }));
     };
@@ -136,7 +152,7 @@ fn history(w: &World, o: &Value) -> Result<Value, Value> {
     let mut spent = 0;
     let mut of = serde_json::Map::new();
     for name in layers.as_array().unwrap().iter().map(|l| l.as_str().unwrap()) {
-        let Some((_, cost)) = KINDS.iter().find(|k| k.0 == name) else { return no("layers must be a non-empty list.") };
+        let Some((_, cost)) = KINDS.iter().chain(&w.added).find(|k| k.0 == name) else { return no("layers must be a non-empty list.") };
         let source = json!({ "name": "The Archive", "url": "https://example.org/", "license": "CC0 1.0", "provider": "x", "retrieved_at": "today" });
         let year = json!({ "from": "2012-01-01", "to": "2012-12-31", "basis": "calendar year" });
         let hit = window[0].year() <= 2012 && window[1].year() >= 2012;
@@ -177,10 +193,15 @@ fn catalogue(w: &World, o: &Value) -> Result<Value, Value> {
 async fn scrape(State(w): State<W>, headers: HeaderMap, Json(body): Json<Value>) -> Response {
     assert_eq!(headers["authorization"], format!("Bearer {KEY}"));
     let refuse = |status: StatusCode, body: Value| (status, Json(body)).into_response();
-    let slow = w.lock().unwrap().slow;
-    tokio::time::sleep(slow).await;
+    let held = {
+        let mut w = w.lock().unwrap();
+        w.ids.push(headers["x-request-id"].to_str().unwrap().to_owned());
+        w.held.clone()
+    };
+    if let Some(held) = held {
+        held.acquire().await.unwrap().forget();
+    }
     let mut w = w.lock().unwrap();
-    w.ids.push(headers["x-request-id"].to_str().unwrap().to_owned());
     if w.unresolved > 0 {
         w.unresolved -= 1;
         return refuse(StatusCode::SERVICE_UNAVAILABLE, json!({ "success": false, "code": "request_unresolved", "error": "Try again." }));
@@ -470,15 +491,28 @@ async fn a_lost_answer_is_asked_for_by_the_same_name() {
 
 #[tokio::test]
 async fn an_answer_is_kept_when_whoever_asked_has_gone() {
-    let t = setup(World { slow: Duration::from_millis(150), ..Default::default() }).await;
+    let held = Arc::new(Semaphore::new(0));
+    let t = setup(World { held: Some(held.clone()), ..Default::default() }).await;
     t.set_key();
     let call = Call::new("droughtmonitor-unl-edu", "drought/drought_current", json!({}));
     let want = alexandria::Want { call: call.clone(), fresh_for: None, credits: 5, keep: false };
     let by = Identity::system().actor();
-    let gone = tokio::time::timeout(Duration::from_millis(60), alexandria::run(&t.ctx, &t.service, &by, &[want], false)).await;
-    assert!(gone.is_err());
+    {
+        let wants = [want];
+        let asker = alexandria::run(&t.ctx, &t.service, &by, &wants, false);
+        let sent = async {
+            while t.world.lock().unwrap().ids.is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::select! {
+            _ = asker => panic!("nobody has answered"),
+            () = sent => {}
+        }
+    }
     assert!(alexandria::stored(&t.ctx, &call).await.unwrap().running);
-    for _ in 0..100 {
+    held.add_permits(1);
+    for _ in 0..500 {
         if alexandria::stored(&t.ctx, &call).await.unwrap().answer.is_some() {
             return;
         }
@@ -639,6 +673,117 @@ async fn a_farm_already_running_notices_when_the_records_arrive() {
     library::keep_current(&t.ctx, &t.service, t.soon() + chrono::Duration::hours(1), &mut last).await.unwrap();
     assert_eq!(t.asked(), ["history"; 5], "what there is and the four that matter; nothing else is asked twice");
     assert_eq!(t.look(None).await["layers"]["records"]["status"], "hit");
+}
+
+/// What the daily upkeep does a day or more on: everything on record is that much older.
+async fn later(t: &T, days: i64) {
+    for (table, when) in [("alexandria_calls", "at"), ("land_kinds", "since")] {
+        let rows: Vec<(i64, String)> =
+            sqlx::query_as(&format!("SELECT rowid, {when} FROM {table} WHERE {when} IS NOT NULL")).fetch_all(t.ctx.db()).await.unwrap();
+        for (id, at) in rows {
+            let at = time::to_db(&(time::from_db(&at).unwrap() - chrono::Duration::days(days)));
+            sqlx::query(&format!("UPDATE {table} SET {when} = ? WHERE rowid = ?")).bind(at).bind(id).execute(t.ctx.db()).await.unwrap();
+        }
+    }
+    t.asked();
+    t.fetch(&t.farm().await, None, Due::Waited).await;
+}
+
+async fn with_records() -> T {
+    let t = setup(World { records: true, ..Default::default() }).await;
+    t.set_key();
+    t.draw_boundary().await;
+    t.run().await;
+    t.asked();
+    t
+}
+
+/// Alexandria gets a licence for something this version has never heard of.
+#[tokio::test]
+async fn a_new_kind_of_record_is_noticed_looked_up_and_told_to_the_agent() {
+    let t = with_records().await;
+    let of = async |k: &str| t.look(None).await["layers"]["records"]["data"]["layers"][k].clone();
+    assert!(of("crops").await.get("new_since").is_none(), "nothing is new on the first day");
+    later(&t, 2).await;
+    assert!(kinds_asked(&t).is_empty(), "nothing added, nothing asked");
+
+    t.world.lock().unwrap().added = vec![("grass_quality", 10), ("fence_lines", 400)];
+    later(&t, 2).await;
+    assert_eq!(kinds_asked(&t), ["grass_quality"], "the one within its cost, by itself");
+    let got = of("grass_quality").await;
+    assert!(got["status"] == "hit" && got["new_since"].is_string(), "{got}");
+    let c = library::for_context(&t.ctx).await.unwrap()["records"].clone();
+    assert_eq!(c["looked_up"]["grass_quality"]["newest"][0]["summary"], "grass_quality in 2012");
+    let dear = c["more"].as_array().unwrap().iter().find(|k| k["name"] == "fence_lines").unwrap();
+    assert!(dear["new_since"].is_string() && dear["about"] == "A", "the agent is told of the other: {dear}");
+    assert!(c["more"].as_array().unwrap().iter().any(|k| *k == json!({ "name": "people", "credits": 5 })), "{c}");
+    later(&t, 2).await;
+    assert!(kinds_asked(&t).is_empty(), "once");
+}
+
+#[tokio::test]
+async fn a_kind_is_looked_up_again_when_a_source_is_added_to_it() {
+    let t = with_records().await;
+    t.world.lock().unwrap().crops_from = vec!["The County"];
+    later(&t, 2).await;
+    assert_eq!(kinds_asked(&t), ["crops"], "and none of the others");
+    assert!(t.look(None).await["layers"]["records"]["data"]["layers"]["crops"]["new_since"].is_string());
+    later(&t, 2).await;
+    assert!(kinds_asked(&t).is_empty());
+    // A source that goes and comes back has nothing new to say.
+    t.world.lock().unwrap().crops_from.clear();
+    later(&t, 2).await;
+    t.world.lock().unwrap().crops_from = vec!["The County"];
+    later(&t, 2).await;
+    assert!(kinds_asked(&t).is_empty());
+}
+
+#[tokio::test]
+async fn what_had_nothing_is_asked_again_before_what_had_something() {
+    let t = with_records().await;
+    later(&t, 31).await;
+    assert_eq!(kinds_asked(&t), ["fire"]);
+    later(&t, 160).await;
+    assert_eq!(kinds_asked(&t), ["biomass_grass", "crops", "fire", "old_maps"]);
+}
+
+/// What somebody named is kept up too, after what matters most.
+#[tokio::test]
+async fn the_daily_limit_stops_what_matters_least() {
+    let t = with_records().await;
+    let of = |kinds: Vec<String>, farm| What { layers: vec![Layer::Records], kinds, ..What::all(farm, None) };
+    let by = Identity::system().actor();
+    library::fetch(&t.ctx, &t.service, &by, &of(vec!["people".into()], t.farm().await), Due::Failed).await.unwrap();
+    t.world.lock().unwrap().first = vec!["people", "old_maps"];
+    let long_ago = time::to_db(&(time::now() - chrono::Duration::days(190)));
+    sqlx::query("UPDATE alexandria_calls SET at = ?").bind(long_ago).execute(t.ctx.db()).await.unwrap();
+    alexandria::set_limits(&t.ctx, &Limits { daily_credits: 30, ..Default::default() }).await.unwrap();
+    t.asked();
+    let refused = library::fetch(&t.ctx, &t.service, &by, &of(vec![], t.farm().await), Due::Waited).await.unwrap();
+    assert_eq!(refused[0].code, "daily_limit");
+    assert_eq!(kinds_asked(&t), ["biomass_grass", "crops", "fire"], "not those it lists first");
+    alexandria::set_limits(&t.ctx, &Limits::default()).await.unwrap();
+    library::fetch(&t.ctx, &t.service, &by, &of(vec![], t.farm().await), Due::Waited).await.unwrap();
+    assert_eq!(kinds_asked(&t), ["old_maps", "people"], "the rest once there is room");
+}
+
+/// Alexandria having a bad day takes nothing away that the farm already has.
+#[tokio::test]
+async fn records_on_file_outlive_a_bad_list_and_a_missing_tool() {
+    let t = with_records().await;
+    let has = async || t.look(None).await["layers"]["records"]["data"]["layers"]["crops"]["status"] == "hit";
+    t.world.lock().unwrap().blank = true;
+    later(&t, 2).await;
+    assert!(has().await, "a list with nothing in it isn't one");
+    {
+        let mut w = t.world.lock().unwrap();
+        (w.blank, w.records) = (false, false);
+    }
+    later(&t, 2).await;
+    assert!(has().await, "the catalogue lost the tool for a while");
+    t.world.lock().unwrap().records = true;
+    later(&t, 2).await;
+    assert!(has().await && kinds_asked(&t).is_empty());
 }
 
 /// An agent that leaves the tool's own cap at its default may spend all of it: the limit counts that.

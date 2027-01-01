@@ -144,7 +144,7 @@ pub fn tools() -> [ToolSpec; 2] {
     [
         ToolSpec {
             name: "find_data_sources",
-            description: "Search Alexandria, a library of thousands of outside data tools, for one that can answer a question the farm's own data and look_up_land can't: university and extension research, livestock and hay prices, wildfire, water, plant and pest records, county GIS and more. Free. Give query in plain words, or provider to list one provider's tools. Give provider and capability together for that tool's options, answer and an example: read them before you call it with query_data_source.",
+            description: "Search Alexandria, a library of thousands of outside data tools, for one that can answer a question the farm's own data and look_up_land can't: university and extension research, livestock and hay prices, wildfire, water, plant and pest records, county GIS and more. It grows, so what it lacked last time may be there now. Free. Give query in plain words, or provider to list one provider's tools. Give provider and capability together for that tool's options, answer and an example: read them before you call it with query_data_source.",
             input_schema: json!({
                 "type": "object",
                 "properties": {

@@ -201,10 +201,37 @@ const KINDS: [&str; 16] = [
     "forest_work",
     "mines_energy",
 ];
+/// Kinds known when this was written that matter less to a grazier: there to
+/// ask for by name. One in neither list is new, and is tried: see [`is_new`].
+const OTHERS: [&str; 17] = [
+    "liens",
+    "photos",
+    "land_cover",
+    "species",
+    "biomass_forest",
+    "forest_change",
+    "contamination",
+    "hazards",
+    "geology",
+    "built_land",
+    "past_places",
+    "heritage",
+    "people",
+    "ancient_life",
+    "research",
+    "books",
+    "articles",
+];
 /// The farm has its own of these, for free.
 const HAVE: [&str; 2] = ["weather", "soils"];
 /// What the kinds asked for without a name may cost together.
 pub const RECORD_CREDITS: i64 = 75;
+/// And what kinds this version has never heard of may cost, besides.
+const NEW_CREDITS: i64 = 25;
+/// How long a whole answer is good for, and one that found nothing or couldn't
+/// read all its sources.
+const WHOLE: Duration = Duration::days(182);
+const PART: Duration = Duration::days(30);
 /// A kind may have to find the county first, which its price leaves out.
 const COUNTY_CREDITS: i64 = 5;
 /// The most one call takes as its limit.
@@ -230,6 +257,9 @@ pub struct Kind {
     /// Where it has this kind instead, when not here.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub covers: Option<String>,
+    /// Who it comes from here: up to dozens, so a record names its own instead.
+    #[serde(skip)]
+    pub sources: Vec<String>,
 }
 
 impl Kind {
@@ -262,24 +292,35 @@ pub fn kinds(listing: &Value) -> Vec<Kind> {
             to: text("to"),
             credits: here.then(|| l["credits"].as_i64().unwrap_or(USUAL_CREDITS).max(0)),
             covers: text("covers").filter(|_| !here),
+            sources: l["sources"].as_array().into_iter().flatten().chain([&l["source"]]).filter_map(Value::as_str).map(str::to_owned).collect(),
         })
     };
     listing["available_layers"].as_array().into_iter().flatten().filter_map(kind).filter(|k| !HAVE.contains(&k.name.as_str())).collect()
 }
 
+/// A kind Alexandria has added since this was written: nobody has said yet what
+/// it is worth to a grazier, so it is looked at once and the agent can judge.
+fn is_new(k: &Kind) -> bool {
+    !KINDS.contains(&k.name.as_str()) && !OTHERS.contains(&k.name.as_str())
+}
+
 /// Those asked for when nobody names any: what matters most on this ground and
-/// day, up to [`RECORD_CREDITS`].
+/// day, up to [`RECORD_CREDITS`], and now also what is new, up to [`NEW_CREDITS`].
 pub fn usual(all: &[Kind], day: Option<NaiveDate>) -> Vec<&Kind> {
-    let mut left = RECORD_CREDITS;
-    KINDS
-        .iter()
-        .filter_map(|n| all.iter().find(|k| k.name == *n && k.is_here() && day.is_none_or(|d| k.reaches(d))))
-        .filter(|k| {
+    fn within<'a>(kinds: impl Iterator<Item = &'a Kind>, mut left: i64) -> Vec<&'a Kind> {
+        let mut fits = |k: &&Kind| {
             let fits = k.most() <= left;
             left -= if fits { k.most() } else { 0 };
             fits
-        })
-        .collect()
+        };
+        kinds.filter(|k| fits(k)).collect()
+    }
+    let here = |k: &&Kind| k.is_here() && day.is_none_or(|d| k.reaches(d));
+    let mut out = within(KINDS.iter().filter_map(|n| all.iter().find(|k| k.name == *n)).filter(here), RECORD_CREDITS);
+    if day.is_none() {
+        out.extend(within(all.iter().filter(|k| is_new(k)).filter(here), NEW_CREDITS));
+    }
+    out
 }
 
 /// Where a piece of ground is asked about: a point inside it, as round as it can
@@ -296,7 +337,7 @@ fn spot(shape: &Polygon) -> Option<Value> {
 
 /// What can be looked up on this ground. Free.
 pub fn record_kinds(shape: &Polygon) -> Option<Want> {
-    Some(Want { credits: 0, ..want(RECORDS.0, RECORDS.1, spot(shape)?, Some(Duration::days(7))) })
+    Some(Want { credits: 0, ..want(RECORDS.0, RECORDS.1, spot(shape)?, Some(Duration::days(1))) })
 }
 
 /// One kind of record of this ground, on a day or for all time: up to the start
@@ -314,7 +355,23 @@ pub fn records(shape: &Polygon, day: Option<NaiveDate>, today: NaiveDate, k: &Ki
             options["to"] = json!(format!("{}-{}-01", today.year(), if today.month() < 7 { "01" } else { "07" }));
         }
     }
-    Some(Want { credits: k.most(), ..want(RECORDS.0, RECORDS.1, options, Some(Duration::days(365))) })
+    Some(Want { credits: k.most(), ..want(RECORDS.0, RECORDS.1, options, Some(WHOLE)) })
+}
+
+/// The same question as it was asked before: for all time it is a new one each half year.
+pub fn records_before(shape: &Polygon, day: Option<NaiveDate>, today: NaiveDate, k: &Kind) -> Vec<Want> {
+    if day.is_some() {
+        return vec![];
+    }
+    [6, 12].into_iter().filter_map(|months| records(shape, None, today - Months::new(months), k)).collect()
+}
+
+/// How long one kind's answer is good for. What had nothing, or a source that
+/// couldn't be read, is the likeliest to have more next time.
+pub fn good_for(layer: &Value) -> Duration {
+    let any = ["records", "nearby"].iter().any(|k| layer[*k].as_array().is_some_and(|r| !r.is_empty()));
+    let unread = layer["checked"].as_array().into_iter().flatten().any(|c| matches!(c["status"].as_str(), Some("error" | "skipped")));
+    if any && !unread { WHOLE } else { PART }
 }
 
 #[cfg(test)]
@@ -383,6 +440,33 @@ mod tests {
         assert_eq!(names(None), ["biomass_grass", "crops", "fire", "water"], "one that doesn't fit leaves room for the next");
         // fixed-date: made-up history, never meets the clock
         assert_eq!(names(Some("1990-06-01")), ["biomass_grass", "fire", "water"], "crops start in 2008");
+    }
+
+    #[test]
+    fn a_kind_nobody_has_heard_of_is_tried_within_its_own_cost() {
+        let all = kinds(
+            &json!({ "available_layers": [kind("virtual_fences", 15, "2020-01-01"), kind("grass_quality", 10, "2020-01-01"), kind("tick_risk", 5, "2020-01-01"),
+            kind("people", 5, "1790-01-01"), kind("crops", 5, "2008-01-01")] }),
+        );
+        let names = |day: Option<&str>| usual(&all, day.map(d)).iter().map(|k| k.name.as_str()).collect::<Vec<_>>();
+        assert_eq!(names(None), ["crops", "virtual_fences"], "20 of 25 for the first, and the next would pass it");
+        // fixed-date: made-up history, never meets the clock
+        assert_eq!(names(Some("2022-06-01")), ["crops"], "a day is asked only what matters");
+    }
+
+    #[test]
+    fn who_a_kind_comes_from_is_read_in_either_form() {
+        let all = kinds(&json!({ "available_layers": [{ "name": "a", "sources": ["X", "Y"] }, { "name": "b", "source": "Z" }, { "name": "c" }] }));
+        assert_eq!(all.iter().map(|k| k.sources.join("+")).collect::<Vec<_>>(), ["X+Y", "Z", ""]);
+    }
+
+    #[test]
+    fn an_answer_with_a_gap_is_asked_again_sooner() {
+        let r = json!([{ "summary": "x" }]);
+        assert_eq!(good_for(&json!({ "status": "hit", "records": r, "checked": [{ "status": "hit" }] })), WHOLE);
+        assert_eq!(good_for(&json!({ "status": "hit", "records": r, "checked": [{ "status": "hit" }, { "status": "error" }] })), PART);
+        assert_eq!(good_for(&json!({ "status": "empty", "records": [] })), PART);
+        assert_eq!(good_for(&json!({ "status": "a word of theirs" })), PART);
     }
 
     #[test]

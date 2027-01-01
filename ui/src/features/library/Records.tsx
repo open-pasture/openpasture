@@ -16,7 +16,8 @@ const FIRST = 4;
 
 export function RecordList({ r, day, ask, busy }: { r: Records; day?: string; ask?: (kind: string) => void; busy?: boolean }) {
   const layers = Object.entries(r.layers).sort(([a], [b]) => place(a) - place(b));
-  const more = [...r.more].sort((a, b) => place(a.name) - place(b.name));
+  const more = [...r.more].sort((a, b) => Number(!!b.new_since) - Number(!!a.new_since) || place(a.name) - place(b.name));
+  const fresh = more.filter((k) => k.new_since).length;
   const lot = r.location.parcel;
   return (
     <div className="lrecords">
@@ -24,7 +25,7 @@ export function RecordList({ r, day, ask, busy }: { r: Records; day?: string; as
       {layers.map(([name, l]) => <Kind key={name} name={name} l={l} day={day} again={ask && !busy && l.status === "error" ? () => ask(name) : undefined} />)}
       {more.length > 0 && (
         <details className="lmore">
-          <summary>{more.length} more kinds of record, not looked up{day ? " for this day" : ""}</summary>
+          <summary>{more.length} more kinds of record, not looked up{day ? " for this day" : ""}{fresh > 0 && `, ${fresh} new`}</summary>
           <ul className="lkinds">{more.map((k) => <More key={k.name} k={k} ask={ask} busy={busy} />)}</ul>
         </details>
       )}
@@ -33,10 +34,13 @@ export function RecordList({ r, day, ask, busy }: { r: Records; day?: string; as
   );
 }
 
+// Alexandria added it, or a source to it, lately.
+const New = () => <em className="lnew">New</em>;
+
 function More({ k, ask, busy }: { k: RecordKind; ask?: (kind: string) => void; busy?: boolean }) {
   return (
     <li>
-      <div><b>{recordName(k.name)}</b>{k.about && <span>{k.about}</span>}</div>
+      <div><b>{recordName(k.name)}{k.new_since && <New />}</b>{k.about && <span>{k.about}</span>}</div>
       {ask && <Button small disabled={busy} onClick={() => ask(k.name)}>Look it up, {costText(k.credits ?? 0)}</Button>}
     </li>
   );
@@ -46,7 +50,7 @@ function Kind({ name, l, day, again }: { name: string; l: RecordLayer; day?: str
   const state = stateText(l);
   return (
     <section>
-      <h3>{recordName(name)}{spanText(l.known_dates) && <span>on record {spanText(l.known_dates)}</span>}</h3>
+      <h3>{recordName(name)}{l.new_since && <New />}{spanText(l.known_dates) && <span>on record {spanText(l.known_dates)}</span>}</h3>
       {state && <p className="lnone">{state}{again && <Button small onClick={again}>Try again</Button>}</p>}
       <List of={l.records} />
       {l.total > l.records.length && l.records.length > 0 && <p className="lfrom">{l.records.length} of {l.total} on record.</p>}

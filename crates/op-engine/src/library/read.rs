@@ -298,6 +298,36 @@ pub fn records(l: &Value, day: Option<NaiveDate>, most: usize) -> Value {
     Value::Object(out)
 }
 
+/// The records as a decision reads them at a glance: the newest of each kind
+/// looked up, and the names of the rest. `data` is the records layer's own.
+pub fn records_brief(data: &Value) -> Value {
+    const NEWEST: usize = 2;
+    let pick =
+        |v: &Value, keys: &[&str]| -> Map<String, Value> { keys.iter().filter(|k| !v[**k].is_null()).map(|k| ((*k).to_owned(), v[*k].clone())).collect() };
+    let looked_up: Map<String, Value> = data["layers"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, l)| {
+            let mut v = pick(l, &["status", "about", "total", "asked_at", "new_since"]);
+            let newest: Vec<Value> =
+                l["records"].as_array().into_iter().flatten().take(NEWEST).map(|r| Value::Object(pick(r, &["summary", "describes", "match"]))).collect();
+            if !newest.is_empty() {
+                v.insert("newest".into(), json!(newest));
+            }
+            (name.clone(), Value::Object(v))
+        })
+        .collect();
+    // What a new one is takes a line; the others' names say enough.
+    let more: Vec<Value> = data["more"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|k| Value::Object(pick(k, if k["new_since"].is_null() { &["name", "credits"] } else { &["name", "credits", "about", "new_since"] })))
+        .collect();
+    json!({ "looked_up": looked_up, "more": more })
+}
+
 /// Where the records are of: the lot, when one was found.
 pub fn location(v: &Value) -> Value {
     let l = &v["location"];

@@ -30,7 +30,8 @@ cut a release (see `docs/RELEASING.md`).
 - Land: a page with everything on record about the farm or a paddock, now or on any past day: weather
   alerts, drought since 2000, rain and temperature since 1895, satellite photos and greenness, and
   records of the place (grass grown by year, deeds, crops, fires, old maps and more) once their source
-  has them. Search extension guides, papers and thousands of data tools there, or ask a question and
+  has them. New kinds of record and new sources are noticed within a day, marked New, and reach the
+  agent's daily decision. Search extension guides, papers and thousands of data tools there, or ask a question and
   your decision engine looks it up. It uses Firecrawl Alexandria with your own Firecrawl key, at most 200 credits a day unless you
   change it in Settings > Land lookups. **If a Firecrawl key is already saved, lookups start by themselves
   after this update**; turn them off there.

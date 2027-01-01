@@ -59,10 +59,12 @@ export interface LandRecord {
 export interface RecordLayer {
   status: string; reason?: string | null; about?: string | null; group?: string | null; note?: string;
   known_dates?: { from: string | null; to: string | null } | null; missing_years?: string[];
+  asked_at?: string | null; new_since?: string;
   total: number; records: LandRecord[]; nearby: LandRecord[];
 }
+// new_since: when Alexandria added it, or a source to it, if lately.
 // A kind nobody looked up here. credits: about what it costs; without it there is no source here, and covers says where there is.
-export interface RecordKind { name: string; group?: string; about?: string; from?: string; to?: string; credits?: number; covers?: string }
+export interface RecordKind { name: string; group?: string; about?: string; from?: string; to?: string; credits?: number; covers?: string; new_since?: string }
 export interface Records {
   location: { radius_m?: number | null; parcel?: { id?: string; assessor_address?: string } | null; jurisdiction?: unknown };
   layers: Record<string, RecordLayer>;
