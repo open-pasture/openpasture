@@ -33,11 +33,9 @@ def git(*args):
 
 
 def added_lines(base, head):
-    if head:
-        diff = git("diff", "-U0", "--no-color", "--no-ext-diff", f"{base}..{head}")
-    else:
-        mb = git("merge-base", base, "HEAD").strip()
-        diff = git("diff", "-U0", "--no-color", "--no-ext-diff", mb)
+    what = f"{base}..{head}" if head else git("merge-base", base, "HEAD").strip()
+    # The prefixes are spelled out: with diff.mnemonicPrefix or diff.noprefix set, no path would match below.
+    diff = git("diff", "-U0", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", what)
     path, line = None, 0
     for raw in diff.splitlines():
         if raw.startswith("+++ "):
