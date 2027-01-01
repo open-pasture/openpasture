@@ -22,7 +22,9 @@ cut a release (see `docs/RELEASING.md`).
   same land data the agent reads.
 - Living grass: an estimate of the grass standing on every 10 m of the farm, every day. It grows with
   the weather and soil, is eaten where the collars were (or in the paddock on record), and follows
-  each clear satellite pass and every height you measure. Layers > Grass by day plays the last 90
+  each clear satellite pass and every height you measure. The satellite's infrared shows dead grass
+  too, so grazing and mowing nobody wrote down still count, and woods and buildings don't. It comes with the range what really stands
+  is likely in, which a measured height narrows. Layers > Grass by day plays the last 90
   days and a week ahead; the paddock sheet and the agent's daily decision read it per paddock. Feed
   budgets, strip sizes and forage figures don't use it yet. Weather comes from Open-Meteo.
 - Land: a page with everything on record about the farm or a paddock, now or on any past day: weather

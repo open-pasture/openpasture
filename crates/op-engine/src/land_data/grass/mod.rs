@@ -16,9 +16,9 @@ use serde_json::{Value, json};
 use sqlx::Row;
 
 use super::grid::Grid;
-use super::{SoilMeta, boundary, f32_blob, layer, put_layers, scene};
+use super::{SoilMeta, boundary, f32_blob, layer, look, put_layers, sources};
 use crate::calc;
-use model::{Bite, Day, Inputs, Measured, Rules, Soil, WEEK};
+use model::{Bite, Day, Inputs, Look, Measured, Rules, Soil, WEEK};
 
 /// How far back the model starts, days: a year forgets where it began.
 const SPIN_DAYS: i64 = 365;
@@ -36,9 +36,11 @@ const UNKNOWN: u8 = u8::MAX;
 /// Ground no pass ever had a greenness for, after this many, is a pond or a roof.
 const NEVER_SEEN: usize = 10;
 /// The layers of today; `grass` carries the run's facts in its meta.
-pub const TODAY: [&str; 5] = ["grass", "grass_green", "grass_growth", "grass_eaten", "grass_water"];
+pub const TODAY: [&str; 6] = ["grass", "grass_green", "grass_growth", "grass_eaten", "grass_water", "grass_doubt"];
 /// Under this mean of [`model::warmth`] over the week, cold (or heat) is what holds grass back.
 const HELD: f64 = 0.3;
+/// The model foretells something when it misses by less than this much of what "no change" does: closer is a tie.
+const BEATS: f64 = 0.95;
 
 /// What the last run was made from. Another run is due when it differs.
 async fn inputs_mark(ctx: &Ctx, now: DateTime<Utc>) -> anyhow::Result<String> {
@@ -49,6 +51,7 @@ async fn inputs_mark(ctx: &Ctx, now: DateTime<Utc>) -> anyhow::Result<String> {
         "SELECT COALESCE(MAX(updated_at), '') FROM land_sources WHERE source IN ('soil', 'weather')",
         "SELECT COUNT(*) || COALESCE(MAX(fetched_at), '') FROM land_scenes",
         "SELECT COUNT(*) || COALESCE(MAX(created_at), '') FROM paddock_heights",
+        "SELECT COALESCE(MAX(fetched_at), '') FROM land_layers WHERE name = 'cover'",
     ] {
         mark.push(sqlx::query_scalar::<_, String>(q).fetch_one(ctx.db()).await?);
     }
@@ -72,6 +75,9 @@ pub(super) async fn refresh(ctx: &Ctx, g: &Grid, now: DateTime<Utc>) -> anyhow::
     if let Some(b) = boundary(ctx).await?.and_then(|b| b.geometry.polygon()) {
         own.extend(g.cells_of(&b));
     }
+    if let Some((cover, _)) = layer(ctx, g, "cover").await? {
+        own.retain(|c| !sources::no_grass(cover[*c]));
+    }
     own.sort_unstable();
     own.dedup();
     if own.is_empty() {
@@ -93,7 +99,7 @@ pub(super) async fn refresh(ctx: &Ctx, g: &Grid, now: DateTime<Utc>) -> anyhow::
     })
     .await?;
 
-    let grass: Vec<bool> = (0..own.len()).map(|c| input.passes.len() < NEVER_SEEN || input.passes.values().any(|p| !p[c].is_nan())).collect();
+    let grass: Vec<bool> = (0..own.len()).map(|c| input.passes.len() < NEVER_SEEN || input.passes.values().any(|p| !p.ndvi[c].is_nan())).collect();
     let mut tx = op_core::store::begin_immediate(ctx.db()).await?;
     let mut dates = Vec::new();
     for (d, v) in &out.frames {
@@ -126,6 +132,7 @@ pub(super) async fn refresh(ctx: &Ctx, g: &Grid, now: DateTime<Utc>) -> anyhow::
         "check": {
             "passes": out.misses.len(), "green_seen_kg_ha": missed(|m| m.seen), "off_kg_ha": missed(|m| m.off),
             "bias_kg_ha": missed(|m| m.bias), "unchanged_off_kg_ha": missed(|m| m.unchanged_off),
+            "beats_no_change": missed(|m| m.off) < BEATS * missed(|m| m.unchanged_off),
         },
     });
     let full = |v: &[f32]| {
@@ -137,7 +144,7 @@ pub(super) async fn refresh(ctx: &Ctx, g: &Grid, now: DateTime<Utc>) -> anyhow::
     };
     let n = &out.now;
     // Last: a run that stopped before this is made again.
-    let layers = TODAY.into_iter().zip([&n.standing, &n.green, &n.growth, &n.eaten, &n.water]);
+    let layers = TODAY.into_iter().zip([&n.standing, &n.green, &n.growth, &n.eaten, &n.water, &n.doubt]);
     put_layers(ctx, layers.map(|(name, v)| (name, full(v), if name == "grass" { meta.clone() } else { json!({}) })).collect()).await
 }
 
@@ -201,7 +208,7 @@ impl Soils {
             .map(|u| Soil {
                 // A soil too thin to hold 25 mm still has grass in its cracks.
                 water_mm: u.available_water_cm.map_or(model::DEFAULT_WATER_MM, |cm| (cm * 10.0).max(25.0)),
-                production: u.production_kg_ha_yr,
+                production: u.production_kg_ha_yr.or(u.pasture_kg_ha_yr.map(|y| y / model::HARVESTED)),
             })
             .collect();
         // Last: ground the survey left out.
@@ -236,8 +243,9 @@ async fn inputs(
     let dates: Vec<String> =
         sqlx::query_scalar("SELECT date FROM land_scenes WHERE clear > 0 AND date >= ?").bind(first.to_string()).fetch_all(ctx.db()).await?;
     for date in dates {
-        if let (Some(i), Some(v)) = (index(date.parse()?), scene(ctx, g, &date).await?) {
-            passes.insert(i, cells.iter().map(|c| v[*c]).collect::<Vec<f32>>());
+        if let (Some(i), Some(v)) = (index(date.parse()?), look(ctx, g, &date).await?) {
+            let own = |all: &[f32]| cells.iter().map(|c| all[*c]).collect();
+            passes.insert(i, Look { ndvi: own(&v.ndvi), ndti: own(&v.ndti) });
         }
     }
     let mut measured: BTreeMap<usize, Vec<Measured>> = BTreeMap::new();

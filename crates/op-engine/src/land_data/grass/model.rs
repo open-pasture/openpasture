@@ -12,6 +12,10 @@
 //! the farm's own past satellite passes best. The other numbers are textbook
 //! round ones. Every clear pass and every measured height then pulls the model
 //! to what was seen.
+//!
+//! A pass sees green ([`green_seen`]) and, in shortwave infrared, all that
+//! stands, dead too ([`stands_seen`]). So animals or mowing nobody wrote down
+//! still show, and dead grass can't pile up that isn't there.
 
 use std::collections::BTreeMap;
 
@@ -37,6 +41,11 @@ pub struct Site {
     /// Growth here against the general rule ([`site_scale`]).
     pub scale: f64,
 }
+
+/// Share of a year's growth a harvest or a herd gets; the rest dies uncut or is
+/// stubble. With it, USDA's hay yield for Beltsville, Maryland grows the tall
+/// fescue cut there from 2022 to 2024 (doi 10.15482/USDA.ADC/30753383).
+pub const HARVESTED: f64 = 0.65;
 
 /// A soil without a survey: a middling loam.
 pub const DEFAULT_WATER_MM: f64 = 150.0;
@@ -64,6 +73,28 @@ const BITE_TO: f64 = 250.0;
 const LIKES_GREEN: f64 = 3.0;
 /// Denser than this looks all alike from space.
 const SATURATED: f32 = 0.8;
+/// [`stands_seen`]: NDTI of bare soil, of ground plants hide whole, and how
+/// much each kg/ha hides. Fitted to 1,306 measurements of grazed plots in
+/// Colorado from 2014 to 2019 (USDA-ARS, doi 10.15482/USDA.ADC/31271986), and
+/// moved by the 0.022 Sentinel-2 reads lower than the blend those came with.
+const NDTI_BARE: f64 = 0.031;
+const NDTI_HIDDEN: f64 = 0.45;
+const HIDES: f64 = 0.000_364;
+/// More standing than this looks all alike in infrared too, kg/ha.
+const THICK: f64 = 4500.0;
+/// Four in five of 1,016 plots measured there from 2020 to 2023, which nothing
+/// here was fitted to, stood between these times what the model said.
+pub const LOW: f64 = 0.5;
+pub const HIGH: f64 = 1.55;
+/// Share of that doubt left right after a height is measured; all of it is
+/// back this many days on.
+const MEASURED_DOUBT: f64 = 0.3;
+const MEASURED_DAYS: f64 = 60.0;
+/// The doubt with no pass to go by: it starts to grow a month after the last.
+const UNSEEN_DOUBT: f64 = 1.6;
+const SEEN_DAYS: f64 = 30.0;
+/// How far a pass moves dead grass to what it saw.
+const TRUST_DEAD: f64 = 0.5;
 /// Under this share of good growing conditions, green that is gone has died
 /// where it stood; over it, something took it (hay, animals without collars).
 const GROWING: f64 = 0.4;
@@ -75,8 +106,11 @@ pub const WEEK: usize = 7;
 /// What differs from one pasture to the next.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Rules {
-    /// Mean °C at which grass starts to grow; best from [`BEST_ABOVE`] over it.
+    /// Mean °C at which grass starts to grow.
     pub wakes_c: f64,
+    /// Mean °C at which it grows best. It stops [`STOPS_ABOVE`] over this:
+    /// fescue likes 16 and stands still in August, bermudagrass 28.
+    pub likes_c: f64,
     /// Growth from the roots' reserves, as light caught whatever leaf there is:
     /// how fast it gets going in spring and after grazing.
     pub reserve: f64,
@@ -90,17 +124,20 @@ pub struct Rules {
 
 impl Default for Rules {
     fn default() -> Self {
-        Rules { wakes_c: 6.0, reserve: 0.3, dies: 0.012, dies_cold: 0.03, trust: 0.6 }
+        Rules { wakes_c: 6.0, likes_c: 20.0, reserve: 0.3, dies: 0.012, dies_cold: 0.03, trust: 0.6 }
     }
 }
 
-const BEST_ABOVE: f64 = 13.0;
+/// Grass stops growing at a mean this far over what it likes, °C.
+const STOPS_ABOVE: f64 = 16.0;
+/// Up to this far over it does no harm, °C.
+const FINE_ABOVE: f64 = 4.0;
 
 impl Rules {
-    /// How far the day's cold or heat lets grass grow, 0 to 1: none over 40 °C.
+    /// How far the day's cold or heat lets grass grow, 0 to 1.
     pub fn warmth(&self, d: &Day) -> f64 {
         let t = (d.temp_min_c + d.temp_max_c) / 2.0;
-        let w = ((t - self.wakes_c) / BEST_ABOVE).min((40.0 - t) / 10.0).clamp(0.0, 1.0);
+        let w = ((t - self.wakes_c) / (self.likes_c - self.wakes_c)).min((self.likes_c + STOPS_ABOVE - t) / (STOPS_ABOVE - FINE_ABOVE)).clamp(0.0, 1.0);
         if d.temp_min_c < -2.0 { w * 0.3 } else { w }
     }
 }
@@ -115,6 +152,14 @@ fn catches(green: f64) -> f64 {
 pub fn green_seen(ndvi: f32) -> f64 {
     let caught = (1.24 * f64::from(ndvi) - 0.168).clamp(0.0, 0.95);
     -(1.0 - caught).ln() / (FADE * LEAF)
+}
+
+/// All that stands (kg/ha), green and dead, for this NDTI, the normalized
+/// difference of the two shortwave infrared bands: cellulose, green or dead,
+/// takes more of the longer one and bare soil doesn't.
+pub fn stands_seen(ndti: f32) -> f64 {
+    let hidden = ((f64::from(ndti) - NDTI_BARE) / (NDTI_HIDDEN - NDTI_BARE)).clamp(0.0, 0.95);
+    -(1.0 - hidden).ln() / HIDES
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -215,8 +260,9 @@ pub fn fit(i: &mut Inputs, soils: &[Soil], past: &[Day]) -> Rules {
     };
     let Some(mut least) = miss(i, best) else { return best };
     type Knob = (fn(&mut Rules, f64), &'static [f64]);
-    let knobs: [Knob; 5] = [
-        (|r, v| r.wakes_c = v, &[2.0, 4.0, 6.0, 8.0, 10.0, 12.0]),
+    let knobs: [Knob; 6] = [
+        (|r, v| r.likes_c = v, &[14.0, 16.0, 18.0, 20.0, 24.0, 28.0]),
+        (|r, v| r.wakes_c = v, &[0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0]),
         (|r, v| r.reserve = v, &[0.1, 0.2, 0.3, 0.4, 0.5]),
         (|r, v| r.dies = v, &[0.006, 0.009, 0.012, 0.016, 0.022, 0.03]),
         (|r, v| r.dies_cold = v, &[0.0, 0.015, 0.03, 0.05, 0.08]),
@@ -253,6 +299,13 @@ pub struct Measured {
     pub kg_ha: f64,
 }
 
+/// What one day's satellite pass saw of each cell; NaN where it saw nothing.
+#[derive(Debug, Clone, Default)]
+pub struct Look {
+    pub ndvi: Vec<f32>,
+    pub ndti: Vec<f32>,
+}
+
 /// Everything by day index into `days`.
 pub struct Inputs {
     pub rules: Rules,
@@ -263,7 +316,7 @@ pub struct Inputs {
     pub days: Vec<Day>,
     /// The last day that has happened; the rest are forecast.
     pub today: usize,
-    pub passes: BTreeMap<usize, Vec<f32>>,
+    pub passes: BTreeMap<usize, Look>,
     pub bites: BTreeMap<usize, Vec<Bite>>,
     pub measured: BTreeMap<usize, Vec<Measured>>,
     /// The first day to keep a frame of, and how many days apart.
@@ -299,6 +352,14 @@ pub struct Now {
     pub eaten: Vec<f32>,
     /// Share of the soil's water left.
     pub water: Vec<f32>,
+    /// How far to trust it: 1 is [`LOW`] to [`HIGH`], less is closer ([`doubt`]).
+    pub doubt: Vec<f32>,
+}
+
+/// Doubt in what stands, days after a pass last saw all of it and after a height was measured.
+fn doubt(seen: Option<usize>, measured: Option<usize>) -> f64 {
+    let fresh = seen.map_or(UNSEEN_DOUBT, |d| 1.0 + (UNSEEN_DOUBT - 1.0) * ((d as f64 - SEEN_DAYS) / SEEN_DAYS).clamp(0.0, 1.0));
+    measured.map_or(fresh, |d| MEASURED_DOUBT + (fresh - MEASURED_DOUBT) * (d as f64 / MEASURED_DAYS).min(1.0))
 }
 
 pub struct Out {
@@ -317,6 +378,8 @@ pub fn run(i: &Inputs) -> Out {
     // Green as last seen.
     let mut last = vec![f64::NAN; n];
     let (mut growth, mut eaten) = (vec![0.0f32; n], vec![0.0f32; n]);
+    // The day each was last seen whole, and measured.
+    let (mut seen_on, mut measured_on) = (vec![None; n], vec![None; n]);
     let mut out = Out { frames: vec![], now: Now::default(), misses: vec![] };
     let week = (i.today + 1).saturating_sub(WEEK)..=i.today;
     for (d, day) in i.days.iter().enumerate() {
@@ -334,8 +397,10 @@ pub fn run(i: &Inputs) -> Out {
             }
             for m in i.measured.get(&d).into_iter().flatten() {
                 measure(&mut cells, &mut heavier, m);
+                m.cells.iter().for_each(|c| measured_on[*c as usize] = Some(d));
             }
             if let Some(seen) = i.passes.get(&d) {
+                seen.ndti.iter().zip(&mut seen_on).filter(|(v, _)| !v.is_nan()).for_each(|(_, on)| *on = Some(d));
                 let miss = look(&mut cells, &heavier, seen, &mut last, i.rules.trust, warm, &site);
                 out.misses.extend(miss.filter(|_| d >= SETTLE_DAYS).map(|m| Miss { day: d, ..m }));
             }
@@ -350,6 +415,7 @@ pub fn run(i: &Inputs) -> Out {
                 growth: std::mem::take(&mut growth),
                 eaten: std::mem::take(&mut eaten),
                 water: cells.iter().enumerate().map(|(c, x)| (x.water / site(c).water_mm) as f32).collect(),
+                doubt: seen_on.iter().zip(&measured_on).map(|(s, m)| doubt(s.map(|s| d - s), m.map(|m| d - m)) as f32).collect(),
             };
             growth = vec![0.0; n];
         }
@@ -393,29 +459,38 @@ fn measure(cells: &mut [Cell], heavier: &mut [f64], m: &Measured) {
 
 /// Move each cell the pass saw toward what it saw; how far off they were, over
 /// the cells the pass before saw too.
-fn look<'a>(cells: &mut [Cell], heavier: &[f64], seen: &[f32], last: &mut [f64], trust: f64, warm: f64, site: &impl Fn(usize) -> &'a Site) -> Option<Miss> {
+fn look<'a>(cells: &mut [Cell], heavier: &[f64], seen: &Look, last: &mut [f64], trust: f64, warm: f64, site: &impl Fn(usize) -> &'a Site) -> Option<Miss> {
     let (mut m, mut n) = (Miss::default(), 0.0);
     for (c, cell) in cells.iter_mut().enumerate() {
-        if seen[c].is_nan() {
+        let ndvi = seen.ndvi[c];
+        if ndvi.is_nan() {
             continue;
         }
-        let there = green_seen(seen[c]) * heavier[c];
+        let there = green_seen(ndvi) * heavier[c];
         let before = std::mem::replace(&mut last[c], there);
-        if seen[c] >= SATURATED && cell.green >= there {
-            continue;
-        }
-        if !before.is_nan() {
+        let all_alike = ndvi >= SATURATED && cell.green >= there;
+        if !all_alike && !before.is_nan() {
             m.seen += there;
             m.off += (cell.green - there).abs();
             m.bias += cell.green - there;
             m.unchanged_off += (before - there).abs();
             n += 1.0;
         }
-        let to = cell.green + trust * (there - cell.green);
-        if to < cell.green && warm * cell.moist(site(c)) < GROWING {
-            cell.dead += cell.green - to;
+        if !all_alike {
+            let to = cell.green + trust * (there - cell.green);
+            // Nor did it grow: green still there had not died.
+            if warm * cell.moist(site(c)) < GROWING {
+                cell.dead = (cell.dead + cell.green - to).max(0.0);
+            }
+            cell.green = to;
         }
-        cell.green = to;
+        if !seen.ndti[c].is_nan() {
+            let stands = stands_seen(seen.ndti[c]) * heavier[c];
+            let dead = (stands - cell.green).max(0.0);
+            if stands < THICK || cell.dead < dead {
+                cell.dead += TRUST_DEAD * (dead - cell.dead);
+            }
+        }
     }
     (n > 0.0).then(|| Miss { day: 0, seen: m.seen / n, off: m.off / n, bias: m.bias / n, unchanged_off: m.unchanged_off / n })
 }
@@ -457,6 +532,72 @@ mod tests {
 
     fn standing(i: &Inputs) -> Vec<f32> {
         run(i).now.standing
+    }
+
+    /// A pass that saw greenness and nothing in infrared.
+    fn green(ndvi: &[f32]) -> Look {
+        Look { ndvi: ndvi.to_vec(), ndti: vec![f32::NAN; ndvi.len()] }
+    }
+
+    /// Two summers and into a third winter, when nobody wrote down a herd.
+    fn unrecorded() -> Inputs {
+        let mut w = days(1095, 20.0, 5.0);
+        for d in w.iter_mut().enumerate().filter(|(i, _)| i % 365 < 180).map(|x| x.1) {
+            (d.temp_min_c, d.temp_max_c) = (-8.0, 2.0);
+        }
+        w.truncate(860);
+        inputs(1, w)
+    }
+
+    #[test]
+    fn grass_nobody_wrote_down_as_eaten_is_gone_when_the_satellite_says_so() {
+        // Winter pasture: some green, and hardly more standing than that.
+        let (ndvi, ndti) = (0.5f32, 0.21f32);
+        let truth = stands_seen(ndti);
+        let looks = |ndti: f32| {
+            let mut i = unrecorded();
+            i.passes = (0..860).step_by(10).map(|d| (d, Look { ndvi: vec![ndvi], ndti: vec![ndti] })).collect();
+            f64::from(standing(&i)[0])
+        };
+        let (blind, seen) = (looks(f32::NAN), looks(ndti));
+        assert!(blind > 1.5 * truth, "dead grass piles up unseen: {blind} for {truth}");
+        assert!((seen - truth).abs() < 0.2 * truth, "{seen} for {truth}");
+        // Old grass left standing shows too.
+        let tall = looks(0.33);
+        assert!(tall > 2.0 * seen, "{tall} {seen}");
+    }
+
+    #[test]
+    fn what_stands_in_infrared() {
+        assert_eq!(stands_seen(0.02), 0.0, "bare soil");
+        assert!((1300.0..1800.0).contains(&stands_seen(0.21)), "{}", stands_seen(0.21));
+        assert!((3000.0..4500.0).contains(&stands_seen(0.34)), "{}", stands_seen(0.34));
+        assert!(stands_seen(0.9).is_finite());
+    }
+
+    #[test]
+    fn a_measured_height_is_trusted_most_and_a_pass_more_than_the_weather() {
+        assert_eq!(doubt(Some(3), None), 1.0);
+        assert!((doubt(Some(3), Some(0)) - MEASURED_DOUBT).abs() < 1e-9);
+        assert!(doubt(Some(3), Some(30)) > doubt(Some(3), Some(5)) && doubt(Some(3), Some(30)) < 1.0);
+        assert_eq!(doubt(Some(3), Some(200)), 1.0);
+        assert!(doubt(Some(50), None) > 1.0 && doubt(Some(50), None) < doubt(None, None));
+        assert_eq!(doubt(None, None), UNSEEN_DOUBT);
+        const { assert!((1.0 - LOW) * UNSEEN_DOUBT < 1.0, "never under nothing") };
+        let mut i = inputs(2, days(90, 22.0, 8.0));
+        i.passes.insert(80, Look { ndvi: vec![0.6, 0.6], ndti: vec![0.3, f32::NAN] });
+        assert_eq!(run(&i).now.doubt, [1.0, UNSEEN_DOUBT as f32]);
+        i.measured.insert(89, vec![Measured { cells: vec![1], kg_ha: 1500.0 }]);
+        assert_eq!(run(&i).now.doubt[1], MEASURED_DOUBT as f32);
+    }
+
+    #[test]
+    fn fescue_grows_in_spring_and_stands_still_in_august() {
+        let fescue = Rules { wakes_c: 2.0, likes_c: 14.0, ..Rules::default() };
+        let bermuda = Rules { wakes_c: 10.0, likes_c: 28.0, ..Rules::default() };
+        let (spring, august) = (days(1, 14.0, 5.0)[0], days(1, 28.0, 5.0)[0]);
+        assert!(fescue.warmth(&spring) > 0.99 && fescue.warmth(&august) < 0.2);
+        assert!(bermuda.warmth(&august) > 0.99 && bermuda.warmth(&spring) < 0.3);
     }
 
     #[test]
@@ -527,12 +668,12 @@ mod tests {
     fn a_pass_pulls_the_model_to_what_it_saw_and_counts_the_miss() {
         let mut i = inputs(2, days(90, 22.0, 8.0));
         let before = standing(&i)[0];
-        i.passes.insert(89, vec![0.3, f32::NAN]);
+        i.passes.insert(89, green(&[0.3, f32::NAN]));
         let out = run(&i);
         assert!(out.now.standing[0] < before * 0.75, "hayed or grazed unseen: {} of {before}", out.now.standing[0]);
         assert_eq!(out.now.standing[1], before, "under cloud");
         assert!(out.misses.is_empty(), "nothing seen before to compare with");
-        i.passes.insert(80, vec![0.5, f32::NAN]);
+        i.passes.insert(80, green(&[0.5, f32::NAN]));
         let m = run(&i).misses;
         assert_eq!(m.iter().map(|m| m.day).collect::<Vec<_>>(), [89]);
         assert!(m[0].bias > 0.0 && (m[0].off - m[0].bias).abs() < 1e-9 && m[0].unchanged_off > 0.0);
@@ -541,7 +682,7 @@ mod tests {
         (cold[89].temp_min_c, cold[89].temp_max_c) = (0.0, 6.0);
         let mut i = inputs(1, cold);
         let before = standing(&i)[0];
-        i.passes.insert(89, vec![0.3]);
+        i.passes.insert(89, green(&[0.3]));
         assert!((standing(&i)[0] - before).abs() < 1.0);
     }
 
@@ -555,7 +696,7 @@ mod tests {
         let (seen, half) = (0.6f32, f64::from(before) / 2.0);
         let mut i = inputs(2, days(120, 22.0, 8.0));
         i.measured.insert(89, vec![Measured { cells: vec![0], kg_ha: half }]);
-        i.passes.extend([(95, vec![seen; 2]), (105, vec![seen; 2]), (119, vec![seen; 2])]);
+        i.passes.extend([95, 105, 119].map(|d| (d, green(&[seen; 2]))));
         let s = standing(&i);
         assert!(s[0] < s[1] * 0.75, "{s:?}");
     }
@@ -587,11 +728,11 @@ mod tests {
         (world.rules, world.keep_from) = (truth, 0);
         let site = site(&truth, &w, &soils[0]);
         let mut c = Cell::new(&site);
-        let green: Vec<f64> = w.iter().map(|d| (c.grow(&truth, d, truth.warmth(d), &site), c.green).1).collect();
+        let grew: Vec<f64> = w.iter().map(|d| (c.grow(&truth, d, truth.warmth(d), &site), c.green).1).collect();
         let looks = |every: usize| {
             let ndvi = |g: f64| ((1.0 - (-FADE * LEAF * g).exp() + 0.168) / 1.24) as f32;
             let mut i = inputs(1, w.clone());
-            i.passes = (0..730).step_by(every).map(|d| (d, vec![ndvi(green[d])])).collect();
+            i.passes = (0..730).step_by(every).map(|d| (d, green(&[ndvi(grew[d])]))).collect();
             i
         };
         let off = |mut i: Inputs, r: Rules| {

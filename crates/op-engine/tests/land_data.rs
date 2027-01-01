@@ -25,12 +25,17 @@ const POND: usize = 60;
 /// What the stand-in answers and what it was asked.
 #[derive(Default)]
 struct World {
-    /// `(id, days ago, near infrared, scene class)`; red is always 2000.
+    /// `(id, days ago, near infrared, scene class)`; red is always 2000, and the
+    /// shortwave infrared 3500 and `swir2`.
     passes: Vec<(&'static str, i64, u16, u16)>,
+    swir2: Option<u16>,
     soil_down: bool,
     weather_down: bool,
     abroad: bool,
     pond: bool,
+    /// The west half of the farm is woods on the land cover map.
+    woods: bool,
+    cover_down: bool,
     moves_the_box: bool,
     asked: Vec<&'static str>,
 }
@@ -89,9 +94,9 @@ async fn soil(State(w): State<W>, body: String) -> impl IntoResponse {
         return Json(json!({ "Table": [["id", "wkt"], ["11", half(-97.0, -96.475)], ["22", half(-96.475, -96.0)]] })).into_response();
     }
     Json(json!({ "Table": [
-        ["mukey", "muname", "drclassdcd", "flodfreqdcd", "aws0100wta", "rsprod", "ecosite"],
-        ["11", "Ivan silt loam", "Well drained", "Frequent", "20.91", "7935", "Loamy Lowland"],
-        ["22", "Clime-Sogn complex", null, "None", "9.45", null, null],
+        ["mukey", "muname", "drclassdcd", "flodfreqdcd", "aws0100wta", "rsprod", "pasture_aum", "hay_tons", "ecosite"],
+        ["11", "Ivan silt loam", "Well drained", "Frequent", "20.91", "7935", null, null, "Loamy Lowland"],
+        ["22", "Clime-Sogn complex", null, "None", "9.45", null, "5.5", "3.5", null],
     ] }))
     .into_response()
 }
@@ -143,8 +148,16 @@ async fn weather(State(w): State<W>, Query(q): Query<HashMap<String, String>>) -
     .into_response()
 }
 
-async fn search(State(w): State<W>, Json(q): Json<Value>) -> Json<Value> {
+async fn search(State(w): State<W>, Json(q): Json<Value>) -> axum::response::Response {
     let mut w = w.lock().unwrap();
+    if q["collections"][0] == "esa-worldcover" {
+        w.asked.push("cover");
+        if w.cover_down {
+            return StatusCode::BAD_GATEWAY.into_response();
+        }
+        let maps = ["ESA_WorldCover_10m_2021_v200_N36W099", "ESA_WorldCover_10m_2020_v100_N36W099"];
+        return Json(json!({ "features": maps.map(|id| json!({ "id": id })) })).into_response();
+    }
     w.asked.push("passes");
     let (from, to) = q["datetime"].as_str().unwrap().split_once('/').unwrap();
     let at = |d: i64| (time::now() - chrono::Duration::days(d)).format("%Y-%m-%dT17:17:29.024000Z").to_string();
@@ -152,21 +165,38 @@ async fn search(State(w): State<W>, Json(q): Json<Value>) -> Json<Value> {
     Json(json!({ "features": found
         .map(|p| json!({ "id": p.0, "properties": { "datetime": at(p.1), "s2:processing_baseline": "05.13" } }))
         .collect::<Vec<_>>() }))
+    .into_response()
+}
+
+/// Grass (30), or trees (10) up to the farm's middle.
+fn cover_map(nx: usize, ny: usize, woods: bool) -> Vec<u8> {
+    let header = format!("{{'descr': '|u1', 'fortran_order': False, 'shape': (2, {ny}, {nx}), }}\n");
+    let mut b = b"\x93NUMPY\x01\0".to_vec();
+    b.extend((header.len() as u16).to_le_bytes());
+    b.extend(header.bytes());
+    b.extend((0..nx * ny).map(|i| if woods && i % nx < nx / 2 { 10u8 } else { 30 }));
+    b.extend(vec![255u8; nx * ny]);
+    b
 }
 
 async fn crop(State(w): State<W>, Path((_, size)): Path<(String, String)>, Query(q): Query<Vec<(String, String)>>) -> Vec<u8> {
     let mut w = w.lock().unwrap();
-    w.asked.push("crop");
     let item = &q.iter().find(|(k, _)| k == "item").unwrap().1;
-    let (_, _, nir, class) = *w.passes.iter().find(|p| p.0 == item).unwrap();
     let (nx, ny) = size.trim_end_matches(".npy").split_once('x').map(|(a, b)| (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap())).unwrap();
-    let header = format!("{{'descr': '<u2', 'fortran_order': False, 'shape': (4, {ny}, {nx}), }}\n");
+    if item.starts_with("ESA") {
+        assert!(item.contains("2021"), "only the newer map");
+        return cover_map(nx, ny, w.woods);
+    }
+    w.asked.push("crop");
+    let (_, _, nir, class) = *w.passes.iter().find(|p| p.0 == item).unwrap();
+    let header = format!("{{'descr': '<u2', 'fortran_order': False, 'shape': (6, {ny}, {nx}), }}\n");
     let mut b = b"\x93NUMPY\x01\0".to_vec();
     b.extend((header.len() as u16).to_le_bytes());
     b.extend(header.bytes());
     // Class 6 is water.
     let class = |i: usize| if w.pond && i / nx < POND && i % nx < POND { 6 } else { class };
-    b.extend([2000, nir].iter().flat_map(|v: &u16| v.to_le_bytes().repeat(nx * ny)));
+    assert_eq!(q.iter().filter(|(k, _)| k == "assets").map(|a| a.1.as_str()).collect::<Vec<_>>(), ["B04", "B08", "B11", "B12", "SCL"]);
+    b.extend([2000, nir, 3500, w.swir2.unwrap_or(2500)].iter().flat_map(|v: &u16| v.to_le_bytes().repeat(nx * ny)));
     b.extend((0..nx * ny).flat_map(|i| class(i).to_le_bytes()));
     b.extend(255u16.to_le_bytes().repeat(nx * ny));
     b
@@ -308,6 +338,9 @@ async fn drawing_the_boundary_imports_the_farms_ground_and_agents_can_read_it() 
         (flood[0]["share"].as_f64().unwrap() - 0.5).abs() < 0.03 && (flood[1]["share"].as_f64().unwrap() - 0.5).abs() < 0.03,
         "no ground counts twice: {v}"
     );
+    let east = json!({ "type": "Polygon", "coordinates": rect(-96.4745, 38.587, -96.471, 38.593) });
+    let soil = t.describe(json!({ "geometry": east })).await.unwrap()["soils"][0].clone();
+    assert_eq!((soil["pasture_kg_ha_yr"].as_f64(), soil.get("production_kg_ha_yr")), (Some(6904.0), None), "3.5 tons of hay an acre beats 5.5 AUM: {soil}");
     // (5000-1000 - (2000-1000)) / (4000 + 1000); the cloudy pass after it says nothing.
     let g = &v["greenness"];
     assert!((g["latest"]["ndvi"].as_f64().unwrap() - 0.6).abs() < 0.005, "{g}");
@@ -471,6 +504,69 @@ async fn grass_grows_from_the_weather_and_a_herd_on_record_eats_it() {
 }
 
 #[tokio::test]
+async fn a_pass_says_how_much_stands_whatever_nobody_wrote_down() {
+    const IDS: [&str; 12] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"];
+    let stands = async |swir2: u16| {
+        let t = setup(World { passes: IDS.iter().zip(0..).map(|(id, d)| (*id, d * 8, 4000, 4)).collect(), swir2: Some(swir2), ..Default::default() }).await;
+        t.draw_boundary().await;
+        t.run(t.soon()).await;
+        t.describe(json!({ "geometry": west() })).await.unwrap()["grass"].clone()
+    };
+    // The same greenness both times: infrared tells a grazed stand from an old one.
+    let (short, old) = (stands(2700).await, stands(2250).await);
+    let of = |v: &Value, k: &str| v[k].as_f64().unwrap();
+    assert!((1000.0..2000.0).contains(&of(&short, "standing_kg_ha")), "{short}");
+    assert!(of(&old, "standing_kg_ha") > 1.5 * of(&short, "standing_kg_ha"), "{old}");
+    let (low, high) = (of(&short, "likely_low_kg_ha") / of(&short, "standing_kg_ha"), of(&short, "likely_high_kg_ha") / of(&short, "standing_kg_ha"));
+    assert!((low - 0.5).abs() < 0.01 && (high - 1.55).abs() < 0.01, "{short}");
+}
+
+/// A farm imported before there was infrared or a pasture yield gets both by itself.
+#[tokio::test]
+async fn an_older_import_is_brought_up_to_date() {
+    let t = setup(World { passes: vec![GREEN, ("cloud", 2, 5000, 9)], ..Default::default() }).await;
+    t.draw_boundary().await;
+    t.run(t.soon()).await;
+    sqlx::query("UPDATE land_scenes SET ndti = NULL").execute(t.ctx.db()).await.unwrap();
+    let migration = include_str!("../../op-core/migrations/0993_land_ndti.sql");
+    for sql in migration.split(';').filter(|s| s.contains("UPDATE ")) {
+        sqlx::query(sql).execute(t.ctx.db()).await.unwrap();
+    }
+    t.asked();
+    t.run(t.soon()).await;
+    let asked = t.asked();
+    assert!(asked.contains(&"soil") && !asked.contains(&"elevation"), "{asked:?}");
+    assert_eq!(asked.iter().filter(|a| **a == "crop").count(), 1, "the clear day, not the cloudy one");
+    let seen: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM land_scenes WHERE ndti IS NOT NULL").fetch_one(t.ctx.db()).await.unwrap();
+    assert_eq!(seen, 1);
+    assert_eq!(t.status().await, [Status::Ready; 5]);
+}
+
+#[tokio::test]
+async fn woods_hold_no_grass_and_cattle_eat_from_the_open_ground() {
+    let t = setup(World { passes: vec![GREEN], woods: true, cover_down: true, ..Default::default() }).await;
+    t.stock(7).await;
+    t.draw_boundary().await;
+    t.run(t.soon()).await;
+    assert_eq!(t.status().await, [Status::Ready; 5], "a map that is down holds up nothing");
+    // 300 m either side of the farm's middle, and a strip wholly in the woods.
+    let (both, wood) = (rect(-96.4785, 38.587, -96.4715, 38.593), rect(-96.479, 38.587, -96.477, 38.593));
+    let grass = async |ring: &Vec<Vec<[f64; 2]>>| t.describe(json!({ "geometry": { "type": "Polygon", "coordinates": ring } })).await.unwrap()["grass"].clone();
+    assert_eq!(grass(&both).await["open_share"], 1.0, "nobody knows of any trees");
+    let open = grass(&both).await["standing_kg_ha"].as_f64().unwrap();
+
+    t.world.lock().unwrap().cover_down = false;
+    t.run(t.soon() + chrono::Duration::hours(13)).await;
+    let v = grass(&both).await;
+    assert!((v["open_share"].as_f64().unwrap() - 0.5).abs() < 0.02, "{v}");
+    assert!(v["standing_kg_ha"].as_f64().unwrap() > 0.5 * open, "a hectare of open ground, not of the whole: {v}");
+    assert!(grass(&wood).await.is_null(), "all trees");
+    t.asked();
+    t.run(t.soon() + chrono::Duration::hours(26)).await;
+    assert!(!t.asked().contains(&"cover"), "once is enough");
+}
+
+#[tokio::test]
 async fn a_pond_grows_no_grass() {
     const IDS: [&str; 10] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
     let t = setup(World { passes: IDS.iter().zip(1..).map(|(id, d)| (*id, d * 5, 5000, 4)).collect(), pond: true, ..Default::default() }).await;
@@ -544,6 +640,8 @@ async fn a_measured_height_or_logged_hay_changes_the_grass() {
     t.run(t.soon() + chrono::Duration::hours(1)).await;
     let v = grass().await;
     assert!((v["standing_kg_ha"].as_f64().unwrap() - 1680.0).abs() < 5.0, "5 inches at 336 kg/ha: {v}");
+    let width = |v: &Value| (v["likely_high_kg_ha"].as_f64().unwrap() - v["likely_low_kg_ha"].as_f64().unwrap()) / v["standing_kg_ha"].as_f64().unwrap();
+    assert!(width(&v) < 0.35 && width(&fed) > 1.0, "measured is surer than guessed: {v} {fed}");
 }
 
 #[tokio::test]

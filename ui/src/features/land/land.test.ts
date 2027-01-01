@@ -98,10 +98,14 @@ test("a day ahead says it is a forecast", () => {
   expect(dayLabel("2020-05-03")).toBe("May 3, 2020");
 });
 
+const GRASS: LandGrass = { date: "x", open_share: 1, standing_kg_ha: 3041, likely_low_kg_ha: 1520, likely_high_kg_ha: 4714, p10: 1, p90: 1, above_residual_kg_ha: 2039, green_share: 0.4, growth_kg_ha_day: 0.4, eaten_kg_ha_week: 430, soil_water_share: 0.9, held_by: "cold" };
+
 test("a paddock's grass in a farmer's words", () => {
-  const grass: LandGrass = { date: "x", standing_kg_ha: 3041, p10: 1, p90: 1, above_residual_kg_ha: 2039, green_share: 0.4, growth_kg_ha_day: 0.4, eaten_kg_ha_week: 430, soil_water_share: 0.9, held_by: "cold" };
-  expect(landLines({ covered: 1, grass }, fmt("imperial"), 10)).toEqual([["grass", "about 2,710 lb/ac, 40% green"], ["growing", "not now, too cold"], ["eaten this week", "380 lb/ac"]]);
-  expect(landLines({ covered: 1, grass: { ...grass, green_share: 0, growth_kg_ha_day: 45, eaten_kg_ha_week: 0, held_by: undefined } }, fmt("metric"), 10)).toEqual([["grass", "about 3,040 kg/ha, dormant"], ["growing", "45 kg/ha a day"]]);
+  expect(landLines({ covered: 1, grass: GRASS }, fmt("imperial"), 10)).toEqual([["grass", "about 2,710 lb/ac, 40% green"], ["likely between", "1,360 and 4,210 lb/ac"], ["growing", "not now, too cold"], ["eaten this week", "380 lb/ac"]]);
+  expect(landLines({ covered: 1, grass: { ...GRASS, green_share: 0, growth_kg_ha_day: 45, eaten_kg_ha_week: 0, held_by: undefined } }, fmt("metric"), 10)).toEqual([["grass", "about 3,040 kg/ha, dormant"], ["likely between", "1,520 and 4,710 kg/ha"], ["growing", "45 kg/ha a day"]]);
+  expect(landLines({ covered: 1, grass: { ...GRASS, open_share: 0.53 } }, fmt("metric"), 10)[2]).toEqual(["open ground", "53%, the rest trees or buildings"]);
+  const check = { passes: 36, beats_no_change: false };
+  expect(landLines({ covered: 1, grass: { ...GRASS, growth_kg_ha_day: 45 }, grass_model: { check } }, fmt("metric"), 10)[2]).toEqual(["growing", "45 kg/ha a day, a rough guess, too cold"]);
 });
 
 test("a paddock's land in a farmer's words", () => {
@@ -115,6 +119,10 @@ test("a paddock's land in a farmer's words", () => {
     ["slope", "6%, 8% of it steep"], ["faces", "south"], ["rise", "30 m"], ["low ground", "12%"],
     ["soil", "Ivan silt loam, 90%"], ["grows a year", "10,000 kg"], ["greenness", "0.41, usually 0.38"],
   ]);
+  const pasture: LandArea = { covered: 1, soils: [{ key: "a", name: "Armour silt loam", share: 1, pasture_kg_ha_yr: 7000 }] };
+  expect(landLines(pasture, fmt("metric"), 10)[1]).toEqual(["yields a year", "70,000 kg"]);
+  const halfWoods = landLines({ ...pasture, grass: { ...GRASS, open_share: 0.5 } }, fmt("metric"), 10);
+  expect(halfWoods.at(-1)).toEqual(["yields a year", "35,000 kg"]);
   expect(landLines({ covered: 1 }, fmt("metric"), 10)).toEqual([]);
   expect(landLines({ covered: 1, flood: [] }, fmt("metric"), 10)).toEqual([["flood zone", "none"]]);
   expect(landLines({ covered: 1, flood: [{ kind: "floodway", zone: "AE", share: 0.02 }, { kind: "high", zone: "A", share: 0.1 }] }, fmt("metric"), 10)).toEqual([["flood zone", "2% in the path of the 100-year flood\n10% under water in the 100-year flood"]]);

@@ -370,7 +370,7 @@ function Ground({ look }: { look: Look }) {
               <li key={s.key}>
                 <span className="lshare" aria-hidden="true"><i style={{ width: `${s.share * 100}%` }} /></span>
                 <b>{s.name}</b>
-                <small>{[`${num(s.share * 100)}%`, s.drainage?.toLowerCase(), s.production_kg_ha_yr !== undefined && `${perArea(s.production_kg_ha_yr, u.units)} in a normal year`, s.ecological_site].filter(Boolean).join(", ")}</small>
+                <small>{[`${num(s.share * 100)}%`, s.drainage?.toLowerCase(), s.production_kg_ha_yr !== undefined ? `${perArea(s.production_kg_ha_yr, u.units)} in a normal year` : s.pasture_kg_ha_yr !== undefined && `yields ${perArea(s.pasture_kg_ha_yr, u.units)} in a normal year`, s.ecological_site].filter(Boolean).join(", ")}</small>
               </li>
             ))}
           </ul>
