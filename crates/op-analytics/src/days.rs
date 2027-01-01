@@ -546,9 +546,9 @@ async fn hot_collars(conn: &mut SqliteConnection, table: &str) -> anyhow::Result
 }
 
 /// A read transaction whose snapshot is taken now (SQLite takes it at the
-/// first read, not at BEGIN). Dropped without commit, it rolls back.
-async fn snapshot(ctx: &Ctx, table: &str) -> anyhow::Result<sqlx::Transaction<'static, sqlx::Sqlite>> {
-    let mut tx = ctx.db().begin().await?;
+/// first read, not at BEGIN). Dropped without rollback, it still rolls back.
+async fn snapshot(ctx: &Ctx, table: &str) -> anyhow::Result<op_core::store::ReadTransaction> {
+    let mut tx = op_core::store::begin_read(ctx.db()).await?;
     sqlx::query(&format!("SELECT 1 FROM {table} LIMIT 1")).fetch_optional(&mut *tx).await?;
     Ok(tx)
 }
@@ -581,7 +581,7 @@ async fn coverage_day(ctx: &Ctx, grid: Grid, date: NaiveDate) -> anyhow::Result<
     let d = date.format("%Y-%m-%d").to_string();
     let mut rows: Vec<(&str, i32, i32, &CellAgg)> = cells.iter().map(|((h, x, y), a)| (herds.names[*h as usize].as_str(), *x, *y, a)).collect();
     rows.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
-    let mut tx = ctx.db().begin().await?;
+    let mut tx = op_core::store::begin_immediate(ctx.db()).await?;
     sqlx::query("DELETE FROM coverage_days WHERE date = ?").bind(&d).execute(&mut *tx).await?;
     for chunk in rows.chunks(200) {
         let sql = format!(
@@ -713,7 +713,7 @@ async fn battery_day(ctx: &Ctx, date: NaiveDate) -> anyhow::Result<usize> {
     }
 
     let d = date.format("%Y-%m-%d").to_string();
-    let mut tx = ctx.db().begin().await?;
+    let mut tx = op_core::store::begin_immediate(ctx.db()).await?;
     sqlx::query("DELETE FROM battery_days WHERE date = ?").bind(&d).execute(&mut *tx).await?;
     for chunk in days.chunks(200) {
         let sql = format!(
