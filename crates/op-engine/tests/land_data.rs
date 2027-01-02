@@ -17,6 +17,7 @@ use op_core::{Ctx, Identity, Via, time};
 use op_engine::land_data::sources::Services;
 use op_engine::land_data::{Status, load_grid, reconcile, refresh, states};
 use serde_json::{Value, json};
+use tower::ServiceExt;
 
 /// What the stand-in answers and what it was asked.
 #[derive(Default)]
@@ -178,6 +179,13 @@ impl T {
         states(&self.ctx).await.unwrap().into_iter().map(|s| s.status).collect()
     }
 
+    async fn get(&self, path: &str) -> Value {
+        let req = axum::http::Request::get(path).body(axum::body::Body::empty()).unwrap();
+        let res = op_engine::land_data::router().with_state(self.ctx.clone()).oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap()
+    }
+
     async fn describe(&self, args: Value) -> Result<Value, op_core::ApiError> {
         self.ctx.tools().call(&self.ctx, "describe_land", args, None, Identity::owner(Via::Local), &op_core::tools::ToolScope::Full).await
     }
@@ -218,6 +226,10 @@ async fn drawing_the_boundary_imports_the_farms_ground_and_agents_can_read_it() 
     assert!((g["usual_ndvi"].as_f64().unwrap() - 0.5).abs() < 0.005, "{g}");
     assert_eq!(g["usual_passes"], 2);
     assert_eq!(g["recent"].as_array().unwrap().len(), 1);
+    let days = t.get("/api/land-data/passes").await;
+    let dates: Vec<&str> = days.as_array().unwrap().iter().map(|d| d["date"].as_str().unwrap()).collect();
+    assert_eq!(dates.len(), 3, "the cloudy day has nothing to show: {days}");
+    assert!(dates.is_sorted() && days[2]["clear"].as_f64().unwrap() > 0.5, "{days}");
 
     let e = t.describe(json!({ "geometry": { "type": "Polygon", "coordinates": rect(-90.0, 38.0, -89.9, 38.1) } })).await.unwrap_err();
     assert!(e.message.contains("No land data for that ground"), "{}", e.message);

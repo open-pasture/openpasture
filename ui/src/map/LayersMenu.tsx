@@ -34,7 +34,8 @@ export function LayersMenu({ host, herdId, note, top }: { host: MapHost; herdId?
   }, []);
 
   if (!avail.length && !note) return null;
-  const toggle = (l: LayerItem) => setOn((cur) => (cur.includes(l.id) ? cur.filter((x) => x !== l.id) : [...cur, l.id]));
+  const rivals = (l: LayerItem) => all.filter((x) => l.only && x.only === l.only).map((x) => x.id);
+  const toggle = (l: LayerItem) => setOn((cur) => (cur.includes(l.id) ? cur.filter((x) => x !== l.id) : [...cur.filter((x) => !rivals(l).includes(x)), l.id]));
   return (
     <div className={"layersmenu maplow" + (top ? " top" : "")}>
       {avail.length > 0 && <Menu align={top ? "right" : "left"} trigger={<span className="btn quiet sm">Layers</span>}

@@ -1711,6 +1711,7 @@ the farm's database. Drawing the farm boundary starts it; nothing is asked of an
 | POST | `/api/land-data/refresh` | (manager) | 202; every source is asked again. 409 without a farm boundary |
 | GET | `/api/land-data/area` | `?paddock_id` or `?geometry=<GeoJSON Polygon>` | `AreaLand & { area_ha, notes, sources }`; 404 off the grid |
 | GET | `/api/land-data/layers/:name` | `elevation`, `slope`, `aspect`, `wetness`, `soil` or `ndvi` (`?date=YYYY-MM-DD`, default the latest) | `{ name, meta, bbox, cell_m, nx, ny, values: (number \| null)[] }`, row by row from the north-west corner |
+| GET | `/api/land-data/passes` | | `{ date, clear /* share of the grid seen */ }[]`, the satellite days `ndvi` can show, oldest first |
 
 ```ts
 LandSource = { source: "elevation"|"soil"|"satellite", provider,
