@@ -36,6 +36,18 @@ describe("the animals source gets diffs, not rebuilds", () => {
     expect(m.frame(3000).diff).toBeNull();
   });
 
+  test("whoever else draws them hears where each is going and what matters about it, at once", () => {
+    const m = new AnimalsModel();
+    m.set(herd(2), 0, true);
+    m.frame(1);
+    m.set(herd(2, 1e-4), 1000, true);
+    m.setLag(["c1"]);
+    expect([...m.all()]).toEqual([
+      { id: "c0", point: p(0, 1e-4), state: "inside", lag: false, focus: false },
+      { id: "c1", point: p(1, 1e-4), state: "inside", lag: true, focus: false },
+    ]);
+  });
+
   test("without easing (zoomed out, hidden tab, scrubbing) a square is at its new point at once", () => {
     const m = new AnimalsModel();
     m.set(herd(1), 0, false);

@@ -1,5 +1,5 @@
-// The map in 3D: the farm's own heights under the satellite photo, true to scale, with its trees and
-// grass standing on them (scene.ts). Loads when 3D is first turned on.
+// The map in 3D: the farm's own heights under the satellite photo, true to scale, with its trees,
+// grass and animals standing on them (scene.ts). Loads when 3D is first turned on.
 
 import { addProtocol, type ImageSource, type Map as MLMap } from "maplibre-gl";
 import { land, type LandData, type LandLayer } from "../../api/land";
@@ -7,6 +7,9 @@ import { demTile, heights, M_PER_DEG, TILE, type Heights } from "./dem";
 import { openNear, sward, type Sward } from "./plants";
 import { DEM_ZOOM, farAt, keepUp, levelest, RAD, Scene } from "./scene";
 import { landKey } from "./state";
+import { animalsOn } from "../../map/standing";
+import { store } from "../../store";
+import { Herd } from "./herd";
 
 const SCHEME = "opland";
 const GROUND = "land-ground", SHADE = "land-shade";
@@ -92,18 +95,30 @@ export function flatten(map: MLMap) {
 export const isLow = (map: MLMap) => map.getZoom() >= LOW_ZOOM;
 
 export interface Planted {
-  // Down to eye level in the open grass nearest the middle of the map, or back up. False when there is none.
+  // Down to eye level by the animal nearest the middle of the map, or in the open grass nearest it, or
+  // back up. False when there is neither.
   stand(): boolean;
+  // Whether any animal is there to stand by.
+  herd(): boolean;
 }
 
-// Trees and grass on the raised ground, as they are today or on the day the grass layer shows. `slow` is
+// Trees, grass and animals on the raised ground, as they are today or on the day the grass layer shows. `slow` is
 // called when this machine can't draw them, and `over` takes them away, or stops them coming.
 export async function plant(map: MLMap, version: string, d: LandData, slow: () => void, over: AbortSignal): Promise<Planted | undefined> {
   const grid = d.grid!, h = fields.get(version)!;
   const nothing = () => undefined;
   const [trees, about] = await Promise.all([land.trees().catch(nothing), d.grass ? land.grass().catch(nothing) : undefined]);
   if (over.aborted) return undefined;
-  const scene = new Scene(h, grid, trees, slow);
+  const spot = (lng: number, lat: number) => scene.spot(lng, lat);
+  const animals = animalsOn(map), [west, south, east, north] = grid.bbox, [wide, high] = [grid.nx * grid.cell_m, grid.ny * grid.cell_m];
+  const herd = animals && new Herd(animals, {
+    spot: ([lng, lat]) => spot(lng, lat), ground: (x, y) => scene.ground.at(x, y), width: wide, height: high,
+    lonLat: (x, y) => [west + (x / wide) * (east - west), north - (y / high) * (north - south)],
+  });
+  const scene: Scene = new Scene(h, grid, trees, slow, herd, () => {
+    const s = store.get();
+    return s.herdId ? s.boundary[s.herdId]?.active?.geometry : undefined;
+  });
   let asked = 0, shown = "", grown: Sward | undefined, leaves: LandLayer | undefined;
 
   const show = async () => {
@@ -132,6 +147,7 @@ export async function plant(map: MLMap, version: string, d: LandData, slow: () =
   over.addEventListener("abort", () => {
     stop();
     try {
+      animals?.stand();
       for (const id of [scene.id, TINT]) if (map.getLayer(id)) map.removeLayer(id);
       if (map.getSource(TINT)) map.removeSource(TINT);
     } catch {
@@ -141,14 +157,21 @@ export async function plant(map: MLMap, version: string, d: LandData, slow: () =
   await show();
   if (over.aborted) return undefined;
   map.addLayer(scene, "slot-points");
+  if (herd) animals.stand(herd);
 
   return {
+    herd: () => !!herd?.any(),
     stand() {
       if (isLow(map)) {
         map.easeTo({ zoom: UP_ZOOM, pitch: PITCH, duration: 1800 });
         return true;
       }
-      const [w, s, e, n] = grid.bbox, c = map.getCenter();
+      const [w, s, e, n] = grid.bbox, c = map.getCenter(), one = herd?.by(spot(c.lng, c.lat));
+      if (one) {
+        const { spot: { x, y }, way } = one, lat = n - (y / high) * (n - s);
+        map.easeTo({ center: [w + (x / wide) * (e - w), lat], zoom: Math.log2(farAt(map, 0, lat) / STAND_M), pitch: STAND_PITCH, ...(way === undefined ? {} : { bearing: way / RAD }), duration: 3000 });
+        return true;
+      }
       const open = grown && openNear(grown, ((c.lng - w) / (e - w)) * grid.nx, ((n - c.lat) / (n - s)) * grid.ny);
       if (!open) return false;
       const lat = n - (open[1] / grid.ny) * (n - s);

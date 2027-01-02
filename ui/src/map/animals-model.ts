@@ -20,6 +20,9 @@ export const ANIMAL_SIZE = ["interpolate", ["linear"], ["zoom"], 12, 0.45, 14, 0
 
 export interface AnimalIn { id: string; point: LonLat; state: CollarState; herd?: string }
 
+// `lag` is a straggler; `focus` one that matters now (rung by an alert, hovered).
+export interface Known { id: string; point: LonLat; state: CollarState; lag: boolean; focus: boolean }
+
 type Props = { id: string; state: CollarState; lag: boolean };
 export type Feature = { type: "Feature"; properties: Props; geometry: { type: "Point"; coordinates: LonLat } };
 export type FeatureUpdate = { id: string; newGeometry?: { type: "Point"; coordinates: LonLat }; addOrUpdateProperties?: { key: string; value: unknown }[] };
@@ -122,6 +125,11 @@ export class AnimalsModel {
 
   get size() {
     return this.a.size;
+  }
+
+  // Every animal as last heard of: for who draws them another way (the 3D view).
+  *all(): Iterable<Known> {
+    for (const [id, a] of this.a) yield { id, point: a.to, state: a.state, lag: this.lag.has(id), focus: this.focus.has(id) };
   }
 
   private at(a: Anim, now: number): LonLat {

@@ -1,6 +1,8 @@
 // The programs scene.ts runs on the graphics card. Places are metres east, south and up from the land
 // grid's north-west corner; `u_m` takes them to the screen.
 
+import { JOINTS } from "./beasts";
+
 const HEAD = `#version 300 es
 precision highp float;
 precision highp int;
@@ -39,6 +41,7 @@ vec3 sward(vec2 xy) {
 }
 `;
 
+const at = ([x, z]: readonly [number, number]) => `vec2(${x.toFixed(3)}, ${z.toFixed(3)})`;
 const light = (v: [number, number, number]) => `vec3(${v.map((x) => x.toFixed(3)).join(", ")})`;
 export const shaders = (c: { soil: [number, number, number]; green: [number, number, number]; straw: [number, number, number] }) => ({
   tree: {
@@ -117,6 +120,205 @@ void main() {
     c *= 0.55 + 0.65 * t.r;
   }
   colour = vec4(hazed(c, v_far), 1.0);
+}`,
+  },
+  // An animal. Its shape is a grown cow's, standing, head up; the joints bend it here.
+  beast: {
+    vertex: `${HEAD}${COMMON}
+layout(location = 0) in vec3 a_at; // ahead, left, up
+layout(location = 1) in vec3 a_normal;
+layout(location = 2) in vec3 a_part; // which part, how far along it, what it is made of
+layout(location = 3) in vec4 a_where; // east, south, heading, size
+layout(location = 4) in vec4 a_pose; // stride, stepping, head down, a random number
+layout(location = 5) in vec2 a_feet; // the ground at its fore and hind feet
+layout(location = 6) in vec4 a_coat; // colour, and how the second one goes
+layout(location = 7) in vec3 a_other;
+layout(location = 8) in vec4 a_tone; // its collar's colour, ringed or not
+uniform float u_time;
+out vec3 v_at;
+out vec3 v_normal;
+out vec3 v_to;
+flat out vec3 v_part;
+out vec2 v_along; // how far along its part, and how much it faces the other legs
+flat out vec4 v_coat;
+flat out vec3 v_other;
+flat out vec3 v_tone;
+flat out float v_seed;
+
+vec3 p, n;
+// Round a joint, in the plane it walks in: more than nothing lifts what is ahead of the joint.
+void bend(vec2 joint, float by) {
+  float c = cos(by), s = sin(by);
+  vec2 q = p.xz - joint;
+  p.xz = joint + vec2(c * q.x - s * q.y, s * q.x + c * q.y);
+  n.xz = vec2(c * n.x - s * n.z, s * n.x + c * n.z);
+}
+void main() {
+  p = a_at;
+  n = a_normal;
+  int part = int(a_part.x + 0.5);
+  float stepping = a_pose.y, seed = a_pose.w, slow = u_time + seed * 60.0;
+  if (part == 1) {
+    float along = a_part.y, down = a_pose.z;
+    bend(${at(JOINTS.poll)}, (0.66 * down + 0.05 * sin(slow * 0.9)) * smoothstep(0.75, 1.0, along));
+    bend(${at(JOINTS.neck)}, (-1.4 * down + 0.05 * sin(a_pose.x * 2.0) * stepping) * along);
+    // A look about, and a tug at the grass.
+    p.y += (0.16 * sin(slow * 0.31) * (1.0 - 0.6 * down) + 0.05 * down * sin(slow * 2.3)) * along * along;
+  } else if (part >= 2 && part <= 5) {
+    bool hind = part > 3;
+    // Left hind, left fore, right hind, right fore.
+    float turn = a_pose.x + 6.2832 * (hind ? (part == 4 ? 0.0 : 0.5) : (part == 2 ? 0.25 : 0.75));
+    float lift = max(cos(turn), 0.0) * stepping, top = hind ? ${JOINTS.hind[1].toFixed(2)} : ${JOINTS.fore[1].toFixed(2)};
+    float joint = hind ? ${JOINTS.hock.toFixed(2)} : ${JOINTS.knee.toFixed(2)};
+    bend(vec2(hind ? -0.66 : 0.5, joint), -lift * (hind ? 0.7 : 1.0) * smoothstep(joint + 0.05, joint - 0.05, a_at.z));
+    bend(hind ? ${at(JOINTS.hind)} : ${at(JOINTS.fore)}, (0.4 * sin(turn) * stepping + 0.12 * lift) * smoothstep(top + 0.2, top - 0.1, a_at.z));
+  } else if (part == 6) {
+    float swish = sin(slow * 2.1) * (0.15 + 0.35 * smoothstep(0.2, 0.9, sin(slow * 0.37)));
+    p.y += swish * a_part.y * a_part.y * 0.6;
+    p.z += abs(swish) * a_part.y * 0.12;
+  }
+  float size = a_where.w, c = cos(a_where.z), s = sin(a_where.z);
+  vec3 at = vec3(c * p.x + s * p.y, s * p.x - c * p.y, p.z) * size;
+  at.xy += a_where.xy;
+  at.z += mix(a_feet.y, a_feet.x, p.x / 1.1 + 0.5);
+  v_normal = vec3(c * n.x + s * n.y, s * n.x - c * n.y, n.z);
+  v_at = a_at;
+  v_part = vec3(a_part.xz, size);
+  v_along = vec2(a_part.y, part >= 2 && part <= 5 ? max(-a_normal.y * sign(a_at.y), 0.0) * smoothstep(0.95, 0.6, a_at.z) : 0.0);
+  v_coat = a_coat;
+  v_other = a_other;
+  v_tone = a_tone.rgb;
+  v_seed = seed;
+  v_to = u_eye - at;
+  gl_Position = u_m * vec4(at, 1.0);
+}`,
+    fragment: `${HEAD}${COMMON}
+uniform float u_wool;
+in vec3 v_at;
+in vec3 v_normal;
+in vec3 v_to;
+flat in vec3 v_part;
+in vec2 v_along;
+flat in vec4 v_coat;
+flat in vec3 v_other;
+flat in vec3 v_tone;
+flat in float v_seed;
+out vec4 colour;
+float random3(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+float noise(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  vec2 o = vec2(0.0, 1.0);
+  return mix(mix(mix(random3(i), random3(i + o.yxx), f.x), mix(random3(i + o.xyx), random3(i + o.yyx), f.x), f.y),
+    mix(mix(random3(i + o.xxy), random3(i + o.yxy), f.x), mix(random3(i + o.xyy), random3(i + o.yyy), f.x), f.y), f.z);
+}
+void main() {
+  int part = int(v_part.x + 0.5), made = int(v_part.y + 0.5), how = int(v_coat.a + 0.5);
+  float far = length(v_to), close = 1.0 - smoothstep(12.0, 40.0, far);
+  bool head = part == 1, leg = part >= 2 && part <= 5;
+  vec3 c = v_coat.rgb, n = normalize(v_normal), own = vec3(v_seed * 31.0, v_seed * 17.0, v_seed * 53.0);
+  float blotch = noise(v_at * vec3(2.3, 2.9, 2.3) + own) * 0.75 + noise(v_at * 6.0 + own) * 0.25;
+  float face = head ? smoothstep(0.82, 0.9, v_along.x + (blotch - 0.5) * 0.12) : 0.0, second = 0.0;
+  if (how == 1) second = max(face, max(leg ? smoothstep(0.42, 0.34, v_at.z) : smoothstep(0.72, 0.64, v_at.z + (blotch - 0.5) * 0.2), head ? smoothstep(0.1, 0.0, v_at.z - 0.92) : 0.0));
+  else if (how == 2) second = smoothstep(0.5, 0.53, blotch);
+  else if (how == 3) second = max(head ? smoothstep(0.85, 1.0, v_along.x) * 0.85 : 0.0, leg ? smoothstep(0.6, 0.25, v_at.z) * 0.85 : 0.0);
+  else if (how == 4) second = part == 0 ? smoothstep(0.27, 0.25, abs(v_at.x + 0.05 + (blotch - 0.5) * 0.08)) : 0.0;
+  else if (how == 5) second = face;
+  c = mix(c, v_other, second);
+  // No two quite alike, and hair that catches the light.
+  c *= 0.86 + 0.28 * fract(v_seed * 7.7);
+  float hair = noise(v_at * vec3(38.0, 60.0, 90.0)) * 0.6 + noise(v_at * vec3(9.0, 14.0, 12.0) + own) * 0.4;
+  c *= 1.0 + (hair - 0.5) * mix(0.25, 0.55, close);
+  if (u_wool > 0.5 && !leg && v_along.x < 0.9) {
+    float tuft = noise(v_at * 13.0 + own) * 0.6 + noise(v_at * 29.0 + own) * 0.4;
+    c *= 0.8 + 0.32 * tuft;
+    n = normalize(n + 0.45 * (vec3(noise(v_at * 13.0 + 3.1), noise(v_at * 13.0 + 7.7), tuft) - 0.5));
+  }
+  float sheen = 0.1;
+  if (made == 1) c = mix(vec3(0.1, 0.085, 0.085), vec3(0.5, 0.34, 0.3), smoothstep(0.25, 0.6, c.r)), sheen = 0.22;
+  else if (made == 2) c = vec3(0.09, 0.08, 0.07);
+  else if (made == 3) c = vec3(0.015), sheen = 1.2;
+  else if (made == 4) c = v_tone * 0.9, sheen = 0.08;
+  else if (made == 5) c = vec3(0.07, 0.075, 0.07), sheen = 0.3;
+  else if (made == 6) c = how == 1 ? v_other : c * 0.7;
+  else if (made == 7) c = vec3(0.42, 0.38, 0.31);
+  vec3 to = normalize(v_to);
+  float sun = max(dot(n, SUN), 0.0), sky = n.z * 0.5 + 0.5;
+  // Darker under the belly and between the legs.
+  float under = mix(0.62, 1.0, smoothstep(-0.9, 0.1, n.z)) * (1.0 - 0.5 * v_along.y);
+  vec3 lit = c * (vec3(1.02, 0.97, 0.88) * sun * 1.05 + vec3(0.5, 0.56, 0.6) * sky * 0.85 + vec3(0.12, 0.13, 0.07)) * under;
+  lit += sheen * (pow(max(dot(n, normalize(SUN + to)), 0.0), 22.0) * vec3(1.0, 0.96, 0.88) + 0.35 * sky * pow(1.0 - max(dot(n, to), 0.0), 3.0) * vec3(0.7, 0.8, 0.9));
+  colour = vec4(hazed(lit, far), 1.0);
+}`,
+  },
+  // What it keeps from the sun, on the ground; or, over the grass, the ring round one that matters now.
+  under: {
+    vertex: `${HEAD}${COMMON}${SWARD}
+uniform float u_ring;
+layout(location = 0) in vec2 a_at;
+layout(location = 3) in vec4 a_where;
+layout(location = 8) in vec4 a_tone;
+out vec2 v_at;
+flat out vec2 v_way;
+flat out vec4 v_tone;
+out float v_far;
+void main() {
+  vec2 xy = a_where.xy + a_at * 2.6 * a_where.w;
+  v_at = a_at * 2.6;
+  v_way = vec2(cos(a_where.z), sin(a_where.z));
+  v_tone = a_tone;
+  vec3 p = vec3(xy, ground(xy) + 0.07 + u_ring * sward(xy).x);
+  v_far = distance(p, u_eye) / a_where.w;
+  gl_Position = u_m * vec4(p, 1.0);
+}`,
+    fragment: `${HEAD}${COMMON}
+uniform float u_pixel;
+uniform float u_ring;
+in vec2 v_at;
+flat in vec2 v_way;
+flat in vec4 v_tone;
+in float v_far;
+out vec4 colour;
+float round_(vec2 at, vec2 size) { return length(vec2(dot(at, v_way), dot(at, vec2(-v_way.y, v_way.x))) / size); }
+void main() {
+  if (u_ring > 0.5) {
+    float wide = max(0.05, v_far * u_pixel * 1.6);
+    vec3 c = v_tone.a > 1.5 ? vec3(0.95, 0.95, 0.92) : v_tone.rgb; // RING.picked
+    colour = vec4(c, 1.0) * min(v_tone.a, 1.0) * 0.95 * (1.0 - smoothstep(wide * 0.6, wide, abs(length(v_at) - 1.75)));
+    return;
+  }
+  // From its feet, lightly, to where its back's falls.
+  vec2 away = -SUN.xy / SUN.z * 0.95;
+  float along = clamp(dot(v_at, away) / dot(away, away), 0.0, 1.0);
+  float dark = mix(0.34, 0.55, along) * (1.0 - smoothstep(0.4, 1.0, round_(v_at - away * along, vec2(1.25, 0.55))));
+  colour = vec4(vec3(0.015, 0.02, 0.01) * dark, dark);
+}`,
+  },
+  // The boundary the collars hold: a curtain of light on the line, since there is no fence to see.
+  fence: {
+    vertex: `${HEAD}${COMMON}
+layout(location = 0) in vec3 a_at; // east, south, 0 on the ground or 1 up
+out float v_up;
+out float v_far;
+void main() {
+  vec3 p = vec3(a_at.xy, ground(a_at.xy));
+  v_far = distance(p, u_eye);
+  p.z += a_at.z * 1.25 + 0.05;
+  v_up = a_at.z;
+  gl_Position = u_m * vec4(p, 1.0);
+}`,
+    fragment: `${HEAD}${COMMON}
+uniform vec3 u_tone;
+uniform float u_pixel;
+in float v_up;
+in float v_far;
+out vec4 colour;
+void main() {
+  float edge = max(0.02, v_far * u_pixel * 1.4) / 1.25;
+  float a = 0.3 * (1.0 - v_up) * (1.0 - v_up) + 0.05 + 0.6 * smoothstep(1.0 - 2.0 * edge, 1.0 - edge, v_up);
+  // Right at the eye it would be a wall; from afar the map's own line on the ground says it.
+  a *= smoothstep(3.0, 8.0, v_far) * (1.0 - smoothstep(250.0, 600.0, v_far));
+  colour = vec4(u_tone, 1.0) * a;
 }`,
   },
   // What a tree keeps from the sun, on the ground north of it.

@@ -3,6 +3,7 @@ import type { GeoJSONSource, Map as MLMap } from "maplibre-gl";
 import type { CollarState, LonLat } from "../api";
 import { ANIMAL_SIZE, AnimalsModel, EASE_MIN_ZOOM, OUTLINE_MAX_ZOOM, frameDue, type AnimalIn } from "./animals-model";
 import { C, fc } from "./base";
+import { drawnOn, STANDING_ZOOM, type Standing } from "./standing";
 
 // Animals as small pixel squares. Each fix eases the square from where it is to the new
 // point, so the herd drifts instead of jumping; below z15, in a hidden tab or while
@@ -39,6 +40,12 @@ export class Animals {
   private hovered?: string;
   private label?: maplibregl.Marker;
   private onZoom = () => this.outline();
+  private standing?: Standing;
+  // The name stays by an animal that walks.
+  private follow = () => {
+    const at = this.label && this.hovered && this.drawnAt(this.hovered);
+    if (at) this.label!.setLngLat(at);
+  };
 
   constructor(private map: MLMap, private labelOf: (id: string) => string | undefined = () => undefined) {
     map.addImage("sq-inside", square(C.grass, 10), { pixelRatio: PR });
@@ -86,6 +93,42 @@ export class Animals {
       },
     });
     map.on("zoomend", this.onZoom);
+    drawnOn(map, this);
+  }
+
+  // Every animal as last heard of.
+  all() {
+    return this.m.all();
+  }
+
+  // Hands the close-up drawing to the 3D view, or takes it back.
+  stand(s?: Standing) {
+    this.standing = s;
+    for (const l of this.map.getStyle().layers) if ("source" in l && l.source === "animals") this.map.setLayerZoomRange(l.id, 0, s ? STANDING_ZOOM : 24);
+    this.map.off("render", this.follow);
+    if (s) this.map.on("render", this.follow);
+  }
+
+  private standsNow() {
+    return this.map.getZoom() >= STANDING_ZOOM ? this.standing : undefined;
+  }
+
+  private drawnAt(id: string) {
+    return this.standsNow()?.where(id) ?? this.m.drawnAt(id, performance.now());
+  }
+
+  // The animal at a point of the map, or the nearest within `pad` pixels of it.
+  at({ x, y }: { x: number; y: number }, pad = 0): string | undefined {
+    const s = this.standsNow();
+    if (s) return s.at({ x, y }, pad);
+    if (!this.map.getLayer("animals")) return undefined;
+    const d = (f: maplibregl.MapGeoJSONFeature) => {
+      const p = this.map.project((f.geometry as GeoJSON.Point).coordinates as LonLat);
+      return (p.x - x) ** 2 + (p.y - y) ** 2;
+    };
+    const found = this.map.queryRenderedFeatures(pad ? [[x - pad, y - pad], [x + pad, y + pad]] : [x, y], { layers: ["animals"] });
+    if (pad) found.sort((a, b) => d(a) - d(b));
+    return found[0]?.properties?.id as string | undefined;
   }
 
   // Easing is only worth drawing close in and when someone is looking.
@@ -131,7 +174,7 @@ export class Animals {
   highlight(id?: string) {
     this.hovered = id;
     if (this.map.getLayer("animals-hi")) this.map.setFilter("animals-hi", ["==", ["get", "id"], id ?? ""]);
-    const at = id ? this.m.drawnAt(id, performance.now()) : undefined;
+    const at = id ? this.drawnAt(id) : undefined;
     const text = id ? this.labelOf(id) : undefined;
     if (!at || !text) {
       this.label?.remove();
@@ -178,7 +221,7 @@ export class Animals {
       );
     }
     if (this.hovered && diff) {
-      const at = this.m.drawnAt(this.hovered, now);
+      const at = this.drawnAt(this.hovered);
       if (at) this.label?.setLngLat(at);
     }
     this.outline();
@@ -198,6 +241,7 @@ export class Animals {
   destroy() {
     cancelAnimationFrame(this.raf);
     this.map.off("zoomend", this.onZoom);
+    this.map.off("render", this.follow);
     this.label?.remove();
   }
 }
