@@ -439,7 +439,7 @@ async fn a_service_that_is_down_holds_up_nothing_else_and_is_tried_again() {
     let t = setup(World { passes: vec![GREEN], soil_down: true, ..Default::default() }).await;
     t.draw_boundary().await;
     t.run(t.soon()).await;
-    assert_eq!(t.status().await, [Status::Ready, Status::Failed, Status::Ready, Status::Ready, Status::Ready]);
+    assert_eq!(t.status().await, [Status::Ready, Status::Failed, Status::Ready, Status::Ready, Status::Ready, Status::Ready]);
     assert_eq!(t.asked().iter().filter(|a| **a == "soil").count(), 3, "three tries");
 
     t.world.lock().unwrap().soil_down = false;
