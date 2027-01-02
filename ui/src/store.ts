@@ -6,6 +6,7 @@ import { api, ApiError, live, onUnauthorized, type Animal, type AppState, type B
 import "./api/p";
 import { onSlow, scoped } from "./api/http";
 import { loadMe } from "./store/me";
+import { lookForUpdate } from "./store/updated";
 import { applyAcks, applyCollar, applyPositions, indexById, labels } from "./store/live";
 import { onTick, perKey } from "./util";
 
@@ -344,6 +345,8 @@ function connectLive() {
   stopLive = live(onEvent, (up) => {
     set({ up });
     if (up && s.ready) void refresh();
+    // The connection drops when the server is replaced, and a page kept for offline use may be old.
+    if (up) lookForUpdate();
   });
 }
 
@@ -352,7 +355,10 @@ export function start() {
   const offSlow = onSlow((slow) => set({ slow }));
   void refresh();
   connectLive();
+  // A part of the app that won't load: most likely the server no longer has this version's files.
+  window.addEventListener("vite:preloadError", lookForUpdate);
   return () => {
+    window.removeEventListener("vite:preloadError", lookForUpdate);
     offSlow();
     stopLive?.();
     stopLive = undefined;

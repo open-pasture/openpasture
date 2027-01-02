@@ -10,6 +10,8 @@ cut a release (see `docs/RELEASING.md`).
 
 ## Unreleased
 
+- After the server is updated, a page that was already open says "Openpasture was updated." with a
+  Reload button. Before, parts of it failed to load with a technical error. It never reloads by itself.
 - Land data: draw the farm boundary and the server imports elevation, soil (United States) and three
   years of satellite greenness (anywhere) for that ground, then keeps the satellite up to date. The
   daily decision reads each paddock's slope, soils, low ground and greenness, and now the water,
