@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { LandLayer, LandTree } from "../../api/land";
 import { crown, inLeaf, leafing, openNear, PLOT_M, plots, sward, TREE, TREE_VERTEX } from "./plants";
-import { burden, eyeOf, inMetres, keepUp, lattice, seer, webX, webY } from "./scene";
+import { burden, eyeOf, inMetres, keepUp, lattice, levelest, seer, webX, webY } from "./scene";
 
 const layer = (x: Partial<LandLayer>): LandLayer => ({ name: "leaves", meta: {}, bbox: [-96.5, 38.5, -96.4, 38.6], cell_m: 10, nx: 2, ny: 2, values: [1, 1, 1, 1], ...x });
 const near = (a: number, b: number, by = 0.01) => expect(Math.abs(a - b)).toBeLessThan(by);
@@ -83,6 +83,11 @@ describe("the view", () => {
     const up = keepUp(13, 85, 0, (_, south) => south * 0.3);
     near(up.far * Math.cos((up.pitch * Math.PI) / 180), 13 * Math.sin((85 * Math.PI) / 180) * 0.3 + 1.6);
     near(up.far * Math.sin((up.pitch * Math.PI) / 180), 13 * Math.sin((85 * Math.PI) / 180));
+  });
+  test("keeps the horizon above a phone's sheet", () => {
+    expect(levelest(739, 36.87, 0)).toBe(90);
+    near(levelest(739, 36.87, 252), 80.5, 0.5);
+    expect(levelest(739, 36.87, 370)).toBeLessThan(levelest(739, 36.87, 252));
   });
   test("draws less on a slow machine, and nothing on a hopeless one", () => {
     expect(burden(16, 16, false)).toBe("fine");

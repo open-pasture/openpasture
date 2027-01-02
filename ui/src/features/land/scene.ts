@@ -20,7 +20,7 @@ const SIDE = 8, TUFTS = 6500, BLADES = 5, REACH = 170, LITTER = 120, FULL_TO = 7
 // Farther than this a blade is bent once, not twice.
 const BENT_TO = 22;
 // Slower than this between two frames of wind, and less grass is drawn.
-const SLOW_MS = 55, WIND_MS = 33, LEAST = 0.2;
+const SLOW_MS = 55, WIND_MS = 33, LEAST = 0.2, CRAWLS = 20;
 // A machine with no graphics card takes seconds over a picture with every tree: these say so by name.
 const NO_CARD = /swiftshader|llvmpipe|softpipe|basic render/i;
 // A weak card, or one that doesn't say: past the first of these for a picture the trees are all drawn
@@ -66,7 +66,7 @@ export function seer(m: Mat): (x: number, y: number, z: number, r: number) => bo
   return (x, y, z, r) => sides.every((p) => p[0] * x + p[1] * y + p[2] * z + p[3] > -r);
 }
 
-const RAD = Math.PI / 180;
+export const RAD = Math.PI / 180;
 // How far the camera is from the middle of the picture, metres, at a zoom.
 export const farAt = (map: MLMap, zoom: number, lat: number) =>
   ((map.getContainer().clientHeight / 2 / Math.tan((map.getVerticalFieldOfView() * RAD) / 2)) * EARTH_M * Math.cos(lat * RAD)) / (512 * 2 ** zoom);
@@ -79,6 +79,12 @@ export function keepUp(far: number, pitch: number, bearing: number, over: (east:
   const least = over(-Math.sin(bearing * RAD) * away, Math.cos(bearing * RAD) * away) + EYE_M;
   return high >= least ? { far, pitch } : { far: Math.hypot(away, least), pitch: Math.atan2(away, least) / RAD };
 }
+
+// The nearest to level a map `high` pixels tall may look with `covered` more of them under something at
+// its bottom (a phone's sheet) than at its top. The horizon has to stay in what is left: with it beyond,
+// the map reckons the ground ends before its fog begins, and fogs all of it white.
+export const levelest = (high: number, fov: number, covered: number) =>
+  90 - Math.atan((1.25 * Math.max(covered, 0)) / 2 / (0.85 * (high / 2 / Math.tan((fov * RAD) / 2)))) / RAD;
 
 // The ground's heights where the map's own height tiles have them, as far as the grid goes.
 export function lattice(h: Heights, grid: NonNullable<LandData["grid"]>) {
@@ -184,6 +190,7 @@ export class Scene implements CustomLayerInterface {
   private leaves: Float32Array;
   private share = 1;
   private drew = 0;
+  private crawled = 0;
   private rough = false;
   private looked?: number;
   private took = 0;
@@ -401,8 +408,11 @@ export class Scene implements CustomLayerInterface {
     const now = performance.now(), took = now - this.drew;
     if (this.drew && took < 1000) {
       if (took > WIND_MS + SLOW_MS) this.share = Math.max(this.share * 0.85, LEAST);
-      // Slow even so: stand still.
-      if (this.share === LEAST && took > WIND_MS + 3 * SLOW_MS) this.still = true;
+      // It may only have been busy.
+      else if (took < WIND_MS + SLOW_MS / 2) this.share = Math.min(this.share * 1.01, 1);
+      // Slow even so, and for a while: stand still.
+      this.crawled = this.share === LEAST && took > WIND_MS + 3 * SLOW_MS ? this.crawled + 1 : 0;
+      if (this.crawled >= CRAWLS) this.still = true;
     }
     this.drew = now;
     clearTimeout(this.timer);

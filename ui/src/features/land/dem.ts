@@ -7,7 +7,7 @@ export const TILE = 256;
 // Past the grid the ground runs on from its edge and levels out over this far, so the farm doesn't
 // stand on a cliff.
 const LEVEL_OUT_M = 2000;
-const M_PER_DEG = 111_320;
+export const M_PER_DEG = 111_320;
 
 export type Heights = (lon: number, lat: number) => number;
 

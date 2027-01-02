@@ -3,9 +3,9 @@
 
 import { addProtocol, type ImageSource, type Map as MLMap } from "maplibre-gl";
 import { land, type LandData, type LandLayer } from "../../api/land";
-import { demTile, heights, TILE, type Heights } from "./dem";
+import { demTile, heights, M_PER_DEG, TILE, type Heights } from "./dem";
 import { openNear, sward, type Sward } from "./plants";
-import { DEM_ZOOM, farAt, keepUp, Scene, webX, webY } from "./scene";
+import { DEM_ZOOM, farAt, keepUp, levelest, RAD, Scene } from "./scene";
 import { landKey } from "./state";
 
 const SCHEME = "opland";
@@ -54,11 +54,22 @@ export function raise(map: MLMap, version: string) {
   map.addSource(SHADE, dem());
   map.addLayer({ id: SHADE, type: "hillshade", source: SHADE, paint: { "hillshade-exaggeration": 0.5, "hillshade-shadow-color": "#0B0C09", "hillshade-highlight-color": "#FFF6DC", "hillshade-accent-color": "#0B0C09" } }, "slot-fill");
   map.setTerrain({ source: GROUND, exaggeration: 1 });
+  // The map reads the ground's height from its tiles, and where one is still loading it takes the ground
+  // for sea level: the camera lands under the farm, sees no tile to load, and the map stays black. So it
+  // gets the heights themselves.
+  const h = fields.get(version)!, height = ({ lng, lat }: { lng: number; lat: number }) => h(lng, lat);
+  Object.assign(map.terrain, { getElevationForLngLat: height, getElevationForLngLatZoom: height } satisfies Partial<typeof map.terrain>);
   map.setSky({ "sky-color": "#6F9CC4", "horizon-color": "#D5DEDF", "fog-color": "#C9D1CC", "sky-horizon-blend": 0.7, "horizon-fog-blend": 0.6, "fog-ground-blend": 0.85 });
   map.setMaxPitch(85);
   map.setMaxZoom(MAX_ZOOM_3D);
   map.dragRotate.enable();
   map.touchZoomRotate.enableRotation();
+  map.setTransformCameraUpdate(({ center: { lng, lat }, zoom, pitch, bearing, elevation }) => {
+    const far = farAt(map, zoom, lat), { top, bottom } = map.getPadding();
+    const tilt = Math.min(pitch, levelest(map.getContainer().clientHeight, map.getVerticalFieldOfView(), (bottom ?? 0) - (top ?? 0)));
+    const up = keepUp(far, tilt, bearing, (east, south) => h(lng + east / (M_PER_DEG * Math.cos(lat * RAD)), lat - south / M_PER_DEG) - elevation);
+    return up.pitch === pitch ? {} : { zoom: zoom + Math.log2(far / up.far), pitch: up.pitch };
+  });
   map.easeTo({ pitch: PITCH, duration: 1200 });
 }
 
@@ -67,6 +78,7 @@ export function flatten(map: MLMap) {
   map.dragRotate.disable();
   map.touchZoomRotate.disableRotation();
   map.stop();
+  map.setTransformCameraUpdate(null);
   map.setTerrain(null);
   map.setSky({ "atmosphere-blend": 0 });
   if (map.getLayer(SHADE)) map.removeLayer(SHADE);
@@ -119,7 +131,6 @@ export async function plant(map: MLMap, version: string, d: LandData, slow: () =
   const stop = landKey.subscribe(() => void show());
   over.addEventListener("abort", () => {
     stop();
-    map.setTransformCameraUpdate(null);
     try {
       for (const id of [scene.id, TINT]) if (map.getLayer(id)) map.removeLayer(id);
       if (map.getSource(TINT)) map.removeSource(TINT);
@@ -129,13 +140,6 @@ export async function plant(map: MLMap, version: string, d: LandData, slow: () =
   });
   await show();
   if (over.aborted) return undefined;
-  // Metres east and south of the grid's corner.
-  const spot = (lng: number, lat: number): [number, number] => [(webX(lng) - webX(grid.bbox[0])) / scene.ground.per[0], (webY(lat) - webY(grid.bbox[3])) / scene.ground.per[1]];
-  map.setTransformCameraUpdate(({ center, zoom, pitch, bearing, elevation }) => {
-    const [x, y] = spot(center.lng, center.lat), far = farAt(map, zoom, center.lat);
-    const up = keepUp(far, pitch, bearing, (east, south) => scene.ground.at(x + east, y + south) - elevation);
-    return up.far === far ? {} : { zoom: zoom + Math.log2(far / up.far), pitch: up.pitch };
-  });
   map.addLayer(scene, "slot-points");
 
   return {
