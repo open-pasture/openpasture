@@ -57,7 +57,7 @@ BrainId  = "codex"|"claude"|"anthropic"|"openai"|"compatible"|"hosted"|"heuristi
 
 Secret names: `anthropic_api_key`, `openai_api_key`, `compatible_api_key`,
 `compatible_base_url`, `hosted_api_key`, `hosted_url` (optional, default
-`https://api.openpasture.dev`), `firecrawl_api_key` (the land provider key), `twilio_account_sid`,
+`https://api.openpasture.dev`), `firecrawl_api_key` (the farm's key to Firecrawl Alexandria, see "Alexandria"), `twilio_account_sid`,
 `twilio_auth_token`, `smtp_password`, `webhook_secret` (see Texting) and `vapid_private_key` (Web
 Push). Any lowercase name may be stored; these are the ones the server reads.
 
@@ -1149,7 +1149,7 @@ reads the same way.
 | DELETE | `/api/brains/hosted/keys/:id` | | 204 / 404 |
 | POST | `/v1/decide` | `{ context, instructions?, schema? }`, `Authorization: Bearer oph_…` | `DecisionOutput` |
 | GET | `/api/knowledge` | `?q&limit` | `{ id, title, kind, body, source }[]`; empty `q` lists lessons then seed |
-| GET | `/api/land/:paddock_id` | `?refresh=true` skips the 6 h cache. Land reports: the configured land provider when a key is set, otherwise open data | `{ paddock_id, report_id, source, as_of, cached, summary: string[], sections }` |
+| GET | `/api/land/:paddock_id` | `?refresh=true` skips the 6 h cache. Land reports: weather from Open-Meteo, flood zones and drought as the farm has them on record | `{ paddock_id, report_id, source, as_of, cached, summary: string[], sections }` |
 | GET | `/api/signals` | `?herd_id` | `Signals` |
 
 ```ts
@@ -1215,6 +1215,9 @@ What the engine hands a brain (`DecisionRequest.context`, also the `context` of
   land_reports: Record<paddock_id, { report_id, source, as_of, sections }>,
   land_report_notes: Record<paddock_id, string>,
   land: { paddocks: Record<paddock_id, AreaLand /* without recent */>, notes: string[] } | null /* see "Land data" */,
+  land_library: { alerts?, drought?, place?, climate? /* each a layer's data & { asked_at } */,
+                  records?: { looked_up: Record<Kind, { status, about, total, asked_at, new_since?, newest?: { summary, describes, match }[] }>,
+                              more: { name, credits, about?, new_since? }[], note } } | null /* see "Land library" */,
   map_features: { id, kind, geometry, name?, paddock_id?, notes?, props? }[] /* in effect now: water, shade,
                   gates, hazards, roads, neighbour lines, exclusions */,
   knowledge: { id, title, kind, body, source }[],
@@ -1702,7 +1705,7 @@ holds more. No response shape changes.
 
 ## Land data (op-engine)
 
-Elevation, soil, weather, trees and satellite greenness for this farm's ground, imported onto one grid and
+Elevation, soil, flood zones, weather, trees and satellite greenness for this farm's ground, imported onto one grid and
 kept in the farm's database, and the standing grass modelled from them. Drawing the farm boundary starts it; nothing is asked of anyone before that.
 
 | Method | Path | Body / query | Returns |
@@ -1710,13 +1713,13 @@ kept in the farm's database, and the standing grass modelled from them. Drawing 
 | GET | `/api/land-data` | | `{ boundary: bool, grid: { bbox, cell_m, nx, ny } \| null, sources: LandSource[], grass: date \| null /* modelled to */, satellite: { passes, first, last } }` |
 | POST | `/api/land-data/refresh` | (manager) | 202; every source is asked again. 409 without a farm boundary |
 | GET | `/api/land-data/area` | `?paddock_id` or `?geometry=<GeoJSON Polygon>` | `AreaLand & { area_ha, notes, sources, grass_model? }`; 404 off the grid |
-| GET | `/api/land-data/layers/:name` | `elevation`, `slope`, `aspect`, `wetness`, `soil`, `ndvi` (`?date=YYYY-MM-DD`, default the latest), `grass` (kg/ha), `grass_green` (the share of it that is green) or `leaves` (how green beside the greenest of the year before, 1 in full leaf); the last three `?date=`, default today | `{ name, meta, bbox, cell_m, nx, ny, values: (number \| null)[] }`, row by row from the north-west corner |
+| GET | `/api/land-data/layers/:name` | `elevation`, `slope`, `aspect`, `wetness`, `soil`, `flood`, `ndvi` (`?date=YYYY-MM-DD`, default the latest), `grass` (kg/ha), `grass_green` (the share of it that is green) or `leaves` (how green beside the greenest of the year before, 1 in full leaf); the last three `?date=`, default today | `{ name, meta, bbox, cell_m, nx, ny, values: (number \| null)[] }`, row by row from the north-west corner |
 | GET | `/api/land-data/passes` | | `{ date, clear /* share of the grid seen */ }[]`, the satellite days `ndvi` can show, oldest first |
 | GET | `/api/land-data/grass` | | `GrassModel & { days: date[] }`, the days `grass` can show, oldest first: 90 back to 7 ahead (every second or third on a very big farm). 404 before there is an estimate |
 | GET | `/api/land-data/trees` | | `{ bbox, width_m, height_m, trees: [east, south, height, crown, evergreen][] }`: each tree standing on the grid, in metres from its north-west corner, `crown` a radius, `evergreen` 0 or 1. 404 before they are imported |
 
 ```ts
-LandSource = { source: "elevation"|"soil"|"weather"|"trees"|"satellite", provider,
+LandSource = { source: "elevation"|"soil"|"flood"|"weather"|"trees"|"satellite", provider,
                status: "pending"|"importing"|"ready"|"unavailable"|"failed", reason?,
                done?, total? /* satellite days, while importing */, checked_at?, updated_at? }
 AreaLand = { covered /* share on the grid */,
@@ -1724,6 +1727,7 @@ AreaLand = { covered /* share on the grid */,
               faces: { north?, east?, south?, west?, flat? } /* shares */, wet_share },
   soils?: { share, key, name, drainage?, flooding?, available_water_cm?, production_kg_ha_yr?,
             pasture_kg_ha_yr?, ecological_site? }[],
+  flood?: { share, kind: "floodway"|"high"|"moderate"|"undetermined", zone /* FEMA's letters */ }[],
   greenness?: { latest?: Seen, usual_ndvi?, usual_passes, recent?: Seen[] /* last 90 days */ },
   grass?: { date, open_share, standing_kg_ha, likely_low_kg_ha, likely_high_kg_ha, p10, p90, above_residual_kg_ha /* over 3 in */, green_share,
             growth_kg_ha_day /* mean of the last week */, eaten_kg_ha_week, soil_water_share,
@@ -1743,6 +1747,10 @@ Seen = { date, ndvi, p10, p90, clear }
 - **Soil** is USDA's SSURGO survey (United States). `production_kg_ha_yr` is its estimate of a
   normal year's whole growth on rangeland, and `pasture_kg_ha_yr` of a normal year's yield as pasture
   or grass hay (the better of the two). Neither is standing grass.
+- **Flood zones** are FEMA's National Flood Hazard Layer (United States, where it is digital). `high` is
+  under water in the flood with a 1 % chance each year, and `floodway` is that flood's current; `moderate`
+  is up to a 0.2 % chance, or behind a levee. An empty list means minimal hazard; no `flood` at all means
+  there is no map. Small creeks are often not mapped: `soils[].flooding` says more there.
 - **Satellite** is Sentinel-2 at 10 m, anywhere: three years of days whose images are under 60 %
   cloud, then a look for new ones every 12 hours. Cells under cloud, shadow, snow or water are
   unknown. `latest` is the newest day that saw at least half the area; `usual_ndvi` is the mean
@@ -1784,6 +1792,100 @@ Seen = { date, ndvi, p10, p90, clear }
   grazing signals' `forage`, feed budgets and strip sizes don't use it.
 - A source that fails is tried again after an hour and holds up no other. `unavailable` means it
   has nothing for this ground.
+
+## Land library (op-engine)
+
+What is on record about the farm's ground beyond its own land data, now or on any past day: weather
+alerts, drought, rain and temperature, satellite photos, and the records of the place: grass grown by
+year, deeds, crops, fires, old maps and more. It comes from Firecrawl Alexandria with the farm's own key
+(next section). Once there is a key and a farm boundary the server asks by itself and keeps it current,
+unless `automatic` is off.
+
+| Method | Path | Body / query | Returns |
+| --- | --- | --- | --- |
+| GET | `/api/library/land` | `?paddock_id` (id or name) or `?geometry=<GeoJSON Polygon>`, else the farm; `?date=YYYY-MM-DD`, else now; `?layers=drought,climate`; `?kinds=crops,old_maps`; `?brief=true` as an agent reads it: no long series, with `notes` | `Look`. Never spends |
+| POST | `/api/library/land` | `{ paddock_id? \| geometry?, date?, layers?, kinds?, again? }` (manager) | `Look`, after asking for what is missing. Answers within about 3 s; while `asking`, read it again. `again` also asks for what is still fresh |
+| GET | `/api/library/photos/:id` | | the PNG |
+| POST | `/api/library/research` | `{ q }` (manager) | `{ guides, papers, credits, failed }`: university extension guides and research papers, each `{ title, summary, url, from, year }` |
+| POST | `/api/library/ask` | `{ question, paddock_id?, date? }` (manager) | 202 `{ id }`. The farm's brain answers, looking further with the tools below. 409 when the brain can't |
+| GET | `/api/library/ask/:id` | (manager) | `{ id, done, steps: string[], answer, error }`; kept in memory, the last 50 |
+
+```ts
+Look = { scope: { kind: "farm"|"paddock"|"shape", id, name, area_ha }, date, today,
+  land?: AreaLand, land_on_day?: { seen?: Seen, seen_days_away?, standing_kg_ha?, weather? },
+  needs?: "boundary"|"key",
+  layers: Record<"alerts"|"weather"|"drought"|"place"|"climate"|"photos"|"records", Layer>,
+  missing?: { layers, credits /* about */ }, credits: { daily, left }, asking: bool,
+  refused?: { code, message, url? } /* POST: why nothing was asked (no key, the daily limit) */ }
+Layer = { status: "hit"|"empty"|"asking"|"not_asked"|"error"|"no_coverage"|"not_yet",
+          reason?, action_url?, asked_at?, sources?: { name, url }[], of?: "farm", data? }
+```
+
+- Only `hit` and `empty` (looked, and there is nothing) are facts about the land. `not_yet`: Alexandria
+  doesn't have it yet. `action_url` is where a person on the Firecrawl account settles something, such as
+  a source's terms: openpasture never accepts terms for them.
+- `alerts` is for now only; `weather` only for a past day the farm's own weather doesn't reach (from
+  1940). `drought` is weekly by county since 2000, `climate` monthly since 1895 against 1991 to 2020,
+  `photos` since November 2016.
+- Layers are for the farm and its county. `records` is for a point inside the ground asked about and the
+  land round it; a paddock nobody asked about by itself shows the farm's, with `of: "farm"`.
+- `records` is `firecrawl/place/history`. Until Alexandria's catalogue lists it, its status is `not_yet`.
+  Its `data`:
+
+```ts
+Records = { location: { radius_m, parcel?: { id, assessor_address? }, jurisdiction? },
+  layers: Record<Kind, { status, reason?, about, group, note?, known_dates?: { from, to }, missing_years?: string[],
+                         asked_at, new_since?, total, records: Record[], nearby: Record[] }>,   // looked up
+  more: { name: Kind, group, about, from, to, credits /* about */, new_since? }[],    // can be, for a price
+  elsewhere: { name: Kind, group, about, covers }[] }                     // no source here
+Record = { summary, data?, describes: { from, to, basis }, match, days_away?, evidence?,
+           source: { name, url, license?, retrieved_at } }
+```
+
+- The kinds are Alexandria's own, from its free list for that spot, read again each day. A kind or a source
+  it adds shows up by itself, with `new_since` for 60 days, and a kind already looked up is looked up again
+  when a source is added to it.
+- Without `kinds` a lookup gets those that matter most to a grazier, up to 75 credits together; now (not
+  on a day) also kinds this version has never heard of, up to 25; and what somebody looked up by name
+  before. `kinds` looks up exactly those. Each kind is a call of its own, so one slow or failed source holds up no other.
+  `weather` and `soils` are left out: the farm has its own.
+- On a day, only what is under `records` is about that day: `nearby` is from other dates. Without a day
+  they are all there are, newest first. `brief` keeps 8 of each kind unless `kinds` names it; `total` says
+  how many there are. Show `source.name` and `source.license` with a record.
+- What never changes is asked for once. Alerts are asked again after 12 hours, the drought map after 4
+  days, photos after 6, this year's drought after 7, recent months after 20, and the records of the place twice a year, or after 30
+  days when a kind had nothing or one of its sources couldn't be read.
+- What fails is tried again by itself, and the last good answer stays until a better one comes: after an
+  hour, or a day when the try may have cost something or Alexandria has changed the tool.
+
+## Alexandria (op-engine)
+
+[Firecrawl Alexandria](https://docs.firecrawl.dev) is a library of outside data tools. Every request goes
+through this server with the `firecrawl_api_key` secret, is on record with who made it and what it
+cost, and counts toward the farm's daily limit. `FIRECRAWL_API_URL` points it elsewhere.
+
+| Method | Path | Body / query | Returns |
+| --- | --- | --- | --- |
+| GET | `/api/alexandria` | | `{ key: bool, daily_credits, automatic, spent_today /* last 24 h */, spent_30_days }` |
+| PUT | `/api/alexandria/limits` | `{ daily_credits?, automatic? }` (owner; default 200 and `true`) | as above. 0 stops all spending |
+| GET | `/api/alexandria/calls` | `?limit` (manager) | `{ id, at, by, provider, capability, options, status, credits, error }[]`, newest first |
+| GET | `/api/alexandria/find` | `?q`, `provider`, `category`, `limit`, `offset` (manager) | `{ tools, total }`; with `provider` and `capability` together, `{ tool }` with its options, answer and an example. Free |
+| POST | `/api/alexandria/call` | `{ provider, capability, options?, again? }` (manager) | `{ at, credits, stored, credits_left_today, data }`; the same question within 12 hours is free unless `again` |
+
+A refusal has `code` and, when a person has to settle it, `action_url`: 402 `daily_limit` or `no_credits`,
+409 `no_key`, 404 for a tool that isn't there, 502 when the source failed.
+
+The same at a prompt, on the machine the server runs on. All of it prints JSON:
+
+```
+openpasture land [--paddock NAME] [--date YYYY-MM-DD] [--layer drought] [--series] [--fetch [--again]]
+openpasture research tall fescue toxicity in cattle
+openpasture alexandria find hay prices kansas
+openpasture alexandria show droughtmonitor-unl-edu/drought/drought_current
+openpasture alexandria call PROVIDER/CAPABILITY --options '{"…": "…"}'
+openpasture alexandria status
+openpasture alexandria log
+```
 
 ## Coverage and fleet care (op-analytics)
 
@@ -2158,6 +2260,10 @@ calling one answers "Unknown tool". The brain (`?scope=brain`) gets only the too
 | `run_sql` | manager | yes | `query, max_rows?` |
 | `get_morning_brief` | viewer | | `herd_id?` → `Brief` |
 | `describe_land` | viewer | | `paddock_id` or `geometry` → as `GET /api/land-data/area` |
+| `look_up_land` | viewer | yes | `paddock_id? \| geometry?, date?, layers?` → `Look` with `notes`; free (see "Land library") |
+| `fetch_land` | manager | yes | the same, after asking for what is missing; spends credits |
+| `find_data_sources` | viewer | yes | `query? \| provider?, capability?, limit?` → as `GET /api/alexandria/find`; free |
+| `query_data_source` | manager | yes | `provider, capability, options?, again?` → as `POST /api/alexandria/call`; spends credits |
 | `check_boundary` | viewer | | `geometry, herd_id?, warn_m?, effective_at?, sweep?` → `CheckResult` |
 | `get_schedule` | viewer | | `herd_id?` → `{ herd_id, schedule \| null, moves, next? }` |
 | `list_features` | viewer | | `kind?, paddock_id?, active?: bool` → `MapFeature[]` |

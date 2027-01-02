@@ -7,8 +7,8 @@ use op_core::{Ctx, Polygon};
 use serde::Serialize;
 
 use super::grid::Grid;
-use super::sources::{SoilUnit, no_grass};
-use super::{HISTORY_YEARS, SoilMeta, grass, layer, load_grid, scene};
+use super::sources::{FloodZone, SoilUnit, no_grass};
+use super::{FloodMeta, HISTORY_YEARS, SoilMeta, grass, layer, load_grid, scene};
 use crate::calc;
 
 /// Steeper than this (percent): cattle graze it less and water runs off it.
@@ -21,10 +21,11 @@ const RECENT_DAYS: i64 = 90;
 const SEASON_DAYS: i64 = 15;
 
 /// How to read the numbers, for an agent.
-pub const NOTES: [&str; 9] = [
+pub const NOTES: [&str; 10] = [
     "ndvi is how green the ground looked from space (about 0.15 bare or dormant, 0.8 dense growth). It is not grass height or mass. A fresh field note or measured height beats it.",
     "usual_ndvi is the same ground within 15 days of today's date in the last three years. Well under it means behind a normal year.",
     "wet_share is the part in the lowest-lying, most water-gathering tenth of the farm, from the terrain alone. It says where to look after rain, not that it is wet now.",
+    "flood lists FEMA's zones by share: high is under water in the flood with a 1 % chance each year (floodway is its current), moderate up to a 0.2 % chance or behind a levee. Empty with flood imported means minimal hazard. Small creeks are often not mapped; soils' flooding says more there.",
     "soils' production_kg_ha_yr is USDA's estimate of rangeland's whole growth in a normal year, and pasture_kg_ha_yr of what a pasture or hay field here yields in one. Neither is standing grass.",
     "grass is a model's estimate of standing dry matter (kg/ha, green and dead together), made from weather, soil, where the collars were, logged hay, and what each satellite pass saw: greenness, and in infrared all that stands, so grazing nobody recorded still shows. What really stands is between likely_low_kg_ha and likely_high_kg_ha four times in five, by plots measured in Colorado; no humid pasture was there to check. Plan on the low end when running short would hurt. A measured height beats it and narrows the range.",
     "grass is per hectare of open ground only. Multiply by grass.open_share of the paddock's area for what there is in all: the rest is trees, buildings or water on a 2021 map, and grass under open woods isn't counted.",
@@ -41,6 +42,9 @@ pub struct AreaLand {
     pub terrain: Option<AreaTerrain>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub soils: Vec<AreaSoil>,
+    /// FEMA's zones, worst first; empty where the hazard is minimal, `None` before the map is imported.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flood: Option<Vec<AreaFlood>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub greenness: Option<Greenness>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -96,6 +100,13 @@ pub struct AreaSoil {
     pub share: f64,
     #[serde(flatten)]
     pub unit: SoilUnit,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AreaFlood {
+    pub share: f64,
+    #[serde(flatten)]
+    pub zone: FloodZone,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -167,7 +178,7 @@ pub async fn describe(ctx: &Ctx, areas: &[(String, Polygon)], now: DateTime<Utc>
         .collect();
     let mut out: BTreeMap<String, AreaLand> = cells
         .iter()
-        .map(|(id, _, covered)| ((*id).to_owned(), AreaLand { covered: *covered, terrain: None, soils: vec![], greenness: None, grass: None }))
+        .map(|(id, _, covered)| ((*id).to_owned(), AreaLand { covered: *covered, terrain: None, soils: vec![], flood: None, greenness: None, grass: None }))
         .collect();
 
     let terrain = (layer(ctx, &g, "elevation").await?, layer(ctx, &g, "slope").await?, layer(ctx, &g, "aspect").await?, layer(ctx, &g, "wetness").await?);
@@ -181,6 +192,12 @@ pub async fn describe(ctx: &Ctx, areas: &[(String, Polygon)], now: DateTime<Utc>
         let units = serde_json::from_value::<SoilMeta>(meta)?.units;
         for (id, c, _) in &cells {
             out.entry((*id).to_owned()).and_modify(|a| a.soils = area_soils(&soil, &units, c));
+        }
+    }
+    if let Some((flood, meta)) = layer(ctx, &g, "flood").await? {
+        let zones = serde_json::from_value::<FloodMeta>(meta)?.zones;
+        for (id, c, _) in &cells {
+            out.entry((*id).to_owned()).and_modify(|a| a.flood = Some(area_flood(&flood, &zones, c)));
         }
     }
     for (id, greenness) in greenness(ctx, &g, &cells, now, recent).await? {
@@ -219,17 +236,25 @@ fn area_terrain(z: &[f32], slope: &[f32], aspect: &[f32], wet: &[f32], wet_from:
     })
 }
 
-/// Soils by share of the area, largest first; slivers under 1 % left out.
-fn area_soils(soil: &[f32], units: &[SoilUnit], cells: &[usize]) -> Vec<AreaSoil> {
+/// The share of the area each index of a list layer has; slivers under 1 % left out.
+fn shares(layer: &[f32], cells: &[usize]) -> Vec<(usize, f64)> {
     let mut counts: BTreeMap<usize, usize> = BTreeMap::new();
-    for v in known(soil, cells) {
+    for v in known(layer, cells) {
         *counts.entry(v as usize).or_default() += 1;
     }
-    let mut out: Vec<AreaSoil> = counts
-        .into_iter()
-        .filter_map(|(u, n)| Some(AreaSoil { share: round(n as f64 / cells.len() as f64, 2), unit: units.get(u)?.clone() }))
-        .filter(|s| s.share >= 0.01)
-        .collect();
+    counts.into_iter().map(|(i, n)| (i, round(n as f64 / cells.len() as f64, 2))).filter(|(_, share)| *share >= 0.01).collect()
+}
+
+/// Zones by how bad they are, worst first.
+fn area_flood(flood: &[f32], zones: &[FloodZone], cells: &[usize]) -> Vec<AreaFlood> {
+    let mut out: Vec<AreaFlood> = shares(flood, cells).into_iter().filter_map(|(i, share)| Some(AreaFlood { share, zone: zones.get(i)?.clone() })).collect();
+    out.sort_by(|a, b| b.zone.cmp(&a.zone));
+    out
+}
+
+/// Soils by share of the area, largest first.
+fn area_soils(soil: &[f32], units: &[SoilUnit], cells: &[usize]) -> Vec<AreaSoil> {
+    let mut out: Vec<AreaSoil> = shares(soil, cells).into_iter().filter_map(|(u, share)| Some(AreaSoil { share, unit: units.get(u)?.clone() })).collect();
     out.sort_by(|a, b| b.share.total_cmp(&a.share));
     out
 }
@@ -340,6 +365,104 @@ async fn greenness(ctx: &Ctx, g: &Grid, cells: &[(&str, Vec<usize>, f64)], now: 
                 recent: if recent { seen } else { vec![] },
             };
             (id, g)
+        })
+        .collect())
+}
+
+/// A satellite pass further than this from the day asked about says nothing of it.
+const NEAR_DAYS: i64 = 30;
+
+/// What the farm's own data says of an area on one day.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct AreaDay {
+    /// The nearest pass that saw at least half of it, and how many days after (or before, negative) the day it was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seen: Option<Seen>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seen_days_away: Option<i64>,
+    /// The grass model's estimate for that day, kg of dry matter a hectare.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub standing_kg_ha: Option<f64>,
+    /// The farm's weather that day.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weather: Option<DayWeather>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DayWeather {
+    pub temp_min_c: f64,
+    pub temp_max_c: f64,
+    pub rain_mm: f64,
+    /// That day and the 29 before it.
+    pub rain_30_days_mm: f64,
+}
+
+impl DayWeather {
+    /// From `(date, low, high, rain)`, newest first, starting on `day`. Only
+    /// over a whole month of days: a sum of half of them would read as a dry spell.
+    pub fn of(day: NaiveDate, days: &[(String, f64, f64, f64)]) -> Option<Self> {
+        let (date, temp_min_c, temp_max_c, rain_mm) = days.first()?;
+        (*date == day.to_string() && days.len() == WEATHER_DAYS as usize).then(|| Self {
+            temp_min_c: round(*temp_min_c, 1),
+            temp_max_c: round(*temp_max_c, 1),
+            rain_mm: round(*rain_mm, 1),
+            rain_30_days_mm: round(days.iter().map(|d| d.3).sum(), 1),
+        })
+    }
+}
+
+const WEATHER_DAYS: i64 = 30;
+
+/// A day's weather from the farm's own import, which goes back [`super::HISTORY_YEARS`].
+pub async fn day_weather(ctx: &Ctx, day: NaiveDate) -> anyhow::Result<Option<DayWeather>> {
+    let days: Vec<(String, f64, f64, f64)> =
+        sqlx::query_as("SELECT date, temp_min_c, temp_max_c, rain_mm FROM land_weather WHERE date BETWEEN ? AND ? ORDER BY date DESC")
+            .bind((day - Duration::days(WEATHER_DAYS - 1)).to_string())
+            .bind(day.to_string())
+            .fetch_all(ctx.db())
+            .await?;
+    Ok(DayWeather::of(day, &days))
+}
+
+pub async fn on_day(ctx: &Ctx, area: &Polygon, day: NaiveDate) -> anyhow::Result<AreaDay> {
+    let mut out = AreaDay::default();
+    let Some(g) = load_grid(ctx).await? else { return Ok(out) };
+    let cells = g.cells_of(area);
+    if cells.is_empty() {
+        return Ok(out);
+    }
+    let passes: Vec<String> = sqlx::query_scalar("SELECT date FROM land_scenes WHERE clear > 0 AND date BETWEEN ? AND ?")
+        .bind((day - Duration::days(NEAR_DAYS)).to_string())
+        .bind((day + Duration::days(NEAR_DAYS)).to_string())
+        .fetch_all(ctx.db())
+        .await?;
+    let mut near: Vec<(i64, String)> = passes.into_iter().filter_map(|d| Some(((d.parse::<NaiveDate>().ok()? - day).num_days(), d))).collect();
+    near.sort_by_key(|(away, _)| away.abs());
+    for (away, date) in near {
+        let Some(ndvi) = scene(ctx, &g, &date).await? else { continue };
+        if let Some(s) = seen(&date, &ndvi, &cells) {
+            (out.seen, out.seen_days_away) = (Some(s), Some(away));
+            break;
+        }
+    }
+    if let Some(v) = grass::frame(ctx, &g, "grass", &day.to_string()).await? {
+        let kg = known(&v, &cells);
+        out.standing_kg_ha = (!kg.is_empty()).then(|| round(mean(&kg), 0));
+    }
+    out.weather = day_weather(ctx, day).await?;
+    Ok(out)
+}
+
+/// FEMA's flood zones in each area; empty before the map is imported or where it has none.
+pub async fn flood(ctx: &Ctx, areas: &[(String, Polygon)]) -> anyhow::Result<BTreeMap<String, Vec<AreaFlood>>> {
+    let Some(g) = load_grid(ctx).await? else { return Ok(BTreeMap::new()) };
+    let Some((flood, meta)) = layer(ctx, &g, "flood").await? else { return Ok(BTreeMap::new()) };
+    let zones = serde_json::from_value::<FloodMeta>(meta)?.zones;
+    Ok(areas
+        .iter()
+        .filter_map(|(id, p)| {
+            let cells = g.cells_of(p);
+            (!cells.is_empty()).then(|| (id.clone(), area_flood(&flood, &zones, &cells)))
         })
         .collect())
 }

@@ -24,7 +24,7 @@ pub mod schema;
 use op_core::{BrainId, Ctx};
 use serde::{Deserialize, Serialize};
 
-pub use ask::{AskError, AskRequest};
+pub use ask::{AskError, AskRequest, Depth};
 pub use op_core::DecisionAction as Action;
 pub use schema::decision_schema;
 

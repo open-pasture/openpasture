@@ -1,7 +1,8 @@
 //! Map layers per paddock: `GET /api/layers/paddocks`. Rest days come from the
 //! grazing signals (every herd's record); NDVI, drought and flood from the
-//! newest cached land report of each paddock. Nothing here fetches a report,
-//! so the map never waits on a provider.
+//! newest cached land report of each paddock, and drought and flood it lacks
+//! from the farm's own record. Nothing here fetches a report, so the map never
+//! waits on a provider.
 
 use std::collections::BTreeMap;
 
@@ -11,7 +12,7 @@ use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use op_core::{ApiResult, Ctx, time};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{calc, context, db, land, signals};
 
@@ -101,9 +102,11 @@ pub async fn paddock_layers(ctx: &Ctx, now: DateTime<Utc>) -> anyhow::Result<Lay
     }
     let rest = calc::rest_days(&last, now);
 
+    let mut own = land::on_record(ctx, &paddocks).await?;
     let mut out = Vec::with_capacity(paddocks.len());
     for p in &paddocks {
         let report = land::latest(ctx, &p.id).await?;
+        let own = json!({ "sections": own.remove(&p.id) });
         let (ndvi, ndvi_at) = report.as_ref().map(imagery).unwrap_or_default();
         out.push(PaddockLayer {
             paddock_id: p.id.clone(),
@@ -112,8 +115,8 @@ pub async fn paddock_layers(ctx: &Ctx, now: DateTime<Utc>) -> anyhow::Result<Lay
             last_grazed: last.get(&p.id).copied().flatten(),
             ndvi,
             ndvi_at,
-            drought: report.as_ref().and_then(drought),
-            flood: report.as_ref().and_then(flood),
+            drought: report.as_ref().and_then(drought).or_else(|| drought(&own)),
+            flood: report.as_ref().and_then(flood).or_else(|| flood(&own)),
         });
     }
     Ok(Layers { as_of: now, paddocks: out })

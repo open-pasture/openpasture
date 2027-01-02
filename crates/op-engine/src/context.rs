@@ -236,6 +236,7 @@ pub async fn assemble(ctx: &Ctx, herd: &Herd, fetch_land: bool, log: &(dyn Fn(St
         "land_reports": land_json,
         "land_report_notes": notes,
         "land": crate::land_data::for_context(ctx, &paddocks, now).await?,
+        "land_library": crate::library::for_context(ctx).await?,
         "map_features": crate::land_data::features_for_context(ctx, now).await?,
         "knowledge": found,
         "observations": observations,

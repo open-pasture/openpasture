@@ -6,8 +6,9 @@ import { createSlice } from "../store/slice";
 import { closeDrawer } from "./panes";
 
 export type MapAsk =
-  // `act`: with its question open (fence the herd there), not only its sheet.
-  | { k: "paddock"; id: string; act?: boolean }
+  // `act`: with its question open (fence the herd there), not only its sheet. `still`: the map stays
+  // where it is (the paddock was just drawn there).
+  | { k: "paddock"; id: string; act?: boolean; still?: boolean }
   | { k: "collar"; id: string }
   | { k: "collars"; ids: string[] }
   | { k: "hover"; id?: string }

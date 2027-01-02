@@ -1,6 +1,6 @@
 [package]
 name = "op-cli"
-description = "The openpasture command line: serve, token, health, settings repair, version"
+description = "The openpasture command line: serve, token, health, the land library, settings repair, version"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

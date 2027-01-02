@@ -27,6 +27,9 @@ pub const READ_TOOLS: [&str; 11] = [
     "get_decision",
     "run_sql",
 ];
+/// The land library and Alexandria, offered to the decision brain after them:
+/// a call may turn on something the assembled context doesn't hold.
+pub const LAND_TOOLS: [&str; 4] = ["look_up_land", "fetch_land", "find_data_sources", "query_data_source"];
 /// Write tools for outside agents only.
 pub const WRITE_TOOLS: [&str; 1] = ["propose_boundary"];
 
@@ -50,6 +53,8 @@ fn brain_read(name: &'static str, description: &'static str, input_schema: Value
 
 /// Every op-engine tool with its description and input schema.
 pub fn specs() -> Vec<ToolSpec> {
+    let [look, fetch] = crate::library::tools();
+    let [find, query] = crate::alexandria::tools();
     vec![
         brain_read("get_farm", "The farm record, its herds, and the decision settings.", schema(json!({}), &[])),
         brain_read("list_paddocks", "Every paddock: id, name, status, area in hectares, GeoJSON geometry, notes, last grazed.", schema(json!({}), &[])),
@@ -136,6 +141,10 @@ pub fn specs() -> Vec<ToolSpec> {
         // @Q
         crate::brief::tool(),
         crate::land_data::tool(),
+        look,
+        fetch,
+        find,
+        query,
         // @C
         // @F
         crate::presend::tool(),

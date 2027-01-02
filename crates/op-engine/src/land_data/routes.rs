@@ -96,7 +96,7 @@ async fn passes_route(State(ctx): State<Ctx>) -> ApiResult<Json<Value>> {
     Ok(Json(days.into_iter().map(|(date, clear)| json!({ "date": date, "clear": crate::calc::round(clear, 2) })).collect()))
 }
 
-const LAYERS: [&str; 9] = ["elevation", "slope", "aspect", "wetness", "soil", "ndvi", "grass", "grass_green", "leaves"];
+const LAYERS: [&str; 10] = ["elevation", "slope", "aspect", "wetness", "soil", "flood", "ndvi", "grass", "grass_green", "leaves"];
 
 /// One of [`LAYERS`]. `ndvi` (`?date=`, the latest without it), `grass`, `grass_green` and `leaves` (`?date=`, today without it) are of a day.
 async fn layer_route(State(ctx): State<Ctx>, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
@@ -136,7 +136,7 @@ async fn layer_route(State(ctx): State<Ctx>, Path(name): Path<String>, Query(q):
 pub fn tool() -> ToolSpec {
     ToolSpec {
         name: "describe_land",
-        description: "What the farm's imported land data says about a paddock or any shape on the farm, such as a strip you are thinking of: elevation, slope, which way it faces, low ground that gathers water, soils with drainage and yearly growth, satellite greenness (latest, the last 90 days, and usual for the time of year), and the standing grass a model estimates: kg/ha now, over the residual, growing, eaten this week, and day by day from 90 days ago to a week ahead. Compare candidate shapes by calling it for each. Greenness is not grass height, and a measured height beats the model.",
+        description: "What the farm's imported land data says about a paddock or any shape on the farm, such as a strip you are thinking of: elevation, slope, which way it faces, low ground that gathers water, soils with drainage and yearly growth, FEMA flood zones, satellite greenness (latest, the last 90 days, and usual for the time of year), and the standing grass a model estimates: kg/ha now, over the residual, growing, eaten this week, and day by day from 90 days ago to a week ahead. Compare candidate shapes by calling it for each. Greenness is not grass height, and a measured height beats the model.",
         input_schema: json!({
             "type": "object",
             "properties": {

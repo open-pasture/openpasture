@@ -57,6 +57,16 @@ describe("cells", () => {
     const r = rule("low", l);
     expect(l.values.map((v) => r.step(v!))).toEqual([undefined, 0, 0, 1]);
   });
+  test("flood zones paint by how bad they are, and ground in none stays clear", () => {
+    const l = layer({ name: "flood", meta: { zones: [{ kind: "high", zone: "AE" }, { kind: "floodway", zone: "AE" }, { kind: "moderate", zone: "X" }] }, values: [0, 1, 2, null] });
+    const r = rule("flood", l);
+    expect(r.steps).toHaveLength(3);
+    const px = paint(l, r);
+    expect(px[7]).toBeGreaterThan(px[3]);
+    expect(px[3]).toBeGreaterThan(px[11]);
+    expect(px[15]).toBe(0);
+    expect(r.say(0)).toContain("zone AE");
+  });
   test("soils keep one colour each, most ground first, and the ninth on share grey", () => {
     const units = Array.from({ length: 10 }, (_, i) => ({ key: `${i}`, name: `Soil ${i}`, drainage: "Well drained" }));
     const values = units.flatMap((_, i) => Array<number>(i + 1).fill(i));
@@ -114,4 +124,6 @@ test("a paddock's land in a farmer's words", () => {
   const halfWoods = landLines({ ...pasture, grass: { ...GRASS, open_share: 0.5 } }, fmt("metric"), 10);
   expect(halfWoods.at(-1)).toEqual(["yields a year", "35,000 kg"]);
   expect(landLines({ covered: 1 }, fmt("metric"), 10)).toEqual([]);
+  expect(landLines({ covered: 1, flood: [] }, fmt("metric"), 10)).toEqual([["flood zone", "none"]]);
+  expect(landLines({ covered: 1, flood: [{ kind: "floodway", zone: "AE", share: 0.02 }, { kind: "high", zone: "A", share: 0.1 }] }, fmt("metric"), 10)).toEqual([["flood zone", "2% in the path of the 100-year flood\n10% under water in the 100-year flood"]]);
 });

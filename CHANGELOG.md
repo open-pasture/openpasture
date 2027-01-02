@@ -32,6 +32,19 @@ cut a release (see `docs/RELEASING.md`).
   puts you down in the grass, and Layers > Grass by day moves it all through the season. Trees come from
   Meta and the World Resources Institute's map of canopy height (anywhere), a few years old: trees felled
   for pasture since still show. A device too slow to draw them says so and shows the ground alone.
+- Land: a page with everything on record about the farm or a paddock, now or on any past day: weather
+  alerts, drought since 2000, rain and temperature since 1895, satellite photos and greenness, and
+  records of the place (grass grown by year, deeds, crops, fires, old maps and more) once their source
+  has them. New kinds of record and new sources are noticed within a day, marked New, and reach the
+  agent's daily decision. Search extension guides, papers and thousands of data tools there, or ask a question and
+  your decision engine looks it up. It uses Firecrawl Alexandria with your own Firecrawl key, at most 200 credits a day unless you
+  change it in Settings > Land lookups. **If a Firecrawl key is already saved, lookups start by themselves
+  after this update**; turn them off there.
+- Agents get the same: `look_up_land`, `fetch_land`, `find_data_sources` and `query_data_source` over
+  MCP and in the daily decision, and `openpasture land`, `research` and `alexandria` at a prompt.
+- FEMA flood zones come with the farm's ground (United States): a map layer, a line in the paddock
+  sheet, and part of what the agent reads.
+- Drawing a paddock or the farm boundary now opens its sheet, with what is known about that ground.
 - Security: dependency updates for RustSec advisories in lettre (SMTP alert email), cookie,
   rmcp, url, parquet, zip (file imports), serde_json and curve25519-dalek (command signing).
 - The herd panel says a herd is held only when its collars apply a boundary, and otherwise says

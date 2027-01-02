@@ -10,6 +10,7 @@ import { store } from "../../store";
 import { bboxOf, layerData, searchOpen, show, startB } from "../../store/b";
 import "../../styles/b.css";
 import { pageHash, pageKeys } from "../k-animals/herd";
+import { landData, stored } from "../land/state";
 import { lazyOverlay, lazySection } from "../lazy";
 import { findAnimals, findPaddocks } from "./find";
 import { hasData, type LayerKind } from "./have";
@@ -26,7 +27,7 @@ settingsSections.register({
 });
 
 settingsSections.register({
-  id: "b-land", group: "Farm", label: "Slope, soil and greenness", order: 20, minRole: "manager",
+  id: "b-land", group: "Farm", label: "Slope, soil, flood zones and greenness", order: 20, minRole: "manager",
   about: "Public survey and satellite data for the ground inside your farm boundary, kept on this server for your agents.",
   Section: lazySection(() => import("./LandData").then((m) => m.LandDataSetting)),
 });
@@ -53,7 +54,8 @@ const LAYERS: { kind: LayerKind; label: string; order: number }[] = [
 for (const l of LAYERS)
   layers.register({
     id: `b-${l.kind}`, label: l.label, order: l.order,
-    available: () => hasData(l.kind, layerData.get()?.paddocks ?? []),
+    // With the zones themselves on the map (features/land), a paddock painted whole says less.
+    available: () => hasData(l.kind, layerData.get()?.paddocks ?? []) && !(l.kind === "flood" && stored(landData.get(), "flood")),
     overlay: lazyOverlay(`b-${l.kind}`, "slot-fill", () => import("./fills").then((m) => (ctx: OverlayCtx) => m.mountFill(ctx, l.kind))),
   });
 // Availability follows the values.

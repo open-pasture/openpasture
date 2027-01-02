@@ -1,5 +1,6 @@
 //! Decision cycle, grazing signals, autonomy, land reports, knowledge, MCP tools. Owns "Decisions and brains (op-engine, op-brain)" in `docs/API.md` except `/api/brains*`, plus "MCP tools (op-engine)" and `POST /mcp`.
 
+pub mod alexandria;
 mod api;
 pub mod calc;
 pub mod context;
@@ -8,6 +9,7 @@ pub mod db;
 pub mod knowledge;
 pub mod land;
 pub mod land_data;
+pub mod library;
 pub mod mcp;
 mod scheduler;
 pub mod signals;
@@ -56,6 +58,8 @@ pub fn router() -> axum::Router<Ctx> {
     for part in [
         api::router(),
         land_data::router(),
+        alexandria::router(),
+        library::router(),
         // @HUB
         // @HUB-UI
         // @E-lib
@@ -104,6 +108,7 @@ pub async fn start(ctx: Ctx) -> anyhow::Result<()> {
     }
     scheduler::spawn(ctx.clone());
     land_data::spawn(&ctx);
+    library::spawn(&ctx);
     // @HUB
     // @HUB-UI
     // @E-lib

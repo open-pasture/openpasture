@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
@@ -100,6 +100,28 @@ async fn soil(State(w): State<W>, body: String) -> impl IntoResponse {
         ["11", "Ivan silt loam", "Well drained", "Frequent", "20.91", "7935", null, null, "Loamy Lowland"],
         ["22", "Clime-Sogn complex", null, "None", "9.45", null, "5.5", "3.5", null],
     ] }))
+    .into_response()
+}
+
+/// FEMA's map: a flood zone over the west half of the west paddock, and on a
+/// second page a milder one across all of it.
+async fn flood(State(w): State<W>, headers: axum::http::HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    // As FEMA does to a request without a name.
+    if !headers.contains_key("user-agent") {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let mut w = w.lock().unwrap();
+    if q.contains_key("returnCountOnly") {
+        w.asked.push("flood");
+        return Json(json!({ "count": if w.abroad { 0 } else { 3 } })).into_response();
+    }
+    assert!(q["where"].contains("MINIMAL"), "the biggest shapes are left out: {q:?}");
+    let zone = |zone: &str, sub: &str, sfha: &str, e: f64| json!({ "type": "Feature", "properties": { "FLD_ZONE": zone, "ZONE_SUBTY": sub, "SFHA_TF": sfha }, "geometry": { "type": "Polygon", "coordinates": rect(-96.49, 38.5, e, 38.7) } });
+    Json(if q["resultOffset"] == "0" {
+        json!({ "type": "FeatureCollection", "exceededTransferLimit": true, "features": [zone("AE", "", "T", -96.4775)] })
+    } else {
+        json!({ "type": "FeatureCollection", "features": [zone("X", "0.2 PCT ANNUAL CHANCE FLOOD HAZARD", "F", -96.4)] })
+    })
     .into_response()
 }
 
@@ -246,6 +268,7 @@ async fn setup(world: World) -> T {
     let app = Router::new()
         .route("/dem", get(elevation))
         .route("/soil", post(soil))
+        .route("/flood", get(flood))
         .route("/weather", get(weather))
         .route("/search", post(search))
         .route("/crop/{bbox}/{size}", get(crop))
@@ -260,6 +283,7 @@ async fn setup(world: World) -> T {
     let services = Services {
         elevation: format!("{at}/dem"),
         soil: format!("{at}/soil"),
+        flood: format!("{at}/flood"),
         passes: format!("{at}/search"),
         crop: format!("{at}/crop"),
         weather_past: format!("{at}/weather"),
@@ -352,7 +376,7 @@ async fn drawing_the_boundary_imports_the_farms_ground_and_agents_can_read_it() 
     t.run(time::now()).await;
     assert!(t.asked().is_empty(), "still being drawn");
     t.run(t.soon()).await;
-    assert_eq!(t.status().await, [Status::Ready; 5]);
+    assert_eq!(t.status().await, [Status::Ready; 6]);
 
     let west_half = json!({ "type": "Polygon", "coordinates": rect(-96.479, 38.587, -96.476, 38.593) });
     let v = t.describe(json!({ "geometry": west_half })).await.unwrap();
@@ -364,6 +388,12 @@ async fn drawing_the_boundary_imports_the_farms_ground_and_agents_can_read_it() 
     assert_eq!(v["soils"].as_array().unwrap().len(), 1);
     assert_eq!((v["soils"][0]["name"].as_str(), v["soils"][0]["share"].as_f64()), (Some("Ivan silt loam"), Some(1.0)));
     assert_eq!(v["soils"][0]["production_kg_ha_yr"], 8894.0, "7935 lb an acre");
+    let flood = v["flood"].as_array().unwrap();
+    assert_eq!((flood.len(), flood[0]["zone"].as_str(), flood[0]["kind"].as_str()), (2, Some("AE"), Some("high")), "the worst first: {v}");
+    assert!(
+        (flood[0]["share"].as_f64().unwrap() - 0.5).abs() < 0.03 && (flood[1]["share"].as_f64().unwrap() - 0.5).abs() < 0.03,
+        "no ground counts twice: {v}"
+    );
     let east = json!({ "type": "Polygon", "coordinates": rect(-96.4745, 38.587, -96.471, 38.593) });
     let soil = t.describe(json!({ "geometry": east })).await.unwrap()["soils"][0].clone();
     assert_eq!((soil["pasture_kg_ha_yr"].as_f64(), soil.get("production_kg_ha_yr")), (Some(6904.0), None), "3.5 tons of hay an acre beats 5.5 AUM: {soil}");
@@ -435,9 +465,9 @@ async fn ground_the_us_surveys_do_not_cover_still_gets_satellite() {
     let t = setup(World { passes: vec![GREEN], abroad: true, ..Default::default() }).await;
     t.draw_boundary().await;
     t.run(t.soon()).await;
-    assert_eq!(t.status().await, [Status::Unavailable, Status::Unavailable, Status::Ready, Status::Ready, Status::Ready]);
+    assert_eq!(t.status().await, [Status::Unavailable, Status::Unavailable, Status::Unavailable, Status::Ready, Status::Ready, Status::Ready]);
     let v = t.describe(json!({ "geometry": { "type": "Polygon", "coordinates": rect(-96.479, 38.587, -96.476, 38.593) } })).await.unwrap();
-    assert!(v.get("terrain").is_none() && v.get("soils").is_none() && v["greenness"]["latest"].is_object());
+    assert!(v.get("terrain").is_none() && v.get("soils").is_none() && v.get("flood").is_none() && v["greenness"]["latest"].is_object());
 }
 
 #[tokio::test]
@@ -455,7 +485,7 @@ async fn a_boundary_nudged_keeps_the_data_and_one_moved_away_starts_over() {
 
     op_core::features_api::update_feature(&t.ctx, &id, &to(rect(-96.52, 38.585, -96.47, 38.595))).await.unwrap();
     t.run(t.soon()).await;
-    assert_eq!(t.status().await, [Status::Ready; 5]);
+    assert_eq!(t.status().await, [Status::Ready; 6]);
     assert_ne!(load_grid(&t.ctx).await.unwrap().unwrap(), before);
 }
 
@@ -565,7 +595,7 @@ async fn an_older_import_is_brought_up_to_date() {
     assert_eq!(asked.iter().filter(|a| **a == "crop").count(), 1, "the clear day, not the cloudy one");
     let seen: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM land_scenes WHERE ndti IS NOT NULL").fetch_one(t.ctx.db()).await.unwrap();
     assert_eq!(seen, 1);
-    assert_eq!(t.status().await, [Status::Ready; 5]);
+    assert_eq!(t.status().await, [Status::Ready; 6]);
 }
 
 #[tokio::test]
@@ -574,7 +604,7 @@ async fn woods_hold_no_grass_and_cattle_eat_from_the_open_ground() {
     t.stock(7).await;
     t.draw_boundary().await;
     t.run(t.soon()).await;
-    assert_eq!(t.status().await, [Status::Ready; 5], "a map that is down holds up nothing");
+    assert_eq!(t.status().await, [Status::Ready; 6], "a map that is down holds up nothing");
     // 300 m either side of the farm's middle, and a strip wholly in the woods.
     let (both, wood) = (rect(-96.4785, 38.587, -96.4715, 38.593), rect(-96.479, 38.587, -96.477, 38.593));
     let grass = async |ring: &Vec<Vec<[f64; 2]>>| t.describe(json!({ "geometry": { "type": "Polygon", "coordinates": ring } })).await.unwrap()["grass"].clone();
@@ -640,7 +670,8 @@ async fn a_measured_height_or_logged_hay_changes_the_grass() {
     let grass = async || t.describe(json!({ "paddock_id": paddock })).await.unwrap()["grass"].clone();
     let before = grass().await;
 
-    for d in 0..8 {
+    // From tomorrow back: an hour on from late evening is the next day.
+    for d in -1..8 {
         sqlx::query("INSERT INTO feed_log (id, herd_id, date, kg_dm, kind, created_at) VALUES (?, ?, ?, 1180, 'hay', '')")
             .bind(format!("fed_{d}"))
             .bind(&herd)
@@ -656,14 +687,15 @@ async fn a_measured_height_or_logged_hay_changes_the_grass() {
     assert_eq!(fed["eaten_kg_ha_week"], 0.0, "all hay: {fed}");
     assert!(fed["standing_kg_ha"].as_f64() > before["standing_kg_ha"].as_f64());
 
+    let then = t.soon() + chrono::Duration::hours(1);
     sqlx::query("INSERT INTO paddock_heights (id, paddock_id, at, height_cm, by, created_at) VALUES ('hgt_1', ?, ?, 12.7, '{}', ?)")
         .bind(&paddock)
-        .bind(time::to_db(&time::now()))
-        .bind(time::to_db(&time::now()))
+        .bind(time::to_db(&then))
+        .bind(time::to_db(&then))
         .execute(t.ctx.db())
         .await
         .unwrap();
-    t.run(t.soon() + chrono::Duration::hours(1)).await;
+    t.run(then).await;
     let v = grass().await;
     assert!((v["standing_kg_ha"].as_f64().unwrap() - 1680.0).abs() < 5.0, "5 inches at 336 kg/ha: {v}");
     let width = |v: &Value| (v["likely_high_kg_ha"].as_f64().unwrap() - v["likely_low_kg_ha"].as_f64().unwrap()) / v["standing_kg_ha"].as_f64().unwrap();
@@ -675,7 +707,7 @@ async fn without_weather_there_is_no_grass_and_it_comes_when_the_weather_does() 
     let t = setup(World { passes: vec![GREEN], weather_down: true, ..Default::default() }).await;
     t.draw_boundary().await;
     t.run(t.soon()).await;
-    assert_eq!(t.status().await, [Status::Ready, Status::Ready, Status::Failed, Status::Ready, Status::Ready]);
+    assert_eq!(t.status().await, [Status::Ready, Status::Ready, Status::Ready, Status::Failed, Status::Ready, Status::Ready]);
     let v = t.describe(json!({ "geometry": west() })).await.unwrap();
     assert!(v.get("grass").is_none() && v["greenness"].is_object());
 

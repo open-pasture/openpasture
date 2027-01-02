@@ -117,11 +117,14 @@ pub const HAND: &[Rule] = &[
     // @Z
 ];
 
-/// Reads only managers and up may make (phone numbers, everyone's alert prefs).
+/// Reads only managers and up may make (phone numbers, everyone's alert prefs, what was asked of outside sources).
 pub const MANAGER_READS: &[Rule] = &[
     // @J
     ("GET", "/api/messages"),
     ("GET", "/api/alerts/prefs"),
+    ("GET", "/api/alexandria/calls"),
+    ("GET", "/api/alexandria/find"),
+    ("GET", "/api/library/ask/{id}"),
     // @A-engine
     // @A-notify
     // @D
@@ -158,6 +161,8 @@ pub const MANAGER_READS: &[Rule] = &[
 pub const OWNER: &[Rule] = &[
     // @J
     ("PUT", "/api/settings"),
+    // How much of the owner's Firecrawl credit the farm may spend.
+    ("PUT", "/api/alexandria/limits"),
     // Revealing or replacing the app token.
     ("POST", "/api/settings/app-token/*"),
     ("*", "/api/secrets*"),
@@ -209,6 +214,7 @@ pub const VIEWER: &[Rule] = &[
     ("GET", "/api/alerts/prefs/me"),
     ("GET", "/api/alerts/rules"),
     ("GET", "/api/alerts/{id}"),
+    ("GET", "/api/alexandria"),
     ("GET", "/api/analytics/behaviour"),
     ("GET", "/api/analytics/health"),
     ("GET", "/api/analytics/heatmap"),
@@ -255,6 +261,8 @@ pub const VIEWER: &[Rule] = &[
     ("GET", "/api/layouts/{id}"),
     ("GET", "/api/leases"),
     ("GET", "/api/leases/{paddock_id}"),
+    ("GET", "/api/library/land"),
+    ("GET", "/api/library/photos/{id}"),
     ("GET", "/api/live"),
     ("GET", "/api/paddocks"),
     ("GET", "/api/paddocks/{id}"),
@@ -284,6 +292,7 @@ pub const VIEWER: &[Rule] = &[
 pub const MANAGER: &[Rule] = &[
     ("PUT", "/api/alerts/prefs/{id}"),
     ("PUT", "/api/alerts/rules"),
+    ("POST", "/api/alexandria/call"),
     ("POST", "/api/animals"),
     ("POST", "/api/animals/import/preview"),
     ("POST", "/api/animals/import/{import_id}/commit"),
@@ -338,6 +347,9 @@ pub const MANAGER: &[Rule] = &[
     ("POST", "/api/layouts/{id}/apply"),
     ("DELETE", "/api/leases/{paddock_id}"),
     ("PUT", "/api/leases/{paddock_id}"),
+    ("POST", "/api/library/ask"),
+    ("POST", "/api/library/land"),
+    ("POST", "/api/library/research"),
     ("POST", "/api/paddocks"),
     ("DELETE", "/api/paddocks/{id}"),
     ("PATCH", "/api/paddocks/{id}"),

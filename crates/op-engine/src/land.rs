@@ -1,12 +1,13 @@
-//! Land reports: what is known about a paddock. Ported from the kit's
-//! `land/`. With a `firecrawl_api_key` secret the report comes from Alexandria
-//! (`alexandria.py`); without it, the open-data fallback (`open_data.py`)
-//! fills weather from Open-Meteo and marks every other section unavailable.
-//! Reports are cached in SQLite (`land_reports`) and reused for six hours.
+//! Land reports: what the daily decision reads about a paddock. Ported from
+//! the kit's `land/`. Weather comes from Open-Meteo; drought and flood zones
+//! are what the farm has on record ([`on_record`]); the rest is unavailable,
+//! and says where to look instead. Reports are cached in SQLite
+//! (`land_reports`) and reused for six hours.
 //!
 //! A report is JSON in the kit's contract shape:
 //! `{ report_id, paddock_id, source, as_of, geometry, sections: { name: { status: "ok", ...data, sources } | { status: "unavailable", reason } } }`.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -16,10 +17,8 @@ use sha2::{Digest, Sha256};
 use sqlx::Row;
 
 pub const MAX_AGE_HOURS: i64 = 6;
-pub const SECRET: &str = "firecrawl_api_key";
-const ALEXANDRIA_URL: &str = "https://api.firecrawl.dev/v2/scrape";
+const SOURCE: &str = "open_data";
 const OPEN_METEO_URL: &str = "https://api.open-meteo.com/v1/forecast";
-const NEEDS_ALEXANDRIA: &str = "Only available through Alexandria. Add a Firecrawl API key to enable it.";
 /// Snow deeper than this hides the grass from imagery: forage only from a measured height.
 pub const SNOW_DEPTH_CM: f64 = 2.0;
 /// A mean air temperature below this over the last [`DORMANT_DAYS`] days: grass is dormant.
@@ -94,6 +93,7 @@ pub async fn report_for_paddock(ctx: &Ctx, paddock: &Paddock, refresh: bool) -> 
     let sections = decision_sections();
     let key = cache_key(&paddock.geometry, &sections);
     let now = time::now();
+    let own = on_record(ctx, std::slice::from_ref(paddock)).await?.remove(&paddock.id).unwrap_or_default();
     if !refresh {
         let since = time::to_db(&(now - chrono::Duration::hours(MAX_AGE_HOURS)));
         let row = sqlx::query("SELECT report FROM land_reports WHERE cache_key = ? AND as_of >= ? ORDER BY as_of DESC LIMIT 1")
@@ -104,27 +104,20 @@ pub async fn report_for_paddock(ctx: &Ctx, paddock: &Paddock, refresh: bool) -> 
         if let Some(r) = row {
             let mut report: Value = serde_json::from_str(&r.get::<String, _>(0))?;
             report["paddock_id"] = json!(paddock.id);
+            fill(&mut report["sections"], own);
             return Ok((report, true));
         }
     }
-    let api_key = ctx.secrets().get(SECRET).ok().flatten().filter(|k| !k.trim().is_empty());
-    let (source, sections_out, report_id) = match api_key {
-        Some(k) => {
-            let (s, id) = alexandria(&k, &paddock.geometry, &sections, now).await;
-            ("alexandria", s, id)
-        }
-        None => ("open_data", open_data(&paddock.geometry, &sections).await, None),
-    };
-    let report_id = report_id.unwrap_or_else(|| op_core::id::new_id("lr"));
-    let report = json!({
-        "report_id": report_id,
+    let mut report = json!({
+        "report_id": op_core::id::new_id("lr"),
         "paddock_id": paddock.id,
-        "source": source,
+        "source": SOURCE,
         "as_of": time::to_db(&now),
         "geometry": paddock.geometry,
-        "sections": sections_out,
+        "sections": open_data(&paddock.geometry, &sections).await,
     });
-    save(ctx, &report, Some(&paddock.id), &key, source, now).await?;
+    fill(&mut report["sections"], own);
+    save(ctx, &report, Some(&paddock.id), &key, SOURCE, now).await?;
     Ok((report, false))
 }
 
@@ -142,83 +135,42 @@ async fn save(ctx: &Ctx, report: &Value, paddock_id: Option<&str>, key: &str, so
     Ok(())
 }
 
-// Alexandria (kit alexandria.py): Firecrawl's scrape endpoint with an
-// `alexandria` parameter naming provider and capability.
+/// Ground counts as in a floodplain from this share of the paddock: a corner of it doesn't.
+const FLOODPLAIN_SHARE: f64 = 0.1;
 
-async fn alexandria(api_key: &str, geometry: &Polygon, sections: &Value, as_of: DateTime<Utc>) -> (Map<String, Value>, Option<String>) {
-    let body = json!({
-        "alexandria": {
-            "provider": "alexandria",
-            "capability": "land_report",
-            "options": { "geometry": geometry, "sections": sections, "as_of": as_of.to_rfc3339() },
+/// The sections the farm has on record already, by paddock id: drought from
+/// the land library, flood zones from the farm's land data. Asks nobody.
+pub async fn on_record(ctx: &Ctx, paddocks: &[Paddock]) -> anyhow::Result<BTreeMap<String, Map<String, Value>>> {
+    use crate::land_data::sources::FloodKind;
+    let mut out: BTreeMap<String, Map<String, Value>> = paddocks.iter().map(|p| (p.id.clone(), Map::new())).collect();
+    if let Some(drought) = crate::library::drought(ctx).await? {
+        let source = json!([{ "provider": "droughtmonitor.unl.edu", "retrieved_at": drought["asked_at"], "resolution": "county" }]);
+        for s in out.values_mut() {
+            s.insert("climate".into(), json!({ "status": "ok", "drought": drought, "sources": source }));
         }
-    });
-    let res = async {
-        let resp = http().post(ALEXANDRIA_URL).bearer_auth(api_key.trim()).json(&body).send().await?.error_for_status()?;
-        anyhow::Ok(resp.json::<Value>().await?)
     }
-    .await;
-    match res {
-        Ok(payload) => map_alexandria(sections, &payload),
-        Err(e) => {
-            tracing::warn!("Alexandria land report failed: {e}");
-            let reason = format!("Alexandria request failed: {e}");
-            (names(sections).map(|n| (n, unavailable(&reason))).collect(), None)
+    let areas: Vec<(String, Polygon)> = paddocks.iter().map(|p| (p.id.clone(), p.geometry.clone())).collect();
+    for (id, zones) in crate::land_data::flood(ctx, &areas).await? {
+        let wet: f64 = zones.iter().filter(|z| z.zone.kind >= FloodKind::High).map(|z| z.share).sum();
+        let floodplain = json!({ "in_floodplain": wet >= FLOODPLAIN_SHARE, "share": crate::calc::round(wet, 3), "zone": zones.first().map(|z| &z.zone.zone) });
+        if let Some(s) = out.get_mut(&id) {
+            s.insert("water".into(), json!({ "status": "ok", "floodplain": floodplain, "sources": [{ "provider": "hazards.fema.gov" }] }));
+        }
+    }
+    Ok(out)
+}
+
+/// What is on record now fills the sections a report doesn't have: it may be hours older.
+fn fill(sections: &mut Value, own: Map<String, Value>) {
+    for (name, section) in own {
+        if sections[&name]["status"] != "ok" {
+            sections[&name] = section;
         }
     }
 }
 
 fn names(sections: &Value) -> impl Iterator<Item = String> + '_ {
     sections.as_object().into_iter().flat_map(|m| m.keys().cloned())
-}
-
-/// Map an Alexandria response to the requested sections only.
-pub fn map_alexandria(sections: &Value, payload: &Value) -> (Map<String, Value>, Option<String>) {
-    let report = find_report(payload);
-    let raw = report.get("sections").filter(|s| s.is_object()).unwrap_or(&report);
-    let default_sources = report.get("sources").filter(|s| s.is_array()).cloned();
-    let mut out = Map::new();
-    for name in names(sections) {
-        let Some(section) = raw.get(&name).and_then(Value::as_object) else {
-            out.insert(name, unavailable("Alexandria returned no data for this section."));
-            continue;
-        };
-        let status = section.get("status").and_then(Value::as_str).unwrap_or("ok");
-        if status != "ok" {
-            let reason = section.get("reason").and_then(Value::as_str).unwrap_or("Section was not filled.");
-            out.insert(name, unavailable(reason));
-            continue;
-        }
-        let mut s = section.clone();
-        s.insert("status".into(), json!("ok"));
-        s.remove("reason");
-        let has_sources = s.get("sources").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
-        if !has_sources {
-            let sources = default_sources
-                .clone()
-                .unwrap_or_else(|| json!([{ "provider": "alexandria:alexandria/land_report", "retrieved_at": time::to_db(&time::now()) }]));
-            s.insert("sources".into(), sources);
-        }
-        out.insert(name, Value::Object(s));
-    }
-    (out, report.get("report_id").and_then(Value::as_str).map(str::to_owned))
-}
-
-/// The report object inside a Firecrawl envelope.
-fn find_report(payload: &Value) -> Value {
-    let Some(obj) = payload.as_object() else { return json!({}) };
-    let mut candidates: Vec<Option<&Value>> = vec![Some(payload)];
-    if let Some(data) = obj.get("data").filter(|d| d.is_object()) {
-        candidates = vec![data.get("alexandria"), data.get("result"), data.get("json"), Some(data), Some(payload)];
-    }
-    for c in candidates.into_iter().flatten() {
-        if let Some(m) = c.as_object()
-            && (m.contains_key("sections") || ["weather", "imagery", "soil"].iter().any(|k| m.contains_key(*k)))
-        {
-            return c.clone();
-        }
-    }
-    json!({})
 }
 
 // Open data (kit open_data.py + ingestion/weather.py).
@@ -242,8 +194,13 @@ async fn open_data(geometry: &Polygon, sections: &Value) -> Map<String, Value> {
                     None => unavailable("The paddock has no usable geometry."),
                 }
             }
-            "imagery" => unavailable("Imagery comes through Alexandria. Add a Firecrawl API key to enable it."),
-            _ => unavailable(NEEDS_ALEXANDRIA),
+            // Not repeated here: a second forage number beside the grass model's would compete with it.
+            "imagery" => unavailable(
+                "Greenness and standing grass from satellite are in the farm's own land data: `land` in the context, describe_land for any paddock.",
+            ),
+            "climate" => unavailable("The drought map isn't on record yet. It comes through Alexandria, with the farm's Firecrawl API key."),
+            "water" => unavailable("No flood map on record for this ground."),
+            _ => unavailable("Not in a land report."),
         };
         out.insert(name, section);
     }
@@ -359,22 +316,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn alexandria_envelope_maps_requested_sections() {
-        let payload = json!({ "success": true, "data": { "alexandria": {
-            "report_id": "lr_x",
-            "sections": {
-                "weather": { "status": "ok", "current": { "air_temp_c": 21 } },
-                "imagery": { "status": "unavailable", "reason": "cloudy" },
-                "soil": { "status": "ok", "texture": "loam" }
-            }
-        }}});
-        let (s, id) = map_alexandria(&decision_sections(), &payload);
-        assert_eq!(id.as_deref(), Some("lr_x"));
-        assert_eq!(s["weather"]["status"], "ok");
-        assert!(s["weather"]["sources"].as_array().is_some_and(|a| !a.is_empty()));
-        assert_eq!(s["imagery"]["reason"], "cloudy");
-        assert_eq!(s["climate"]["status"], "unavailable");
-        assert!(s.get("soil").is_none());
+    fn what_is_on_record_fills_only_what_a_report_lacks() {
+        let mut sections = json!({ "climate": { "status": "ok", "drought": { "category": "D1" } }, "water": { "status": "unavailable", "reason": "x" } });
+        let own =
+            json!({ "climate": { "status": "ok", "drought": { "category": "D3" } }, "water": { "status": "ok", "floodplain": { "in_floodplain": true } } });
+        fill(&mut sections, own.as_object().unwrap().clone());
+        assert_eq!(sections["climate"]["drought"]["category"], "D1");
+        assert_eq!(sections["water"], own["water"]);
     }
 
     #[test]

@@ -5,6 +5,7 @@ import type { LandData, LandSource } from "../../api/land";
 export const LAND_NAMES: Record<LandSource["source"], string> = {
   elevation: "Elevation and slope",
   soil: "Soil",
+  flood: "Flood zones",
   weather: "Weather and forecast",
   trees: "Trees",
   satellite: "Satellite greenness",

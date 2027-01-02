@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::http::{HeaderMap, StatusCode};
 use op_brain::api::{AnthropicBrain, OpenAiBrain};
-use op_brain::{AskError, AskRequest, Brain, hosted};
+use op_brain::{AskError, AskRequest, Brain, Depth, hosted};
 use op_core::tools::{ToolCall, ToolSpec};
 use op_core::{Ctx, Identity, Role, Via};
 use serde_json::{Value, json};
@@ -106,6 +106,7 @@ fn question(ctx: &Ctx, q: &str, max_chars: usize, exclude: &[&str]) -> AskReques
         context: json!({ "farm": { "name": "Test farm" }, "herds": [{ "name": "Cows", "count": 250 }] }),
         tools: ctx.tool_runner(Identity::owner(Via::Text), exclude),
         max_chars,
+        depth: Depth::TEXT,
         log: None,
     }
 }
@@ -496,6 +497,7 @@ async fn real_claude_answers_a_question() {
         context: json!({ "farm": { "name": "Test farm" }, "herds": [{ "name": "Cows", "count": 250, "paddock": "P1" }], "units": "imperial" }),
         tools: Arc::new(op_brain::ask::NoTools),
         max_chars: 160,
+        depth: Depth::TEXT,
         log: Some(tx),
     };
     let t = std::time::Instant::now();

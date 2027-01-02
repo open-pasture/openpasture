@@ -163,10 +163,10 @@ app marks simulated collars "Simulated" (`simulation/README.md`).
 
 ## Land data
 
-Once the farm boundary is drawn, the server fetches elevation from USGS, soil from USDA, weather from
-Open-Meteo, a map of tree heights that Meta publishes on Amazon S3, and satellite images from
-Microsoft Planetary Computer, and keeps them in its own database. Each of them learns roughly which
-ground was asked about, and nothing about the herd or who farms it.
+Once the farm boundary is drawn, the server fetches elevation from USGS, soil from USDA, flood zones
+from FEMA, weather from Open-Meteo, a map of tree heights that Meta publishes on Amazon S3, and
+satellite images from Microsoft Planetary Computer, and keeps them in its own database. Each of them
+learns the rectangle of ground around the farm at most, and nothing about the herd or who farms it.
 To never ask them, start the server with:
 
 ```
@@ -174,6 +174,23 @@ OPENPASTURE_LAND_DATA=off
 ```
 
 What was imported before stays and is still used.
+
+### Weather alerts, drought, photos and records
+
+With a Firecrawl API key (Settings > Land data) the server also looks the ground up in
+[Firecrawl Alexandria](https://docs.firecrawl.dev): weather alerts, drought, rain since 1895, satellite
+photos, and records of the place where there are any: grass grown by year, deeds, crops, fires, old
+maps and more. It costs Firecrawl credits, at most 200 in any 24 hours until the owner changes that in
+Settings > Land lookups. There you can also have it look things up only when someone asks, and see every
+request, who made it and what it cost.
+
+Firecrawl and the sources behind it learn the rectangle around the farm, rounded outward to a hundredth
+of a degree (about a kilometre), or its middle. For records of the place they learn one point inside
+the farm or paddock and about how far it reaches, because that is how a parcel is found. They also get
+the words of what you or your agents search for. The server never adds the farm's name, its people or
+its herd.
+`OPENPASTURE_LAND_DATA=off` stops the automatic lookups here too; what someone asks for is still
+looked up. Without a key nothing is sent.
 
 ## Health and logs
 

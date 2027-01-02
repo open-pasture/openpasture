@@ -4823,9 +4823,11 @@ version = "0.2.2"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.22.1",
  "chrono",
  "chrono-tz",
  "flate2",
+ "futures",
  "geo",
  "http-body-util",
  "op-analytics",

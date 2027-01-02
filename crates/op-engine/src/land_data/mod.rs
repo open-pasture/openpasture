@@ -1,4 +1,4 @@
-//! Land data: elevation, soil, weather, trees and satellite greenness for this farm's ground,
+//! Land data: elevation, soil, flood zones, weather, trees and satellite greenness for this farm's ground,
 //! imported onto one grid ([`grid::Grid`]) and kept here, so agents and the app
 //! read the farm's own copy and never wait on an outside service.
 //!
@@ -25,11 +25,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::Row;
 
-pub use area::{AreaLand, describe};
+pub use area::{AreaFlood, AreaLand, DayWeather, NOTES, day_weather, describe, flood, on_day};
 use grass::model::Look;
 use grid::Grid;
 pub use routes::{router, tool};
-use sources::{Pass, Services, SoilUnit};
+use sources::{FloodZone, Pass, Services, SoilUnit};
 
 /// Set to `off` and this server never asks the land services for anything.
 pub const ENV: &str = "OPENPASTURE_LAND_DATA";
@@ -56,18 +56,21 @@ pub enum Source {
     Weather,
     Trees,
     Satellite,
+    Flood,
 }
 
 impl DbEnum for Source {}
 
 impl Source {
-    pub const ALL: [Source; 5] = [Source::Elevation, Source::Soil, Source::Weather, Source::Trees, Source::Satellite];
+    /// In the order they are imported: the satellite's three years take longest.
+    pub const ALL: [Source; 6] = [Source::Elevation, Source::Soil, Source::Flood, Source::Weather, Source::Trees, Source::Satellite];
 
     /// Who to credit, and where it came from.
     pub fn provider(self) -> &'static str {
         match self {
             Source::Elevation => "USGS 3D Elevation Program",
             Source::Soil => "USDA NRCS soil survey (SSURGO)",
+            Source::Flood => "FEMA National Flood Hazard Layer",
             Source::Weather => "Open-Meteo",
             Source::Trees => "Meta and World Resources Institute canopy height v2 (CC BY 4.0)",
             Source::Satellite => "Copernicus Sentinel-2 and ESA WorldCover 2021, through Microsoft Planetary Computer",
@@ -116,7 +119,7 @@ impl SourceState {
             Status::Ready => match self.source {
                 Source::Satellite => older(chrono::Duration::hours(PASSES_EVERY_H)),
                 Source::Weather => older(chrono::Duration::hours(WEATHER_EVERY_H)),
-                Source::Elevation | Source::Soil | Source::Trees => false,
+                Source::Elevation | Source::Soil | Source::Flood | Source::Trees => false,
             },
             Status::Unavailable => false,
         }
@@ -221,8 +224,13 @@ async fn replace_grid(ctx: &Ctx, grid: Option<&Grid>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// This server was told to ask nobody about the farm's land.
+pub fn is_off() -> bool {
+    std::env::var(ENV).is_ok_and(|v| matches!(v.trim(), "off" | "0" | "false"))
+}
+
 pub fn spawn(ctx: &Ctx) {
-    if std::env::var(ENV).is_ok_and(|v| matches!(v.trim(), "off" | "0" | "false")) {
+    if is_off() {
         tracing::info!("land data is off ({ENV})");
         return;
     }
@@ -278,6 +286,7 @@ pub async fn reconcile(ctx: &Ctx, services: &Services, now: DateTime<Utc>) -> an
         let done = match source {
             Source::Elevation => import_elevation(ctx, services, &grid).await,
             Source::Soil => import_soil(ctx, services, &grid).await,
+            Source::Flood => import_flood(ctx, services, &grid).await,
             Source::Weather => import_weather(ctx, services, &grid, now).await,
             Source::Trees => import_trees(ctx, services, &grid).await,
             Source::Satellite => import_satellite(ctx, services, &grid, now).await,
@@ -358,6 +367,20 @@ async fn import_soil(ctx: &Ctx, services: &Services, g: &Grid) -> Imported {
     };
     let data = soil.cells.iter().flat_map(|c| c.to_le_bytes()).collect();
     put_layers(ctx, vec![("soil", data, serde_json::to_value(SoilMeta { units: soil.units })?)]).await?;
+    Ok(None)
+}
+
+#[derive(Serialize, Deserialize)]
+struct FloodMeta {
+    zones: Vec<FloodZone>,
+}
+
+async fn import_flood(ctx: &Ctx, services: &Services, g: &Grid) -> Imported {
+    let Some(flood) = sources::flood(services, g).await? else {
+        return Ok(Some("FEMA has no digital flood map for this ground.".into()));
+    };
+    let data = flood.cells.iter().flat_map(|c| c.to_le_bytes()).collect();
+    put_layers(ctx, vec![("flood", data, serde_json::to_value(FloodMeta { zones: flood.zones })?)]).await?;
     Ok(None)
 }
 
@@ -515,7 +538,9 @@ async fn put_scene(ctx: &Ctx, date: &str, items: &str, look: &Look) -> anyhow::R
 async fn layer(ctx: &Ctx, g: &Grid, name: &str) -> anyhow::Result<Option<(Vec<f32>, Value)>> {
     let Some(r) = sqlx::query("SELECT data, meta FROM land_layers WHERE name = ?").bind(name).fetch_optional(ctx.db()).await? else { return Ok(None) };
     let (data, meta): (Vec<u8>, String) = (r.try_get("data")?, r.try_get("meta")?);
-    let values: Vec<f32> = if name == "soil" {
+    let values: Vec<f32> = if matches!(name, "soil" | "flood") {
+        // Both keep an index into their meta's list, and the same code for none.
+        const { assert!(sources::NO_SOIL == sources::NO_ZONE) };
         data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).map(|v| if v == sources::NO_SOIL { f32::NAN } else { f32::from(v) }).collect()
     } else {
         data.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
