@@ -94,8 +94,8 @@ export function View3D({ map, flat, openSheet }: { map: MLMap; flat: boolean; op
   return (
     <>
       <Button small className="v3d" aria-pressed={on} title={on ? "Back to the flat map" : "See the lay of the land"} onClick={press}>3D</Button>
-      {up && planted && stored(d, "grass") && <Button small className="v3d" aria-pressed={low} title={low ? "Back up over the farm" : "Stand in the grass"} onClick={stand}>Eye level</Button>}
-      {up && slow && <span className="landerr">This device is too slow to draw the trees and grass.</span>}
+      {up && planted && (planted.herd() || stored(d, "grass")) && <Button small className="v3d" aria-pressed={low} title={low ? "Back up over the farm" : planted.herd() ? "Stand by your animals" : "Stand in the grass"} onClick={stand}>Eye level</Button>}
+      {up && slow && <span className="landerr">This device is too slow to draw the trees, the grass and the animals.</span>}
       {err && <span className="err landerr">{err}</span>}
     </>
   );

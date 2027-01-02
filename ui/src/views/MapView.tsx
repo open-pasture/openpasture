@@ -115,38 +115,31 @@ export function MapView() {
     // picks it instead (M), and a fingertip near it counts.
     const TAP_PX = 20;
     const animalAt = (e: MapMouseEvent) => {
-      if (!m.getLayer("animals")) return undefined;
-      if (!touchUI()) return views.has("herd") ? m.queryRenderedFeatures(e.point, { layers: ["animals"] })[0] : undefined;
-      const { x, y } = e.point;
-      const near = m.queryRenderedFeatures([[x - TAP_PX, y - TAP_PX], [x + TAP_PX, y + TAP_PX]], { layers: ["animals"] });
-      const d = (f: GeoJSON.Feature) => {
-        const p = m.project((f.geometry as GeoJSON.Point).coordinates as [number, number]);
-        return (p.x - x) ** 2 + (p.y - y) ** 2;
-      };
-      return near.sort((a, b) => d(a) - d(b))[0];
+      if (touchUI()) return animals.current?.at(e.point, TAP_PX);
+      return views.has("herd") ? animals.current?.at(e.point) : undefined;
     };
     // A tap that only let go of the picked animal doesn't open the paddock under it too.
     let unpicked = false;
     m.on("click", (e) => {
       if (modeRef.current.k !== "idle") return;
       if (touchUI()) {
-        const tapped = animalAt(e)?.properties?.id as string | undefined;
+        const tapped = animalAt(e);
         unpicked = !tapped && !!picked.get();
         // Its name by it, as hovering shows it with a mouse.
         hoverRef.current(tapped);
         return pickAnimal(tapped ?? null);
       }
-      const id = animalAt(e)?.properties?.id as string | undefined;
+      const id = animalAt(e);
       const c = id ? store.get().collars.find((x) => x.id === id) : undefined;
       if (!c) return;
       // This animal's page, not another herd's with the same tag.
-      const animals = store.get().animals;
-      location.hash = pageHash(pageKeys(animals)(animals.find((a) => a.id === c.animal_id || a.collar_id === c.id), c));
+      const all = store.get().animals;
+      location.hash = pageHash(pageKeys(all)(all.find((a) => a.id === c.animal_id || a.collar_id === c.id), c));
     });
     // Hovering an animal rings it and shows its name; nothing is labelled otherwise.
     m.on("mousemove", (e) => {
-      if (modeRef.current.k !== "idle" || !m.getLayer("animals")) return;
-      const id = m.queryRenderedFeatures(e.point, { layers: ["animals"] })[0]?.properties?.id as string | undefined;
+      if (modeRef.current.k !== "idle") return;
+      const id = animals.current?.at(e.point);
       if (id !== hovered.current) hoverRef.current(id);
     });
     m.on("mouseout", () => hovered.current && hoverRef.current(undefined));

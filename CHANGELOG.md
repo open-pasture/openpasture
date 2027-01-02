@@ -45,6 +45,13 @@ cut a release (see `docs/RELEASING.md`).
 - FEMA flood zones come with the farm's ground (United States): a map layer, a line in the paddock
   sheet, and part of what the agent reads.
 - Drawing a paddock or the farm boundary now opens its sheet, with what is known about that ground.
+- The herd in 3D: close up, every collared animal stands where its collar says, as cattle, sheep or goats
+  in the coat of the breed on its record, and calves as small as their birthday makes them. Each wears a
+  collar in the color of its state and is ringed when it needs you. It walks when its collar reports it
+  somewhere else, and hovering, clicking and tapping work as on the flat map. The boundary the collars
+  hold stands on its line as a curtain of light. "Eye level" now puts you down by the animals nearest the
+  middle of the map. Where an animal is comes from its collar, good to a few metres; its steps between two
+  reports, which way it faces and when it grazes are only drawn.
 - Security: dependency updates for RustSec advisories in lettre (SMTP alert email), cookie,
   rmcp, url, parquet, zip (file imports), serde_json and curve25519-dalek (command signing).
 - The herd panel says a herd is held only when its collars apply a boundary, and otherwise says

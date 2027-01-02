@@ -1,11 +1,16 @@
-// The 3D view's plants: every tree at its height, and the grass of the day as tall and as green as the
-// server's model has it, standing on the ground the map draws. One custom layer of the map, in plain
-// WebGL: a tree is a few hundred triangles near by and a few dozen far off; grass is drawn round the
-// eye only, thinner with distance, once it is close enough to be seen.
+// What stands in the 3D view, on the ground the map draws: every tree at its height, the grass of the
+// day as tall and as green as the server's model has it, the animals where their collars say, and the
+// boundary that holds them. One custom layer of the map, in plain WebGL: a tree is a few hundred
+// triangles near by and a few dozen far off; grass is drawn round the eye only, thinner with distance,
+// once it is close enough to be seen.
 
 import type { CustomLayerInterface, CustomRenderMethodInput, Map as MLMap } from "maplibre-gl";
+import type { Polygon, Species } from "../../api";
 import type { LandData, LandLayer, LandTrees } from "../../api/land";
+import { STANDING_ZOOM } from "../../map/standing";
+import { beast, BEAST_VERTEX } from "./beasts";
 import { TILE, type Heights } from "./dem";
+import { BEAST, type Herd } from "./herd";
 import { crown, GREEN, leafing, plots, random, SOIL, STRAW, TREE, TREE_VERTEX, type Mesh, type Plot, type Sward } from "./plants";
 import { shaders } from "./shaders";
 
@@ -15,6 +20,8 @@ export const DEM_ZOOM = 15;
 const EARTH_M = 2 * Math.PI * 6_371_008.8;
 // Tall on the screen, in pixels: a tree this big is drawn whole, or plainer.
 const NEAR_PX = 220, MID_PX = 45;
+// An animal taller than this on the screen is drawn whole.
+const WHOLE_PX = 45;
 // Grass: a square of it, its tufts, and how far it is drawn, metres.
 const SIDE = 8, TUFTS = 6500, BLADES = 5, REACH = 170, LITTER = 120, FULL_TO = 7;
 // Farther than this a blade is bent once, not twice.
@@ -109,6 +116,23 @@ export function lattice(h: Heights, grid: NonNullable<LandData["grid"]>) {
   return { nx, ny, z, per, from, step, at, width, height };
 }
 
+// A line on the ground as a strip standing on it, in steps short enough to follow the slope: metres east
+// and south, and 0 at its foot or 1 at its top, for both ends of every step. Two triangles each.
+const STEP_M = 4;
+export function curtain(rings: readonly (readonly { x: number; y: number }[])[]): Float32Array {
+  const out: number[] = [];
+  for (const r of rings)
+    for (let i = 0; i < r.length - 1; i++) {
+      const a = r[i], b = r[i + 1], n = Math.max(Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / STEP_M), 1);
+      const at = (k: number) => [a.x + ((b.x - a.x) * k) / n, a.y + ((b.y - a.y) * k) / n];
+      for (let k = 0; k < n; k++) {
+        const [p, q] = [at(k), at(k + 1)];
+        for (const [v, up] of [[p, 0], [q, 0], [q, 1], [p, 0], [q, 1], [p, 1]] as const) out.push(...v, up);
+      }
+    }
+  return new Float32Array(out);
+}
+
 type GL = WebGL2RenderingContext;
 interface Program { p: WebGLProgram; u: Record<string, WebGLUniformLocation | null> }
 
@@ -196,9 +220,11 @@ export class Scene implements CustomLayerInterface {
   private took = 0;
   private idle = false;
   private timer?: ReturnType<typeof setTimeout>;
+  private beasts!: { fine: Map<Species, Drawn>; plain: Map<Species, Drawn>; under: Drawn; list: WebGLBuffer };
+  private fence!: { vao: WebGLVertexArrayObject; points: WebGLBuffer; count: number; of?: Polygon };
   private still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  constructor(heights: Heights, private grid: NonNullable<LandData["grid"]>, private found: LandTrees | undefined, private giveUp: () => void) {
+  constructor(heights: Heights, private grid: NonNullable<LandData["grid"]>, private found: LandTrees | undefined, private giveUp: () => void, private herd?: Herd, private held: () => Polygon | undefined = () => undefined) {
     this.ground = lattice(heights, grid);
     this.at = [webX(grid.bbox[0]), webY(grid.bbox[3])];
     this.planted = plots(found?.trees ?? [], this.ground.at);
@@ -248,11 +274,20 @@ export class Scene implements CustomLayerInterface {
     const info = gl.getExtension("WEBGL_debug_renderer_info");
     if (NO_CARD.test(String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)))) this.stop();
     const src = shaders({ soil: SOIL, green: GREEN, straw: STRAW });
-    this.programs = { tree: program(gl, src.tree), shade: program(gl, src.shade), litter: program(gl, src.litter), grass: program(gl, src.grass) };
+    this.programs = { tree: program(gl, src.tree), shade: program(gl, src.shade), litter: program(gl, src.litter), grass: program(gl, src.grass), beast: program(gl, src.beast), under: program(gl, src.under), fence: program(gl, src.fence) };
     const list = buffer(gl, this.planted.data), leaves = gl.createBuffer();
     const tree = (m: Mesh) => drawn(gl, m.vertices, m.indices, [[0, 3, 0], [1, 2, 3], [2, 3, 5]], TREE_VERTEX);
     const corners = new Float32Array([-1, -1, 1, -1, 1, 1, -1, 1]), two = new Uint16Array([0, 1, 2, 0, 2, 3]);
     this.trees = { near: tree(crown(110, 7)), mid: tree(crown(34, 0)), far: tree(crown(11, 0)), shade: drawn(gl, corners, two, [[0, 2, 0]], 2), list, leaves };
+
+    // Made when one is there to draw.
+    this.beasts = { fine: new Map(), plain: new Map(), under: drawn(gl, corners, two, [[0, 2, 0]], 2), list: gl.createBuffer() };
+    this.fence = { vao: gl.createVertexArray(), points: gl.createBuffer(), count: 0 };
+    gl.bindVertexArray(this.fence.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.fence.points);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+    gl.bindVertexArray(null);
 
     // The plain shape of each blade's points first, then the finer one.
     const blades: number[] = [], plainer: number[] = [], finer: number[] = [], r = random(3);
@@ -290,8 +325,8 @@ export class Scene implements CustomLayerInterface {
     if (!gl) return;
     for (const p of Object.values(this.programs)) gl.deleteProgram(p.p);
     for (const t of [this.heights, this.leaf, this.cells]) gl.deleteTexture(t ?? null);
-    for (const b of [this.trees.list, this.trees.leaves]) gl.deleteBuffer(b);
-    for (const d of [this.trees.near, this.trees.mid, this.trees.far, this.trees.shade, this.tufts, this.litter]) gl.deleteVertexArray(d.vao);
+    for (const b of [this.trees.list, this.trees.leaves, this.beasts.list, this.fence.points]) gl.deleteBuffer(b);
+    for (const d of [this.trees.near, this.trees.mid, this.trees.far, this.trees.shade, this.tufts, this.litter, this.fence, this.beasts.under, ...this.beasts.fine.values(), ...this.beasts.plain.values()]) gl.deleteVertexArray(d.vao);
   }
 
   render(context: WebGLRenderingContext | WebGL2RenderingContext, view: CustomRenderMethodInput) {
@@ -325,6 +360,13 @@ export class Scene implements CustomLayerInterface {
       .filter(({ p }) => sees(p.x, p.y, p.z + 12, PLOT_R + 20))
       .sort((a, b) => a.far - b.far);
     const grown = this.sward ? this.near(eye, sees) : [];
+    const going = this.herd?.step(performance.now(), this.still) ?? false, per_m = (far: number) => 1 / (far * pixel);
+    const beasts = this.herd?.seen(eye, sees, per_m, this.rough ? Infinity : WHOLE_PX);
+    const css = this.map!.getCanvas(), [wide, high] = [css.clientWidth, css.clientHeight];
+    this.herd?.onScreen(eye, (x, y, z) => {
+      const at = (r: number) => m[r] * x + m[4 + r] * y + m[8 + r] * z + m[12 + r], w = at(3);
+      return w > 0 ? [(at(0) / w + 1) * 0.5 * wide, (1 - at(1) / w) * 0.5 * high] : undefined;
+    }, (far) => per_m(far) * (high / gl.drawingBufferHeight));
 
     // What lies flat goes first and hides nothing.
     gl.depthMask(false);
@@ -345,6 +387,13 @@ export class Scene implements CustomLayerInterface {
       begin(this.programs.shade);
       for (const { p, far } of plotsSeen) if (TALL / (far * pixel) > 12) this.stand(gl, this.trees.shade, p);
     }
+    const under = (ring: number) => {
+      for (const s of beasts?.seen ?? []) {
+        gl.uniform1f(begin(this.programs.under).u_ring, ring);
+        for (const rows of [s.fine, s.plain]) this.herdOf(gl, this.beasts.under, rows);
+      }
+    };
+    under(0);
     gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.depthMask(true);
 
@@ -362,6 +411,19 @@ export class Scene implements CustomLayerInterface {
         this.stand(gl, px > NEAR_PX && !this.rough ? this.trees.near : px > MID_PX && !this.rough ? this.trees.mid : this.trees.far, p);
       }
     }
+    for (const s of beasts?.seen ?? []) {
+      const u = begin(this.programs.beast);
+      gl.uniform1f(u.u_wool, s.species === "sheep" ? 1 : 0);
+      for (const [rows, kind] of [[s.fine, "fine"], [s.plain, "plain"]] as const) {
+        if (!rows.length) continue;
+        let d = this.beasts[kind].get(s.species);
+        if (!d) {
+          const made = beast(s.species, kind === "fine");
+          this.beasts[kind].set(s.species, (d = drawn(gl, made.vertices, made.indices, [[0, 3, 0], [1, 3, 3], [2, 3, 6]], BEAST_VERTEX)));
+        }
+        this.herdOf(gl, d, rows);
+      }
+    }
     if (grown.length) {
       const u = begin(this.programs.grass);
       gl.uniform1f(u.u_side, SIDE);
@@ -375,9 +437,19 @@ export class Scene implements CustomLayerInterface {
         gl.drawElementsInstanced(gl.TRIANGLES, fine ? this.tufts.count - this.plainer : this.plainer, gl.UNSIGNED_SHORT, fine ? this.plainer * 2 : 0, Math.ceil(TUFTS * part));
       }
     }
+    // What one sees through, last.
+    gl.depthMask(false);
+    if (beasts?.ringed) under(1);
+    this.fenced(gl);
+    if (this.fence.count) {
+      gl.uniform3fv(begin(this.programs.fence).u_tone, [0.62, 0.84, 0.38]);
+      gl.bindVertexArray(this.fence.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, this.fence.count);
+    }
+    gl.depthMask(true);
     gl.bindVertexArray(null);
     gl.activeTexture(gl.TEXTURE0);
-    if (grown.length && !this.still) this.blow();
+    if (!this.still && (grown.length || beasts?.big || (going && this.map!.getZoom() > STANDING_ZOOM))) this.blow();
     else this.drew = 0;
     this.weigh(gl, began);
   }
@@ -433,6 +505,33 @@ export class Scene implements CustomLayerInterface {
         if (any) out.push({ x, y, far });
       }
     return out.sort((a, b) => a.far - b.far);
+  }
+
+  // The boundary that holds the herd now, when it is another than last time.
+  private fenced(gl: GL) {
+    const g = this.held();
+    if (g === this.fence.of) return;
+    this.fence.of = g;
+    const line = curtain((g?.coordinates ?? []).map((r) => r.map((p) => this.spot(p[0], p[1]))));
+    this.fence.count = line.length / 3;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.fence.points);
+    gl.bufferData(gl.ARRAY_BUFFER, line, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+  }
+
+  // A place on the map in metres east and south of the grid's corner.
+  spot(lng: number, lat: number) {
+    return { x: (webX(lng) - this.at[0]) / this.ground.per[0], y: (webY(lat) - this.at[1]) / this.ground.per[1] };
+  }
+
+  // A species' animals, in a shape.
+  private herdOf(gl: GL, d: Drawn, rows: Float32Array) {
+    if (!rows.length) return;
+    gl.bindVertexArray(d.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.beasts.list);
+    gl.bufferData(gl.ARRAY_BUFFER, rows, gl.STREAM_DRAW);
+    for (const [at, size, from] of [[3, 4, 0], [4, 4, 4], [5, 2, 8], [6, 4, 10], [7, 3, 14], [8, 4, 17]] as const) each(gl, at, size, BEAST, from);
+    gl.drawElementsInstanced(gl.TRIANGLES, d.count, gl.UNSIGNED_SHORT, 0, rows.length / BEAST);
   }
 
   // One square's trees, in a shape.

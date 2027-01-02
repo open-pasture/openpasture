@@ -7,6 +7,7 @@ import { createElement } from "react";
 import type { Map as MLMap, MapMouseEvent } from "maplibre-gl";
 import type { OverlayCtx, OverlayHandle } from "../../map/overlays";
 import type { DrawGeometry } from "../../map/drawn";
+import { animalsOn } from "../../map/standing";
 import { featuresApi } from "../../api/d";
 import type { FeatureGeometry, MapFeature } from "../../api";
 import { features, putFeature } from "../../store/d";
@@ -93,7 +94,7 @@ export function mountFeatures(ctx: OverlayCtx): OverlayHandle {
   const hitAt = (e: MapMouseEvent): string | undefined => {
     if (toolRunning(map)) return undefined;
     // An animal on top wins (it opens its own page).
-    if (map.getLayer("animals") && map.queryRenderedFeatures(e.point, { layers: ["animals"] }).length) return undefined;
+    if (animalsOn(map)?.at(e.point)) return undefined;
     const layers = CLICKABLE.filter((l) => map.getLayer(l));
     const hits = map.queryRenderedFeatures(e.point, { layers });
     hits.sort((a, b) => CLICKABLE.indexOf(a.layer.id) - CLICKABLE.indexOf(b.layer.id));

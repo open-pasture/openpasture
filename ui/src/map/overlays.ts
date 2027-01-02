@@ -174,8 +174,10 @@ export class Rings {
     if (!this.map.getLayer(id)) {
       if (!ids.length || !this.map.getSource("animals")) return;
       if (!this.map.hasImage(id)) this.map.addImage(id, ringImage(TONES[tone]), { pixelRatio: PR });
+      // As far in as the squares go: closer, the 3D view draws its own (animals.ts).
+      const { maxzoom = 24 } = this.map.getLayer("animals") ?? {};
       this.map.addLayer(
-        { id, type: "symbol", source: "animals", layout: { "icon-image": id, "icon-size": ANIMAL_SIZE as unknown as ExpressionSpecification, "icon-allow-overlap": true, "icon-ignore-placement": true } },
+        { id, type: "symbol", source: "animals", maxzoom, layout: { "icon-image": id, "icon-size": ANIMAL_SIZE as unknown as ExpressionSpecification, "icon-allow-overlap": true, "icon-ignore-placement": true } },
         this.map.getLayer("slot-top") ? "slot-top" : undefined,
       );
     }
