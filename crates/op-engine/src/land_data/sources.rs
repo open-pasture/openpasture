@@ -6,10 +6,12 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use anyhow::{Context as _, bail, ensure};
+use chrono::NaiveDate;
 use op_geo::LonLat;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::grass::model::{Day, Look};
 use super::grid::Grid;
 
 /// Where each service is. Tests point these at a server of their own.
@@ -23,6 +25,9 @@ pub struct Services {
     pub passes: String,
     /// Crops of one pass on a bbox (`{bbox}/{nx}x{ny}.npy`).
     pub crop: String,
+    /// Open-Meteo's past days (`archive`) and its forecast.
+    pub weather_past: String,
+    pub weather_ahead: String,
     /// Wait before the first retry; three times that before the second.
     pub retry: Duration,
 }
@@ -34,6 +39,8 @@ impl Default for Services {
             soil: "https://sdmdataaccess.sc.egov.usda.gov/Tabular/post.rest".into(),
             passes: "https://planetarycomputer.microsoft.com/api/stac/v1/search".into(),
             crop: "https://planetarycomputer.microsoft.com/api/data/v1/item/bbox".into(),
+            weather_past: "https://archive-api.open-meteo.com/v1/archive".into(),
+            weather_ahead: "https://api.open-meteo.com/v1/forecast".into(),
             retry: Duration::from_secs(3),
         }
     }
@@ -219,6 +226,10 @@ pub struct SoilUnit {
     /// dry matter per hectare. The whole year's growth, not standing grass.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub production_kg_ha_yr: Option<f64>,
+    /// What USDA rates this soil to yield as pasture or hay in a normal year, kg
+    /// of dry matter per hectare: what a well-run farm gets off it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pasture_kg_ha_yr: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ecological_site: Option<String>,
 }
@@ -231,6 +242,9 @@ pub struct Soil {
 
 pub const NO_SOIL: u16 = u16::MAX;
 const KG_HA_PER_LB_ACRE: f64 = 1.12085;
+/// USDA's animal unit month is 790 lb of dry forage; its hay tons are 12 % water.
+const LB_PER_AUM: f64 = 790.0;
+const LB_PER_HAY_TON: f64 = 2000.0 * 0.88;
 
 /// The soil survey on the grid; `None` where there is no survey.
 pub async fn soil(s: &Services, g: &Grid) -> anyhow::Result<Option<Soil>> {
@@ -255,12 +269,22 @@ pub async fn soil(s: &Services, g: &Grid) -> anyhow::Result<Option<Soil>> {
         return Ok(None);
     }
     let keys = by_key.keys().map(String::as_str).collect::<Vec<_>>().join(",");
+    // A yield over `most` is a slip in the survey (180 AUM of cantaloupe).
+    let yields = |crop: &str, most: u32| {
+        format!(
+            "(SELECT SUM(c.comppct_r*y.v)/NULLIF(SUM(c.comppct_r),0) FROM component c \
+              JOIN (SELECT cokey, AVG(nonirryield_r) AS v FROM cocropyld WHERE {crop} AND nonirryield_r BETWEEN 0.1 AND {most} GROUP BY cokey) y \
+              ON y.cokey=c.cokey WHERE c.mukey=mu.mukey)"
+        )
+    };
+    let (pasture, hay) = (yields("yldunits='AUM'", 20), yields("yldunits='Tons' AND cropname LIKE 'Grass%hay'", 12));
     let rows = soil_query(
         s,
         &format!(
             "SELECT mu.mukey, mu.muname, ma.drclassdcd, ma.flodfreqdcd, ma.aws0100wta, \
              (SELECT SUM(c.comppct_r*c.rsprod_r)/NULLIF(SUM(CASE WHEN c.rsprod_r IS NOT NULL THEN c.comppct_r END),0) \
               FROM component c WHERE c.mukey=mu.mukey) AS rsprod, \
+             {pasture} AS pasture_aum, {hay} AS hay_tons, \
              (SELECT TOP 1 e.ecoclassname FROM component c JOIN coecoclass e ON e.cokey=c.cokey \
               WHERE c.mukey=mu.mukey AND e.ecoclasstypename LIKE 'NRCS Rangeland%' ORDER BY c.comppct_r DESC) AS ecosite \
              FROM mapunit mu JOIN muaggatt ma ON ma.mukey=mu.mukey WHERE mu.mukey IN ({keys}) ORDER BY mu.mukey"
@@ -285,6 +309,12 @@ pub async fn soil(s: &Services, g: &Grid) -> anyhow::Result<Option<Soil>> {
             flooding: text("flodfreqdcd"),
             available_water_cm: num("aws0100wta"),
             production_kg_ha_yr: num("rsprod").map(|v| (v * KG_HA_PER_LB_ACRE).round()),
+            // Bottomland is often rated low for the one grass it was surveyed under: the better of the two.
+            pasture_kg_ha_yr: [num("pasture_aum").map(|v| v * LB_PER_AUM), num("hay_tons").map(|v| v * LB_PER_HAY_TON)]
+                .into_iter()
+                .flatten()
+                .reduce(f64::max)
+                .map(|v| (v * KG_HA_PER_LB_ACRE).round()),
             ecological_site: text("ecosite"),
         });
     }
@@ -318,6 +348,52 @@ fn wkt_rings(wkt: &str) -> Vec<Vec<LonLat>> {
         .collect()
 }
 
+// ---- weather: Open-Meteo --------------------------------------------------
+
+/// Days the forecast service gives back as well: they fill in what the past
+/// service, some days behind, doesn't have yet.
+pub const BACK_DAYS: i64 = 10;
+
+/// The daily weather over the farm from `from` to a week past `today`. The
+/// farm's middle is sent to a hundredth of a degree: the weather is no finer.
+pub async fn weather(s: &Services, g: &Grid, from: NaiveDate, today: NaiveDate) -> anyhow::Result<Vec<Day>> {
+    let [w, so, e, n] = g.bbox();
+    let ask = |url: &str, more: [(&'static str, String); 2]| -> anyhow::Result<_> {
+        Ok(client()?.get(url).query(&[("latitude", format!("{:.2}", (so + n) / 2.0)), ("longitude", format!("{:.2}", (w + e) / 2.0))]).query(&more).query(&[
+            ("daily", "temperature_2m_min,temperature_2m_max,precipitation_sum,shortwave_radiation_sum,et0_fao_evapotranspiration"),
+            ("timezone", "UTC"),
+        ]))
+    };
+    let mut days = BTreeMap::new();
+    if from < today - chrono::Duration::days(BACK_DAYS) {
+        let to = today - chrono::Duration::days(1);
+        let req = ask(&s.weather_past, [("start_date", from.to_string()), ("end_date", to.to_string())])?;
+        days.extend(weather_days(&fetch(s, req).await?)?);
+    }
+    let ahead = super::grass::model::WEEK + 1;
+    let req = ask(&s.weather_ahead, [("past_days", BACK_DAYS.to_string()), ("forecast_days", ahead.to_string())])?;
+    days.extend(weather_days(&fetch(s, req).await?)?);
+    ensure!(!days.is_empty(), "the weather service had no days");
+    Ok(days.into_values().collect())
+}
+
+/// The days that are whole: one the service hasn't finished has nulls.
+fn weather_days(body: &[u8]) -> anyhow::Result<BTreeMap<NaiveDate, Day>> {
+    let v: Value = serde_json::from_slice(body).context("reading the weather")?;
+    let d = &v["daily"];
+    let mut out = BTreeMap::new();
+    for (i, date) in d["time"].as_array().context("the weather has no days")?.iter().enumerate() {
+        let date: NaiveDate = date.as_str().unwrap_or_default().parse().context("the weather has an odd date")?;
+        let num = |k: &str| d[k][i].as_f64();
+        let all =
+            (num("temperature_2m_min"), num("temperature_2m_max"), num("precipitation_sum"), num("shortwave_radiation_sum"), num("et0_fao_evapotranspiration"));
+        if let (Some(temp_min_c), Some(temp_max_c), Some(rain_mm), Some(sun_mj_m2), Some(et0_mm)) = all {
+            out.insert(date, Day { date, temp_min_c, temp_max_c, rain_mm, sun_mj_m2, et0_mm });
+        }
+    }
+    Ok(out)
+}
+
 // ---- satellite: Sentinel-2 ------------------------------------------------
 
 /// Passes cloudier than this over the whole image aren't fetched.
@@ -334,7 +410,7 @@ pub struct Pass {
 }
 
 /// Images between two UTC days, newest first.
-pub async fn passes(s: &Services, g: &Grid, from: chrono::NaiveDate, to: chrono::NaiveDate) -> anyhow::Result<Vec<Pass>> {
+pub async fn passes(s: &Services, g: &Grid, from: NaiveDate, to: NaiveDate) -> anyhow::Result<Vec<Pass>> {
     const PAGE: usize = 1000;
     let req = client()?.post(&s.passes).json(&json!({
         "collections": ["sentinel-2-l2a"],
@@ -363,13 +439,16 @@ pub async fn passes(s: &Services, g: &Grid, from: chrono::NaiveDate, to: chrono:
         .collect())
 }
 
-/// NDVI per cell in one image; NaN under cloud, shadow, snow or water, and past the image's edge.
-pub async fn ndvi(s: &Services, g: &Grid, pass: &Pass) -> anyhow::Result<Vec<f32>> {
+/// What one image shows of each cell; NaN under cloud, shadow, snow or water,
+/// and past the image's edge.
+pub async fn look(s: &Services, g: &Grid, pass: &Pass) -> anyhow::Result<Look> {
     let req = client()?.get(format!("{}/{}/{}x{}.npy", s.crop, bbox_text(g), g.nx, g.ny)).query(&[
         ("collection", "sentinel-2-l2a"),
         ("item", pass.id.as_str()),
         ("assets", "B04"),
         ("assets", "B08"),
+        ("assets", "B11"),
+        ("assets", "B12"),
         ("assets", "SCL"),
         ("asset_as_band", "true"),
         ("nodata", "0"),
@@ -377,28 +456,71 @@ pub async fn ndvi(s: &Services, g: &Grid, pass: &Pass) -> anyhow::Result<Vec<f32
     ]);
     let bands = npy_u16(&fetch(s, req).await?, g.nx, g.ny).context("reading a satellite image")?;
     let n = g.len();
-    Ok((0..n).map(|i| cell_ndvi(bands[i], bands[n + i], bands[2 * n + i], pass.offset)).collect())
+    let index = |low: usize, high: usize| (0..n).map(|i| cell_index(bands[low * n + i], bands[high * n + i], bands[4 * n + i], pass.offset)).collect();
+    Ok(Look { ndvi: index(0, 1), ndti: index(3, 2) })
 }
 
-/// `class` is Sentinel-2's own scene classification: only 4 (plants) and 5 (bare ground) count.
-fn cell_ndvi(red: u16, nir: u16, class: u16, offset: f32) -> f32 {
-    if red == 0 || nir == 0 || !matches!(class, 4 | 5) {
+/// How much brighter `high` is than `low`, for what they add up to. `class` is Sentinel-2's own
+/// scene classification: only 4 (plants) and 5 (bare ground) count.
+fn cell_index(low: u16, high: u16, class: u16, offset: f32) -> f32 {
+    if low == 0 || high == 0 || !matches!(class, 4 | 5) {
         return f32::NAN;
     }
-    let (r, n) = ((f32::from(red) - offset).max(0.0), (f32::from(nir) - offset).max(0.0));
-    if r + n > 0.0 { (n - r) / (n + r) } else { f32::NAN }
+    let (l, h) = ((f32::from(low) - offset).max(0.0), (f32::from(high) - offset).max(0.0));
+    if l + h > 0.0 { (h - l) / (h + l) } else { f32::NAN }
 }
 
-/// A NumPy file of little-endian u16, bands first: red, near infrared, scene class, and maybe a mask.
+/// Bands asked for in an image: red, near infrared, the two shortwave infrared, scene class.
+const BANDS: usize = 5;
+
+/// What ESA WorldCover (10 m, 2021, from Sentinel-1 and 2) says covers each
+/// cell: its class number, NaN where it has none. See [`no_grass`].
+pub async fn cover(s: &Services, g: &Grid) -> anyhow::Result<Vec<f32>> {
+    let req = client()?.post(&s.passes).json(&json!({
+        "collections": ["esa-worldcover"],
+        "bbox": g.bbox(),
+        "limit": 20,
+        "fields": { "include": ["id"], "exclude": ["assets", "links", "geometry"] },
+    }));
+    let v: Value = serde_json::from_slice(&fetch(s, req).await?).context("reading the list of land cover maps")?;
+    let mut out = vec![f32::NAN; g.len()];
+    // A farm over the edge of a map has two. The 2020 maps were made another way.
+    for id in v["features"].as_array().into_iter().flatten().filter_map(|f| f["id"].as_str()).filter(|id| id.contains("_2021_")) {
+        let req = client()?.get(format!("{}/{}/{}x{}.npy", s.crop, bbox_text(g), g.nx, g.ny)).query(&[
+            ("collection", "esa-worldcover"),
+            ("item", id),
+            ("assets", "map"),
+            ("asset_as_band", "true"),
+            ("nodata", "0"),
+            ("resampling", "nearest"),
+        ]);
+        let b = fetch(s, req).await?;
+        let classes = npy(&b, "'|u1'", 1, g.nx, g.ny).context("reading a land cover map")?;
+        out.iter_mut().zip(classes).filter(|(_, c)| **c != 0).for_each(|(o, c)| *o = f32::from(*c));
+    }
+    Ok(out)
+}
+
+/// WorldCover's trees, buildings and roads, open water and mangroves: nothing there to graze.
+pub fn no_grass(class: f32) -> bool {
+    [10.0, 50.0, 80.0, 95.0].contains(&class)
+}
+
+/// A NumPy file of little-endian u16, bands first: [`BANDS`], and maybe a mask.
 fn npy_u16(b: &[u8], nx: usize, ny: usize) -> anyhow::Result<Vec<u16>> {
+    Ok(npy(b, "'<u2'", BANDS, nx, ny)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect())
+}
+
+/// The bytes of the first `bands` bands of a NumPy file of `kind` numbers, which has that many or one more, a mask.
+fn npy<'a>(b: &'a [u8], kind: &str, bands: usize, nx: usize, ny: usize) -> anyhow::Result<&'a [u8]> {
     ensure!(b.starts_with(b"\x93NUMPY\x01"), "not a NumPy file");
     let head = 10 + u16::from_le_bytes(le(b, 8)?) as usize;
     let header = std::str::from_utf8(b.get(10..head).context("the file is cut short")?)?;
-    ensure!(header.contains("'<u2'") && header.contains("'fortran_order': False"), "unexpected number format: {header}");
-    let shaped = [3, 4].iter().any(|k| header.contains(&format!("({k}, {ny}, {nx})")));
+    ensure!(header.contains(kind) && header.contains("'fortran_order': False"), "unexpected number format: {header}");
+    let shaped = [bands, bands + 1].iter().any(|k| header.contains(&format!("({k}, {ny}, {nx})")));
     ensure!(shaped, "unexpected shape: {header}");
-    let data = b.get(head..head + 3 * nx * ny * 2).context("the file is cut short")?;
-    Ok(data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect())
+    let wide = if kind == "'|u1'" { 1 } else { 2 };
+    b.get(head..head + bands * nx * ny * wide).context("the file is cut short")
 }
 
 #[cfg(test)]
@@ -408,12 +530,12 @@ mod tests {
     #[test]
     fn reflectance_offset_comes_off_before_ndvi() {
         // Bare ratio would say 0.17; the ground is at 0.28.
-        assert!((cell_ndvi(2000, 2782, 4, 1000.0) - 0.281).abs() < 0.001);
-        assert!((cell_ndvi(1000, 1782, 4, 0.0) - 0.281).abs() < 0.001);
+        assert!((cell_index(2000, 2782, 4, 1000.0) - 0.281).abs() < 0.001);
+        assert!((cell_index(1000, 1782, 4, 0.0) - 0.281).abs() < 0.001);
         for class in [0, 1, 2, 3, 6, 7, 8, 9, 10, 11] {
-            assert!(cell_ndvi(2000, 3000, class, 1000.0).is_nan(), "class {class}");
+            assert!(cell_index(2000, 3000, class, 1000.0).is_nan(), "class {class}");
         }
-        assert!(cell_ndvi(0, 0, 4, 1000.0).is_nan());
+        assert!(cell_index(0, 0, 4, 1000.0).is_nan());
     }
 
     #[test]

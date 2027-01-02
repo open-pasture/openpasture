@@ -1,4 +1,4 @@
-//! Land data: elevation, soil and satellite greenness for this farm's ground,
+//! Land data: elevation, soil, weather and satellite greenness for this farm's ground,
 //! imported onto one grid ([`grid::Grid`]) and kept here, so agents and the app
 //! read the farm's own copy and never wait on an outside service.
 //!
@@ -8,6 +8,7 @@
 //! the same case: something is missing, so it is fetched.
 
 mod area;
+pub mod grass;
 pub mod grid;
 mod routes;
 pub mod sources;
@@ -24,6 +25,7 @@ use serde_json::{Value, json};
 use sqlx::Row;
 
 pub use area::{AreaLand, describe};
+use grass::model::Look;
 use grid::Grid;
 pub use routes::{router, tool};
 use sources::{Pass, Services, SoilUnit};
@@ -38,7 +40,9 @@ const SETTLE_S: i64 = 5;
 const RETRY_MIN: i64 = 60;
 /// How often to look for new satellite passes.
 const PASSES_EVERY_H: i64 = 12;
-/// Satellite history kept, years.
+/// How often to ask for the weather again.
+const WEATHER_EVERY_H: i64 = 6;
+/// Satellite and weather history kept, years.
 pub const HISTORY_YEARS: i32 = 3;
 /// Satellite days fetched at once.
 const AT_ONCE: usize = 3;
@@ -48,20 +52,22 @@ const AT_ONCE: usize = 3;
 pub enum Source {
     Elevation,
     Soil,
+    Weather,
     Satellite,
 }
 
 impl DbEnum for Source {}
 
 impl Source {
-    pub const ALL: [Source; 3] = [Source::Elevation, Source::Soil, Source::Satellite];
+    pub const ALL: [Source; 4] = [Source::Elevation, Source::Soil, Source::Weather, Source::Satellite];
 
     /// Who to credit, and where it came from.
     pub fn provider(self) -> &'static str {
         match self {
             Source::Elevation => "USGS 3D Elevation Program",
             Source::Soil => "USDA NRCS soil survey (SSURGO)",
-            Source::Satellite => "Copernicus Sentinel-2, through Microsoft Planetary Computer",
+            Source::Weather => "Open-Meteo",
+            Source::Satellite => "Copernicus Sentinel-2 and ESA WorldCover 2021, through Microsoft Planetary Computer",
         }
     }
 }
@@ -104,7 +110,11 @@ impl SourceState {
             // Importing: the server stopped part way (only one task imports).
             Status::Pending | Status::Importing => true,
             Status::Failed => older(chrono::Duration::minutes(RETRY_MIN)),
-            Status::Ready => self.source == Source::Satellite && older(chrono::Duration::hours(PASSES_EVERY_H)),
+            Status::Ready => match self.source {
+                Source::Satellite => older(chrono::Duration::hours(PASSES_EVERY_H)),
+                Source::Weather => older(chrono::Duration::hours(WEATHER_EVERY_H)),
+                Source::Elevation | Source::Soil => false,
+            },
             Status::Unavailable => false,
         }
     }
@@ -188,7 +198,7 @@ pub async fn load_grid(ctx: &Ctx) -> anyhow::Result<Option<Grid>> {
 /// Start over on `grid`: values on the old one say nothing about its cells.
 async fn replace_grid(ctx: &Ctx, grid: Option<&Grid>) -> anyhow::Result<()> {
     let mut tx = op_core::store::begin_immediate(ctx.db()).await?;
-    for table in ["land_grid", "land_sources", "land_layers", "land_scenes"] {
+    for table in ["land_grid", "land_sources", "land_layers", "land_scenes", "land_weather", "land_grass"] {
         sqlx::query(&format!("DELETE FROM {table}")).execute(&mut *tx).await?;
     }
     if let Some(g) = grid {
@@ -258,13 +268,14 @@ pub async fn reconcile(ctx: &Ctx, services: &Services, now: DateTime<Utc>) -> an
     };
     for state in states(ctx).await?.into_iter().filter(|s| s.due(now)) {
         let source = state.source;
-        // A look for new passes over a full history isn't an import.
-        if !(source == Source::Satellite && state.status == Status::Ready) {
+        // A look for new passes or days over a full history isn't an import.
+        if state.status != Status::Ready {
             set_status(ctx, source, Status::Importing, None).await?;
         }
         let done = match source {
             Source::Elevation => import_elevation(ctx, services, &grid).await,
             Source::Soil => import_soil(ctx, services, &grid).await,
+            Source::Weather => import_weather(ctx, services, &grid, now).await,
             Source::Satellite => import_satellite(ctx, services, &grid, now).await,
         };
         match done {
@@ -276,7 +287,7 @@ pub async fn reconcile(ctx: &Ctx, services: &Services, now: DateTime<Utc>) -> an
             }
         }
     }
-    Ok(())
+    grass::refresh(ctx, &grid, now).await
 }
 
 /// `None` when done, or why the source has nothing here.
@@ -346,17 +357,52 @@ async fn import_soil(ctx: &Ctx, services: &Services, g: &Grid) -> Imported {
     Ok(None)
 }
 
-const NO_NDVI: u8 = u8::MAX;
-
-fn ndvi_code(v: f32) -> u8 {
-    if v.is_nan() { NO_NDVI } else { ((v + 0.2) * 200.0).round().clamp(0.0, 254.0) as u8 }
+async fn import_weather(ctx: &Ctx, services: &Services, g: &Grid, now: DateTime<Utc>) -> Imported {
+    let today = now.date_naive();
+    let first = today - chrono::Months::new(12 * HISTORY_YEARS as u32);
+    // From the last past day stored: a day that was still a forecast then is asked again.
+    let last: Option<String> =
+        sqlx::query_scalar("SELECT MAX(w.date) FROM land_weather w JOIN land_sources s ON s.source = 'weather' WHERE w.date < s.updated_at")
+            .fetch_one(ctx.db())
+            .await?;
+    let from = last.map(|d| d.parse::<chrono::NaiveDate>()).transpose()?.map_or(first, |d| (d - chrono::Duration::days(1)).max(first));
+    let days = sources::weather(services, g, from, today).await?;
+    let mut tx = op_core::store::begin_immediate(ctx.db()).await?;
+    for d in days {
+        sqlx::query("INSERT OR REPLACE INTO land_weather (date, temp_min_c, temp_max_c, rain_mm, sun_mj_m2, et0_mm) VALUES (?, ?, ?, ?, ?, ?)")
+            .bind(d.date.to_string())
+            .bind(d.temp_min_c)
+            .bind(d.temp_max_c)
+            .bind(d.rain_mm)
+            .bind(d.sun_mj_m2)
+            .bind(d.et0_mm)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query("DELETE FROM land_weather WHERE date < ?").bind(first.to_string()).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(None)
 }
 
-fn ndvi_value(c: u8) -> f32 {
-    if c == NO_NDVI { f32::NAN } else { f32::from(c) / 200.0 - 0.2 }
+const NO_INDEX: u8 = u8::MAX;
+
+/// NDVI or NDTI as a byte.
+fn index_code(v: f32) -> u8 {
+    if v.is_nan() { NO_INDEX } else { ((v + 0.2) * 200.0).round().clamp(0.0, 254.0) as u8 }
+}
+
+fn index_value(c: u8) -> f32 {
+    if c == NO_INDEX { f32::NAN } else { f32::from(c) / 200.0 - 0.2 }
 }
 
 async fn import_satellite(ctx: &Ctx, services: &Services, g: &Grid, now: DateTime<Utc>) -> Imported {
+    // Once: the map doesn't change. Without it trees count as grass, as where there is no map, and it is asked for next time.
+    if layer(ctx, g, "cover").await?.is_none() {
+        match sources::cover(services, g).await {
+            Ok(c) => put_layers(ctx, vec![("cover", f32_blob(&c), json!({ "unit": "ESA WorldCover 2021 class" }))]).await?,
+            Err(e) => tracing::warn!("land data: no map of trees and buildings yet: {e:#}"),
+        }
+    }
     let today = now.date_naive();
     let first = today - chrono::Months::new(12 * HISTORY_YEARS as u32);
     // Images by day, newest first. A year a request, so no answer is cut off.
@@ -388,11 +434,11 @@ async fn import_satellite(ctx: &Ctx, services: &Services, g: &Grid, now: DateTim
         let mut set = tokio::task::JoinSet::new();
         for (date, ids, images) in batch.iter().cloned() {
             let (services, g) = (services.clone(), *g);
-            set.spawn(async move { (date, ids, day_ndvi(&services, &g, &images).await) });
+            set.spawn(async move { (date, ids, day_look(&services, &g, &images).await) });
         }
         while let Some(res) = set.join_next().await {
-            let (date, ids, ndvi) = res?;
-            match ndvi {
+            let (date, ids, look) = res?;
+            match look {
                 Ok(v) => put_scene(ctx, &date, &ids, &v).await?,
                 Err(e) => {
                     failed += 1;
@@ -418,31 +464,33 @@ async fn import_satellite(ctx: &Ctx, services: &Services, g: &Grid, now: DateTim
     Ok(None)
 }
 
-/// One day's NDVI: each cell from the first image that saw it clear.
-async fn day_ndvi(services: &Services, g: &Grid, images: &[Pass]) -> anyhow::Result<Vec<f32>> {
-    let mut out = vec![f32::NAN; g.len()];
+/// What one day's pass saw: each cell from the first image that saw it clear.
+async fn day_look(services: &Services, g: &Grid, images: &[Pass]) -> anyhow::Result<Look> {
+    let mut out = Look { ndvi: vec![f32::NAN; g.len()], ndti: vec![f32::NAN; g.len()] };
     // Latest processing first.
     for p in images.iter().rev() {
-        for (o, v) in out.iter_mut().zip(sources::ndvi(services, g, p).await?) {
-            if o.is_nan() {
-                *o = v;
+        let l = sources::look(services, g, p).await?;
+        for c in 0..g.len() {
+            if out.ndvi[c].is_nan() {
+                (out.ndvi[c], out.ndti[c]) = (l.ndvi[c], l.ndti[c]);
             }
         }
-        if out.iter().all(|v| !v.is_nan()) {
+        if out.ndvi.iter().all(|v| !v.is_nan()) {
             break;
         }
     }
     Ok(out)
 }
 
-async fn put_scene(ctx: &Ctx, date: &str, items: &str, ndvi: &[f32]) -> anyhow::Result<()> {
-    let clear = ndvi.iter().filter(|v| !v.is_nan()).count() as f64 / ndvi.len().max(1) as f64;
-    let data: Option<Vec<u8>> = (clear > 0.0).then(|| ndvi.iter().map(|v| ndvi_code(*v)).collect());
-    sqlx::query("INSERT OR REPLACE INTO land_scenes (date, items, clear, ndvi, fetched_at) VALUES (?, ?, ?, ?, ?)")
+async fn put_scene(ctx: &Ctx, date: &str, items: &str, look: &Look) -> anyhow::Result<()> {
+    let clear = look.ndvi.iter().filter(|v| !v.is_nan()).count() as f64 / look.ndvi.len().max(1) as f64;
+    let data = |v: &[f32]| -> Option<Vec<u8>> { (clear > 0.0).then(|| v.iter().map(|v| index_code(*v)).collect()) };
+    sqlx::query("INSERT OR REPLACE INTO land_scenes (date, items, clear, ndvi, ndti, fetched_at) VALUES (?, ?, ?, ?, ?, ?)")
         .bind(date)
         .bind(items)
         .bind(clear)
-        .bind(data)
+        .bind(data(&look.ndvi))
+        .bind(data(&look.ndti))
         .bind(time::to_db(&time::now()))
         .execute(ctx.db())
         .await?;
@@ -462,11 +510,22 @@ async fn layer(ctx: &Ctx, g: &Grid, name: &str) -> anyhow::Result<Option<(Vec<f3
     Ok(Some((values, serde_json::from_str(&meta)?)))
 }
 
+/// One day's NDVI.
 async fn scene(ctx: &Ctx, g: &Grid, date: &str) -> anyhow::Result<Option<Vec<f32>>> {
-    let data: Option<Option<Vec<u8>>> = sqlx::query_scalar("SELECT ndvi FROM land_scenes WHERE date = ?").bind(date).fetch_optional(ctx.db()).await?;
-    let Some(data) = data.flatten() else { return Ok(None) };
-    anyhow::ensure!(data.len() == g.len(), "satellite pass {date} has {} values for {} cells", data.len(), g.len());
-    Ok(Some(data.into_iter().map(ndvi_value).collect()))
+    Ok(look(ctx, g, date).await?.map(|l| l.ndvi))
+}
+
+/// What the pass of one day saw, or `None` when nothing was clear. A scene
+/// still waiting for its NDTI has it unknown.
+async fn look(ctx: &Ctx, g: &Grid, date: &str) -> anyhow::Result<Option<Look>> {
+    let row: Option<(Option<Vec<u8>>, Option<Vec<u8>>)> =
+        sqlx::query_as("SELECT ndvi, ndti FROM land_scenes WHERE date = ?").bind(date).fetch_optional(ctx.db()).await?;
+    let Some((Some(ndvi), ndti)) = row else { return Ok(None) };
+    let values = |data: Vec<u8>| -> anyhow::Result<Vec<f32>> {
+        anyhow::ensure!(data.len() == g.len(), "satellite pass {date} has {} values for {} cells", data.len(), g.len());
+        Ok(data.into_iter().map(index_value).collect())
+    };
+    Ok(Some(Look { ndvi: values(ndvi)?, ndti: ndti.map_or_else(|| Ok(vec![f32::NAN; g.len()]), values)? }))
 }
 
 /// The decision context's `land`: what is known of each paddock's ground, or
@@ -477,7 +536,11 @@ pub async fn for_context(ctx: &Ctx, paddocks: &[op_core::Paddock], now: DateTime
     if found.is_empty() {
         return Ok(Value::Null);
     }
-    Ok(json!({ "paddocks": found, "notes": area::NOTES }))
+    let mut v = json!({ "paddocks": found, "notes": area::NOTES });
+    if let Some(about) = grass::about(ctx).await? {
+        v["grass_model"] = about;
+    }
+    Ok(v)
 }
 
 /// The decision context's `map_features`: what is drawn on the map and in
@@ -507,11 +570,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ndvi_survives_storage() {
+    fn an_index_survives_storage() {
         for v in [-0.2f32, 0.0, 0.281, 0.85, 1.0] {
-            assert!((ndvi_value(ndvi_code(v)) - v).abs() <= 0.0026, "{v}");
+            assert!((index_value(index_code(v)) - v).abs() <= 0.0026, "{v}");
         }
-        assert!(ndvi_value(ndvi_code(f32::NAN)).is_nan());
-        assert_eq!(ndvi_code(-1.0), 0, "never the unknown code");
+        assert!(index_value(index_code(f32::NAN)).is_nan());
+        assert_eq!(index_code(-1.0), 0, "never the unknown code");
     }
 }

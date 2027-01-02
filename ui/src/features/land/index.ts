@@ -1,18 +1,18 @@
 // The farm's own land data where the farmer looks: the 3D map (View3D, on the map view), the slope,
-// low ground, soil and greenness layers, and the paddock sheet's lie of the land.
+// low ground, soil, greenness and grass layers, and the paddock sheet's lie of the land.
 
 import type { OverlayCtx } from "../../map/overlays";
 import { layers } from "../../map/overlays";
 import { paddockSheet } from "../../registry";
 import "../../styles/land.css";
 import { lazyOverlay, lazySection } from "../lazy";
-import type { LandSource } from "../../api/land";
 import type { LandKind } from "./cells";
-import { landData, startLand, stored } from "./state";
+import { landData, startLand, stored, type From } from "./state";
 
 startLand();
 
-const LAYERS: { kind: LandKind; label: string; from: LandSource["source"] }[] = [
+const LAYERS: { kind: LandKind; label: string; from: From }[] = [
+  { kind: "grass", label: "Grass by day", from: "grass" },
   { kind: "slope", label: "Slope", from: "elevation" },
   { kind: "low", label: "Low ground", from: "elevation" },
   { kind: "soil", label: "Soil", from: "soil" },

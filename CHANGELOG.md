@@ -20,6 +20,13 @@ cut a release (see `docs/RELEASING.md`).
   flat map meanwhile. Layers adds slope, low ground, soil and greenness on any clear satellite day
   of the last three years, with a key and the value under the pointer. The paddock sheet shows the
   same land data the agent reads.
+- Living grass: an estimate of the grass standing on every 10 m of the farm, every day. It grows with
+  the weather and soil, is eaten where the collars were (or in the paddock on record), and follows
+  each clear satellite pass and every height you measure. The satellite's infrared shows dead grass
+  too, so grazing and mowing nobody wrote down still count, and woods and buildings don't. It comes with the range what really stands
+  is likely in, which a measured height narrows. Layers > Grass by day plays the last 90
+  days and a week ahead; the paddock sheet and the agent's daily decision read it per paddock. Feed
+  budgets, strip sizes and forage figures don't use it yet. Weather comes from Open-Meteo.
 - Security: dependency updates for RustSec advisories in lettre (SMTP alert email), cookie,
   rmcp, url, parquet, zip (file imports), serde_json and curve25519-dalek (command signing).
 - The herd panel says a herd is held only when its collars apply a boundary, and otherwise says

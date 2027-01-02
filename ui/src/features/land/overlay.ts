@@ -4,11 +4,14 @@
 import type { ImageSource, MapMouseEvent } from "maplibre-gl";
 import { land, type LandLayer } from "../../api/land";
 import type { OverlayCtx, OverlayHandle } from "../../map/overlays";
+import { unitsNow } from "../../units";
 import { errorText } from "../../store/action";
 import { LAYER_OF, paint, rule, valueAt, type LandKind } from "./cells";
 import { landHere, landKey } from "./state";
 
-export const TITLES: Record<LandKind, string> = { slope: "Slope", low: "Low ground", soil: "Soil", green: "Greenness" };
+export const TITLES: Record<LandKind, string> = { slope: "Slope", low: "Low ground", soil: "Soil", green: "Greenness", grass: "Grass" };
+const STRIPS: Partial<Record<LandKind, [string, string]>> = { green: ["bare or dormant", "dense"], grass: ["short", "tall"] };
+const NOTES: Partial<Record<LandKind, string>> = { grass: "An estimate from satellite, weather, soil and grazing. It can be half or half again as much." };
 // Days that saw less of the farm than this would show mostly holes.
 const MIN_CLEAR = 0.5;
 
@@ -18,12 +21,15 @@ export function mountLand(ctx: OverlayCtx, kind: LandKind): OverlayHandle {
   let gone = false;
   let shown: LandLayer | undefined;
   let days: string[] | undefined;
+  let today: string | undefined;
   let asked = 0;
   let at: { lng: number; lat: number } | undefined;
 
+  const head = { id, title: TITLES[kind], strip: STRIPS[kind], note: NOTES[kind] };
+
   const here = () => {
     const v = at && shown ? valueAt(shown, at.lng, at.lat) : undefined;
-    landHere.set(v === undefined ? "" : v === null ? (kind === "green" ? "Not seen that day" : "Unknown here") : rule(kind, shown!).say(v));
+    landHere.set(v === undefined ? "" : v === null ? (kind === "green" ? "Not seen that day" : "Unknown here") : rule(kind, shown!, unitsNow().units).say(v));
   };
   const point = (e: MapMouseEvent) => {
     at = e.lngLat;
@@ -39,7 +45,7 @@ export function mountLand(ctx: OverlayCtx, kind: LandKind): OverlayHandle {
     const canvas = document.createElement("canvas");
     canvas.width = l.nx;
     canvas.height = l.ny;
-    const r = rule(kind, l);
+    const r = rule(kind, l, unitsNow().units);
     canvas.getContext("2d")!.putImageData(new ImageData(paint(l, r), l.nx, l.ny), 0, 0);
     // The grid is even in degrees and the map isn't quite: under a metre over a 5 km farm.
     const [w, s, e, n] = l.bbox;
@@ -48,7 +54,7 @@ export function mountLand(ctx: OverlayCtx, kind: LandKind): OverlayHandle {
       map.addLayer({ id, type: "raster", source: id, paint: { "raster-resampling": "nearest", "raster-fade-duration": 0 } }, ctx.beforeId("slot-fill"));
     }
     (map.getSource(id) as ImageSource).updateImage({ image: canvas });
-    landKey.set({ id, title: TITLES[kind], steps: r.steps, strip: kind === "green", days, day: l.meta.date, pick: (day) => void load(day) });
+    landKey.set({ ...head, steps: r.steps, days, day: l.meta.date, today, pick: load });
     here();
   };
 
@@ -60,7 +66,7 @@ export function mountLand(ctx: OverlayCtx, kind: LandKind): OverlayHandle {
       const l = await land.layer(LAYER_OF[kind], date);
       if (!gone && n === asked) draw(l);
     } catch (e) {
-      if (!gone && n === asked) landKey.set((k) => ({ ...(k?.id === id ? k : { id, title: TITLES[kind], steps: [], strip: false }), error: errorText(e) }));
+      if (!gone && n === asked) landKey.set((k) => ({ ...(k?.id === id ? k : { ...head, steps: [] }), error: errorText(e) }));
     }
   }
 
@@ -71,7 +77,12 @@ export function mountLand(ctx: OverlayCtx, kind: LandKind): OverlayHandle {
       days = (clear.length ? clear : all).map((p) => p.date);
       if (gone) return;
     }
-    await load(days?.at(-1));
+    if (kind === "grass") {
+      const g = await land.grass().catch(() => undefined);
+      ({ days, date: today } = g ?? {});
+      if (gone) return;
+    }
+    await load(today ?? days?.at(-1));
   })();
   map.on("mousemove", point);
   map.on("click", point);

@@ -7,8 +7,9 @@ use op_core::{Ctx, Polygon};
 use serde::Serialize;
 
 use super::grid::Grid;
-use super::sources::SoilUnit;
-use super::{HISTORY_YEARS, SoilMeta, layer, load_grid, scene};
+use super::sources::{SoilUnit, no_grass};
+use super::{HISTORY_YEARS, SoilMeta, grass, layer, load_grid, scene};
+use crate::calc;
 
 /// Steeper than this (percent): cattle graze it less and water runs off it.
 const STEEP_PCT: f32 = 15.0;
@@ -20,11 +21,15 @@ const RECENT_DAYS: i64 = 90;
 const SEASON_DAYS: i64 = 15;
 
 /// How to read the numbers, for an agent.
-pub const NOTES: [&str; 5] = [
+pub const NOTES: [&str; 9] = [
     "ndvi is how green the ground looked from space (about 0.15 bare or dormant, 0.8 dense growth). It is not grass height or mass. A fresh field note or measured height beats it.",
     "usual_ndvi is the same ground within 15 days of today's date in the last three years. Well under it means behind a normal year.",
     "wet_share is the part in the lowest-lying, most water-gathering tenth of the farm, from the terrain alone. It says where to look after rain, not that it is wet now.",
-    "soils' production_kg_ha_yr is USDA's estimate of a normal whole year's growth, not standing grass.",
+    "soils' production_kg_ha_yr is USDA's estimate of rangeland's whole growth in a normal year, and pasture_kg_ha_yr of what a pasture or hay field here yields in one. Neither is standing grass.",
+    "grass is a model's estimate of standing dry matter (kg/ha, green and dead together), made from weather, soil, where the collars were, logged hay, and what each satellite pass saw: greenness, and in infrared all that stands, so grazing nobody recorded still shows. What really stands is between likely_low_kg_ha and likely_high_kg_ha four times in five, by plots measured in Colorado; no humid pasture was there to check. Plan on the low end when running short would hurt. A measured height beats it and narrows the range.",
+    "grass is per hectare of open ground only. Multiply by grass.open_share of the paddock's area for what there is in all: the rest is trees, buildings or water on a 2021 map, and grass under open woods isn't counted.",
+    "grass.above_residual_kg_ha is what stands over a 3 inch residual. grass.in_a_week_kg_ha is with the forecast weather and nothing grazing. When grass_model.check.beats_no_change is false, its growth and that week ahead are no better than assuming no change. p10 is where the poorest tenth starts: grazed-down patches show there first.",
+    "The model can't see: what was grazed, cut or burned since the last clear pass, unless it is on record; rain that fell on one side of the farm only, weeds or brush (they count as grass). Wet ground reads somewhat high.",
     "A missing section means that data isn't imported or doesn't cover the ground.",
 ];
 
@@ -38,6 +43,40 @@ pub struct AreaLand {
     pub soils: Vec<AreaSoil>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub greenness: Option<Greenness>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grass: Option<AreaGrass>,
+}
+
+/// Standing grass by the model ([`grass`]), kg of dry matter a hectare.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AreaGrass {
+    pub date: String,
+    /// Share of the area that can grow it: the rest is trees, buildings or
+    /// water, and every other number here is a hectare of the open ground.
+    pub open_share: f64,
+    pub standing_kg_ha: f64,
+    /// Four times in five what really stands is between these.
+    pub likely_low_kg_ha: f64,
+    pub likely_high_kg_ha: f64,
+    pub p10: f64,
+    pub p90: f64,
+    /// Over the residual the grazing signals leave standing.
+    pub above_residual_kg_ha: f64,
+    pub green_share: f64,
+    /// A day, over the last week.
+    pub growth_kg_ha_day: f64,
+    /// Over the last week.
+    pub eaten_kg_ha_week: f64,
+    /// Share of the water the soil can hold.
+    pub soil_water_share: f64,
+    /// `cold`, `heat` or `dry soil`, when one keeps it from growing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held_by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_a_week_kg_ha: Option<f64>,
+    /// `[date, standing]`, oldest first, into the forecast.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub days: Vec<(String, f64)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -126,8 +165,10 @@ pub async fn describe(ctx: &Ctx, areas: &[(String, Polygon)], now: DateTime<Utc>
         })
         .filter(|(_, c, _)| !c.is_empty())
         .collect();
-    let mut out: BTreeMap<String, AreaLand> =
-        cells.iter().map(|(id, _, covered)| ((*id).to_owned(), AreaLand { covered: *covered, terrain: None, soils: vec![], greenness: None })).collect();
+    let mut out: BTreeMap<String, AreaLand> = cells
+        .iter()
+        .map(|(id, _, covered)| ((*id).to_owned(), AreaLand { covered: *covered, terrain: None, soils: vec![], greenness: None, grass: None }))
+        .collect();
 
     let terrain = (layer(ctx, &g, "elevation").await?, layer(ctx, &g, "slope").await?, layer(ctx, &g, "aspect").await?, layer(ctx, &g, "wetness").await?);
     if let (Some((z, _)), Some((slope, _)), Some((aspect, _)), Some((wet, meta))) = terrain {
@@ -144,6 +185,9 @@ pub async fn describe(ctx: &Ctx, areas: &[(String, Polygon)], now: DateTime<Utc>
     }
     for (id, greenness) in greenness(ctx, &g, &cells, now, recent).await? {
         out.entry(id).and_modify(|a| a.greenness = Some(greenness));
+    }
+    for (id, grass) in area_grass(ctx, &g, &cells, recent).await? {
+        out.entry(id).and_modify(|a| a.grass = Some(grass));
     }
     Ok(out)
 }
@@ -188,6 +232,75 @@ fn area_soils(soil: &[f32], units: &[SoilUnit], cells: &[usize]) -> Vec<AreaSoil
         .collect();
     out.sort_by(|a, b| b.share.total_cmp(&a.share));
     out
+}
+
+/// Water left under this share holds growth back by half or more.
+const DRY: f64 = 0.25;
+
+async fn area_grass(ctx: &Ctx, g: &Grid, cells: &[(&str, Vec<usize>, f64)], list: bool) -> anyhow::Result<BTreeMap<String, AreaGrass>> {
+    let mut today = Vec::new();
+    for name in grass::TODAY {
+        let Some(l) = layer(ctx, g, name).await? else { return Ok(BTreeMap::new()) };
+        today.push(l);
+    }
+    let meta = today[0].1.clone();
+    let cover = layer(ctx, g, "cover").await?.map(|l| l.0);
+    let date = meta["date"].as_str().unwrap_or_default().to_owned();
+    let mut out = BTreeMap::new();
+    for (id, c, _) in cells {
+        let mut standing = known(&today[0].0, c);
+        // Ground past the fence has no grass of ours to speak of.
+        let shut = cover.as_ref().map_or(0, |v| c.iter().filter(|x| no_grass(v[**x])).count());
+        if (standing.len() + shut) * 2 < c.len() || standing.is_empty() {
+            continue;
+        }
+        standing.sort_by(f64::total_cmp);
+        let at = |q: f64| round(standing[((standing.len() - 1) as f64 * q).round() as usize], 0);
+        let of = |i: usize, digits: usize| round(mean(&known(&today[i].0, c)), digits);
+        let water = of(4, 2);
+        let residual = calc::DEFAULT_RESIDUAL_INCHES * calc::KG_DM_PER_HA_PER_INCH;
+        let over: Vec<f64> = standing.iter().map(|v| (v - residual).max(0.0)).collect();
+        // Cells are off together, not each its own way: the mean is no surer than they are.
+        let doubted = |by: f64| {
+            let v: Vec<f64> = c.iter().map(|x| f64::from(today[0].0[*x]) * (1.0 + by * f64::from(today[5].0[*x]))).filter(|v| !v.is_nan()).collect();
+            round(mean(&v), 0)
+        };
+        let green: f64 = c.iter().map(|x| f64::from(today[0].0[*x] * today[1].0[*x])).filter(|v| !v.is_nan()).sum();
+        let grass = AreaGrass {
+            date: date.clone(),
+            open_share: round(1.0 - shut as f64 / c.len() as f64, 2),
+            standing_kg_ha: round(mean(&standing), 0),
+            likely_low_kg_ha: doubted(grass::model::LOW - 1.0),
+            likely_high_kg_ha: doubted(grass::model::HIGH - 1.0),
+            p10: at(0.1),
+            p90: at(0.9),
+            above_residual_kg_ha: round(mean(&over), 0),
+            green_share: round(green / standing.iter().sum::<f64>().max(1.0), 2),
+            growth_kg_ha_day: of(2, 1),
+            eaten_kg_ha_week: of(3, 0),
+            soil_water_share: water,
+            held_by: meta["weather_holds"].as_str().or((water < DRY).then_some("dry soil")).map(str::to_owned),
+            in_a_week_kg_ha: None,
+            days: vec![],
+        };
+        out.insert((*id).to_owned(), grass);
+    }
+    let dates = grass::frame_dates(ctx).await?;
+    let ahead = dates.last().filter(|d| **d > date).cloned();
+    for day in if list { dates } else { ahead.iter().cloned().collect() } {
+        let Some(v) = grass::frame(ctx, g, &day).await? else { continue };
+        for (id, c, _) in cells {
+            let Some(a) = out.get_mut(*id) else { continue };
+            let kg = round(mean(&known(&v, c)), 0);
+            if Some(&day) == ahead.as_ref() {
+                a.in_a_week_kg_ha = Some(kg);
+            }
+            if list {
+                a.days.push((day.clone(), kg));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// One pass in memory at a time: a big farm's history is hundreds of megabytes.

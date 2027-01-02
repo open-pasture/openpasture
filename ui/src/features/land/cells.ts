@@ -1,9 +1,10 @@
 // How each land layer is coloured, cell by cell, and what its key and the cell under the pointer say.
 
 import type { LandLayer, SoilUnit } from "../../api/land";
+import { num, type Units } from "../../units";
 
-export type LandKind = "slope" | "low" | "soil" | "green";
-export const LAYER_OF = { slope: "slope", low: "wetness", soil: "soil", green: "ndvi" } as const;
+export type LandKind = "slope" | "low" | "soil" | "green" | "grass";
+export const LAYER_OF = { slope: "slope", low: "wetness", soil: "soil", green: "ndvi", grass: "grass" } as const;
 
 export interface Step { color: string; opacity: number; label: string }
 type Rule = { steps: Step[]; step(v: number): number | undefined; say(v: number): string };
@@ -20,6 +21,16 @@ const GREEN = [-1, ...Array.from({ length: 13 }, (_, i) => (i + 4) / 20)];
 // Dormant straw to dense green, darker as it thickens.
 const GREENS = ["#E2CD9C", "#D3C27A", "#B9BA5C", "#93AC48", "#6A9A38", "#45842A", "#22691F"];
 
+// Standing grass, kg/ha: from grazed to the ground to more than most pastures ever hold.
+const GRASS = Array.from({ length: 16 }, (_, i) => i * 300);
+
+// Dry matter an area, as farmers count it: "2,700 lb/ac" | "3,030 kg/ha". To the ten: the model is no finer.
+const LB_AC_PER_KG_HA = 0.892179;
+export const perArea = (kg_ha: number, units: Units): string => {
+  const v = units === "imperial" ? kg_ha * LB_AC_PER_KG_HA : kg_ha;
+  return `${num(Math.abs(v) < 100 ? v : Math.round(v / 10) * 10)} ${units === "imperial" ? "lb/ac" : "kg/ha"}`;
+};
+
 // Evenly along GREENS, t from 0 to 1.
 function greenAt(t: number): string {
   const x = t * (GREENS.length - 1), i = Math.min(Math.floor(x), GREENS.length - 2);
@@ -35,7 +46,7 @@ const OTHER = "#8A8980";
 export const soilName = (name: string) => name.split(",")[0];
 export const soilText = (u: SoilUnit) => [u.name, u.drainage?.toLowerCase()].filter(Boolean).join(", ");
 
-export function rule(kind: LandKind, l: LandLayer): Rule {
+export function rule(kind: LandKind, l: LandLayer, units: Units = "imperial"): Rule {
   switch (kind) {
     case "slope": return {
       steps: SLOPE.map((from, i) => ({ color: "#FF8A3D", opacity: [0.25, 0.45, 0.65, 0.88][i], label: SLOPE[i + 1] ? `${from} to ${SLOPE[i + 1]}%` : `${from}% and steeper` })),
@@ -71,6 +82,11 @@ export function rule(kind: LandKind, l: LandLayer): Rule {
       steps: GREEN.map((from, i) => ({ color: greenAt(i / (GREEN.length - 1)), opacity: 0.85, label: from > 0 ? from.toFixed(2) : "0" })),
       step: (v) => at(GREEN, v),
       say: (v) => `Greenness ${v.toFixed(2)}`,
+    };
+    case "grass": return {
+      steps: GRASS.map((from, i) => ({ color: greenAt(i / (GRASS.length - 1)), opacity: 0.85, label: perArea(from, units) })),
+      step: (v) => at(GRASS, v),
+      say: (v) => `About ${perArea(v, units)} standing`,
     };
   }
 }

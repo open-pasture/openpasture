@@ -15,7 +15,9 @@
 .landkey .strip i{display:block;height:10px}
 .landkey .strip p{display:flex;justify-content:space-between;font-size:var(--fs-xs);color:var(--fg3)}
 .landkey .day{display:grid;gap:2px}
-.landkey .day input{width:100%}
+.landkey .day>div{display:flex;align-items:center;gap:6px}
+.landkey .day input{flex:1;min-width:0}
+.landkey .day .btn{flex:none;width:32px;padding:0;justify-content:center;font-size:var(--fs-xs)}
 .landkey .here{color:var(--fg);border-top:1px solid var(--line2);padding-top:8px;min-height:27px}
 /* beside the controls along the top right, the key hangs under them */
 .mapright .landkey{position:absolute;top:calc(100% + 6px);right:0}
