@@ -1,0 +1,256 @@
+//! What the land data says about a piece of ground: a paddock, or any shape.
+
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Duration, NaiveDate, Utc};
+use op_core::{Ctx, Polygon};
+use serde::Serialize;
+
+use super::grid::Grid;
+use super::sources::SoilUnit;
+use super::{HISTORY_YEARS, SoilMeta, layer, load_grid, scene};
+
+/// Steeper than this (percent): cattle graze it less and water runs off it.
+const STEEP_PCT: f32 = 15.0;
+/// A pass counts for an area it saw at least this share of.
+const MIN_CLEAR: f64 = 0.5;
+/// Recent passes listed.
+const RECENT_DAYS: i64 = 90;
+/// "This time of year": within this many days of today's date in past years.
+const SEASON_DAYS: i64 = 15;
+
+/// How to read the numbers, for an agent.
+pub const NOTES: [&str; 5] = [
+    "ndvi is how green the ground looked from space (about 0.15 bare or dormant, 0.8 dense growth). It is not grass height or mass. A fresh field note or measured height beats it.",
+    "usual_ndvi is the same ground within 15 days of today's date in the last three years. Well under it means behind a normal year.",
+    "wet_share is the part in the lowest-lying, most water-gathering tenth of the farm, from the terrain alone. It says where to look after rain, not that it is wet now.",
+    "soils' production_kg_ha_yr is USDA's estimate of a normal whole year's growth, not standing grass.",
+    "A missing section means that data isn't imported or doesn't cover the ground.",
+];
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AreaLand {
+    /// Share of the area the grid covers.
+    pub covered: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub terrain: Option<AreaTerrain>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub soils: Vec<AreaSoil>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub greenness: Option<Greenness>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AreaTerrain {
+    pub elevation_min_m: f64,
+    pub elevation_max_m: f64,
+    pub slope_mean_pct: f64,
+    /// Share steeper than 15 %.
+    pub steep_share: f64,
+    /// Share facing each way; the rest of 1 is `flat`.
+    pub faces: BTreeMap<&'static str, f64>,
+    pub wet_share: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AreaSoil {
+    pub share: f64,
+    #[serde(flatten)]
+    pub unit: SoilUnit,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Greenness {
+    /// The latest pass that saw at least half of the area.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latest: Option<Seen>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usual_ndvi: Option<f64>,
+    /// Passes `usual_ndvi` is the mean of.
+    pub usual_passes: usize,
+    /// The last 90 days, newest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recent: Vec<Seen>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Seen {
+    pub date: String,
+    pub ndvi: f64,
+    /// The poorest and best tenth of the area start here: how uneven it is.
+    pub p10: f64,
+    pub p90: f64,
+    /// Share of the area seen clear.
+    pub clear: f64,
+}
+
+fn round(v: f64, digits: usize) -> f64 {
+    crate::calc::round(v, digits)
+}
+
+fn known(layer: &[f32], cells: &[usize]) -> Vec<f64> {
+    cells.iter().map(|c| f64::from(layer[*c])).filter(|v| !v.is_nan()).collect()
+}
+
+fn mean(v: &[f64]) -> f64 {
+    v.iter().sum::<f64>() / v.len() as f64
+}
+
+fn seen(date: &str, ndvi: &[f32], cells: &[usize]) -> Option<Seen> {
+    let mut v = known(ndvi, cells);
+    let clear = v.len() as f64 / cells.len() as f64;
+    if v.is_empty() || clear < MIN_CLEAR {
+        return None;
+    }
+    v.sort_by(f64::total_cmp);
+    let at = |q: f64| round(v[((v.len() - 1) as f64 * q).round() as usize], 2);
+    Some(Seen { date: date.to_owned(), ndvi: round(mean(&v), 3), p10: at(0.1), p90: at(0.9), clear: round(clear, 2) })
+}
+
+/// Whether `date` falls near today's date in an earlier year.
+fn same_season(date: NaiveDate, today: NaiveDate) -> bool {
+    (1..=HISTORY_YEARS as u32).filter_map(|y| today.checked_sub_months(chrono::Months::new(12 * y))).any(|then| (date - then).num_days().abs() <= SEASON_DAYS)
+}
+
+/// Each area by its id; areas off the grid are left out, and all are before
+/// anything is imported. `recent` lists the season's passes, not just the latest.
+pub async fn describe(ctx: &Ctx, areas: &[(String, Polygon)], now: DateTime<Utc>, recent: bool) -> anyhow::Result<BTreeMap<String, AreaLand>> {
+    let Some(g) = load_grid(ctx).await? else { return Ok(BTreeMap::new()) };
+    let cells: Vec<(&str, Vec<usize>, f64)> = areas
+        .iter()
+        .map(|(id, p)| {
+            let c = g.cells_of(p);
+            let covered = (c.len() as f64 * g.cell_m * g.cell_m / 10_000.0 / p.area_ha().max(1e-9)).min(1.0);
+            // A cell's worth of rounding at the edges isn't missing ground.
+            (id.as_str(), c, if g.covers(p, 0.0) { 1.0 } else { round(covered, 2) })
+        })
+        .filter(|(_, c, _)| !c.is_empty())
+        .collect();
+    let mut out: BTreeMap<String, AreaLand> =
+        cells.iter().map(|(id, _, covered)| ((*id).to_owned(), AreaLand { covered: *covered, terrain: None, soils: vec![], greenness: None })).collect();
+
+    let terrain = (layer(ctx, &g, "elevation").await?, layer(ctx, &g, "slope").await?, layer(ctx, &g, "aspect").await?, layer(ctx, &g, "wetness").await?);
+    if let (Some((z, _)), Some((slope, _)), Some((aspect, _)), Some((wet, meta))) = terrain {
+        let wet_from = meta["wet_from"].as_f64().unwrap_or(f64::INFINITY);
+        for (id, c, _) in &cells {
+            out.entry((*id).to_owned()).and_modify(|a| a.terrain = area_terrain(&z, &slope, &aspect, &wet, wet_from, c));
+        }
+    }
+    if let Some((soil, meta)) = layer(ctx, &g, "soil").await? {
+        let units = serde_json::from_value::<SoilMeta>(meta)?.units;
+        for (id, c, _) in &cells {
+            out.entry((*id).to_owned()).and_modify(|a| a.soils = area_soils(&soil, &units, c));
+        }
+    }
+    for (id, greenness) in greenness(ctx, &g, &cells, now, recent).await? {
+        out.entry(id).and_modify(|a| a.greenness = Some(greenness));
+    }
+    Ok(out)
+}
+
+fn area_terrain(z: &[f32], slope: &[f32], aspect: &[f32], wet: &[f32], wet_from: f64, cells: &[usize]) -> Option<AreaTerrain> {
+    let (heights, slopes) = (known(z, cells), known(slope, cells));
+    if heights.is_empty() || slopes.is_empty() {
+        return None;
+    }
+    let n = slopes.len() as f64;
+    let mut faces: BTreeMap<&'static str, f64> = BTreeMap::new();
+    for deg in known(aspect, cells) {
+        *faces.entry(["north", "east", "south", "west"][((deg + 45.0) / 90.0) as usize % 4]).or_default() += 1.0 / n;
+    }
+    let flat = (1.0 - faces.values().sum::<f64>()).max(0.0);
+    faces.insert("flat", flat);
+    faces.retain(|_, v| {
+        *v = round(*v, 2);
+        *v > 0.0
+    });
+    let share = |v: Vec<f64>, f: &dyn Fn(f64) -> bool| round(v.iter().filter(|x| f(**x)).count() as f64 / v.len().max(1) as f64, 2);
+    Some(AreaTerrain {
+        elevation_min_m: round(heights.iter().copied().fold(f64::INFINITY, f64::min), 1),
+        elevation_max_m: round(heights.iter().copied().fold(f64::NEG_INFINITY, f64::max), 1),
+        slope_mean_pct: round(mean(&slopes), 1),
+        steep_share: share(slopes, &|v| v > f64::from(STEEP_PCT)),
+        faces,
+        wet_share: share(known(wet, cells), &|v| v >= wet_from),
+    })
+}
+
+/// Soils by share of the area, largest first; slivers under 1 % left out.
+fn area_soils(soil: &[f32], units: &[SoilUnit], cells: &[usize]) -> Vec<AreaSoil> {
+    let mut counts: BTreeMap<usize, usize> = BTreeMap::new();
+    for v in known(soil, cells) {
+        *counts.entry(v as usize).or_default() += 1;
+    }
+    let mut out: Vec<AreaSoil> = counts
+        .into_iter()
+        .filter_map(|(u, n)| Some(AreaSoil { share: round(n as f64 / cells.len() as f64, 2), unit: units.get(u)?.clone() }))
+        .filter(|s| s.share >= 0.01)
+        .collect();
+    out.sort_by(|a, b| b.share.total_cmp(&a.share));
+    out
+}
+
+/// One pass in memory at a time: a big farm's history is hundreds of megabytes.
+async fn greenness(ctx: &Ctx, g: &Grid, cells: &[(&str, Vec<usize>, f64)], now: DateTime<Utc>, recent: bool) -> anyhow::Result<BTreeMap<String, Greenness>> {
+    let today = now.date_naive();
+    let since = today - Duration::days(RECENT_DAYS);
+    let dates: Vec<String> = sqlx::query_scalar("SELECT date FROM land_scenes WHERE clear > 0 ORDER BY date DESC").fetch_all(ctx.db()).await?;
+    let mut found: BTreeMap<String, (Vec<Seen>, Vec<f64>)> = BTreeMap::new();
+    for date in dates {
+        let day: NaiveDate = date.parse()?;
+        let is_recent = day >= since;
+        // Without the list, passes older than each area's latest aren't needed.
+        let need_recent = is_recent && (recent || cells.iter().any(|(id, ..)| found.get(*id).is_none_or(|f| f.0.is_empty())));
+        let season = same_season(day, today);
+        if !need_recent && !season {
+            continue;
+        }
+        let Some(ndvi) = scene(ctx, g, &date).await? else { continue };
+        for (id, c, _) in cells {
+            let Some(s) = seen(&date, &ndvi, c) else { continue };
+            let f = found.entry((*id).to_owned()).or_default();
+            if season {
+                f.1.push(s.ndvi);
+            }
+            if is_recent && (recent || f.0.is_empty()) {
+                f.0.push(s);
+            }
+        }
+    }
+    Ok(found
+        .into_iter()
+        .map(|(id, (seen, usual))| {
+            let g = Greenness {
+                latest: seen.first().cloned(),
+                usual_ndvi: (!usual.is_empty()).then(|| round(mean(&usual), 3)),
+                usual_passes: usual.len(),
+                recent: if recent { seen } else { vec![] },
+            };
+            (id, g)
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seasons_cross_the_new_year() {
+        let d = |s: &str| s.parse::<NaiveDate>().unwrap();
+        // fixed-date: pure calendar math, never meets the clock
+        let today = d("2020-01-05");
+        assert!(same_season(d("2018-12-28"), today));
+        assert!(same_season(d("2018-01-15"), today));
+        assert!(!same_season(d("2019-12-28"), today), "this winter isn't a past year");
+        assert!(!same_season(d("2019-07-01"), today));
+    }
+
+    #[test]
+    fn a_pass_that_saw_little_of_the_area_says_nothing() {
+        let n = f32::NAN;
+        assert!(seen("x", &[0.5, n, n, n], &[0, 1, 2, 3]).is_none());
+        let s = seen("x", &[0.5, 0.7, n, 0.6], &[0, 1, 2, 3]).unwrap();
+        assert_eq!((s.ndvi, s.clear), (0.6, 0.75));
+    }
+}

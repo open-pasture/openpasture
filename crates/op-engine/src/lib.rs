@@ -7,6 +7,7 @@ pub mod cycle;
 pub mod db;
 pub mod knowledge;
 pub mod land;
+pub mod land_data;
 pub mod mcp;
 mod scheduler;
 pub mod signals;
@@ -54,6 +55,7 @@ pub fn router() -> axum::Router<Ctx> {
     let mut app = axum::Router::new();
     for part in [
         api::router(),
+        land_data::router(),
         // @HUB
         // @HUB-UI
         // @E-lib
@@ -101,6 +103,7 @@ pub async fn start(ctx: Ctx) -> anyhow::Result<()> {
         tracing::warn!("knowledge index: {e:#}");
     }
     scheduler::spawn(ctx.clone());
+    land_data::spawn(&ctx);
     // @HUB
     // @HUB-UI
     // @E-lib

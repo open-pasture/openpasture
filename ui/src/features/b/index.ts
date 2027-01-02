@@ -51,6 +51,12 @@ settingsSections.register({
   Section: lazySection(() => import("./Farm").then((m) => m.UnitsSetting)),
 });
 
+settingsSections.register({
+  id: "b-land", group: "Farm", label: "Slope, soil and greenness", order: 20, minRole: "manager",
+  about: "Public survey and satellite data for the ground inside your farm boundary, kept on this server for your agents.",
+  Section: lazySection(() => import("./LandData").then((m) => m.LandDataSetting)),
+});
+
 // ---- the paddock sheet --------------------------------------------------------------------------
 
 paddockSheet.register({ id: "b-facts", order: 20, Section: lazySection(() => import("./Paddock").then((m) => m.PaddockFacts)) });

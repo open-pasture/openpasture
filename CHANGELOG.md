@@ -10,6 +10,11 @@ cut a release (see `docs/RELEASING.md`).
 
 ## Unreleased
 
+- Land data: draw the farm boundary and the server imports elevation, soil (United States) and three
+  years of satellite greenness (anywhere) for that ground, then keeps the satellite up to date. The
+  daily decision reads each paddock's slope, soils, low ground and greenness, and now the water,
+  shade and other features drawn on the map. Agents ask about any shape with `describe_land`.
+  Settings > Farm shows where it stands. `OPENPASTURE_LAND_DATA=off` turns it off.
 - Security: dependency updates for RustSec advisories in lettre (SMTP alert email), cookie,
   rmcp, url, parquet, zip (file imports), serde_json and curve25519-dalek (command signing).
 - The herd panel says a herd is held only when its collars apply a boundary, and otherwise says

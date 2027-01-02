@@ -135,6 +135,7 @@ pub fn specs() -> Vec<ToolSpec> {
         // @P
         // @Q
         crate::brief::tool(),
+        crate::land_data::tool(),
         // @C
         // @F
         crate::presend::tool(),

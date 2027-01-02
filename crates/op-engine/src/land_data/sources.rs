@@ -1,0 +1,440 @@
+//! The outside services land data comes from, and the formats they answer in.
+//! Each is asked only for the grid's own ground: they learn where the farm is
+//! and nothing else about it.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use anyhow::{Context as _, bail, ensure};
+use op_geo::LonLat;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::grid::Grid;
+
+/// Where each service is. Tests point these at a server of their own.
+#[derive(Debug, Clone)]
+pub struct Services {
+    /// USGS 3DEP image service (`exportImage`).
+    pub elevation: String,
+    /// USDA Soil Data Access (`post.rest`).
+    pub soil: String,
+    /// STAC search for Sentinel-2 passes.
+    pub passes: String,
+    /// Crops of one pass on a bbox (`{bbox}/{nx}x{ny}.npy`).
+    pub crop: String,
+    /// Wait before the first retry; three times that before the second.
+    pub retry: Duration,
+}
+
+impl Default for Services {
+    fn default() -> Self {
+        Self {
+            elevation: "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage".into(),
+            soil: "https://sdmdataaccess.sc.egov.usda.gov/Tabular/post.rest".into(),
+            passes: "https://planetarycomputer.microsoft.com/api/stac/v1/search".into(),
+            crop: "https://planetarycomputer.microsoft.com/api/data/v1/item/bbox".into(),
+            retry: Duration::from_secs(3),
+        }
+    }
+}
+
+const TIMEOUT: Duration = Duration::from_secs(120);
+const ATTEMPTS: u32 = 3;
+
+/// The body of a good answer. These services drop requests now and then: a
+/// lost connection, a timeout, a 429 or a 5xx is tried again.
+async fn fetch(s: &Services, req: reqwest::RequestBuilder) -> anyhow::Result<Vec<u8>> {
+    let mut attempt = 1;
+    loop {
+        let sent = req.try_clone().context("request can't be repeated")?.send().await;
+        let (error, again) = match sent {
+            Ok(r) if r.status().is_success() => match r.bytes().await {
+                Ok(b) => return Ok(b.to_vec()),
+                Err(e) => (e.to_string(), true),
+            },
+            Ok(r) => {
+                let code = r.status();
+                (format!("{} answered {code}", r.url().host_str().unwrap_or("the service")), code.is_server_error() || code.as_u16() == 429)
+            }
+            // Without the URL: it carries the farm's place.
+            Err(e) => (e.without_url().to_string(), true),
+        };
+        if !again || attempt == ATTEMPTS {
+            bail!(error);
+        }
+        tokio::time::sleep(s.retry * 3u32.pow(attempt - 1)).await;
+        attempt += 1;
+    }
+}
+
+fn client() -> anyhow::Result<reqwest::Client> {
+    Ok(op_core::net::client_builder().timeout(TIMEOUT).build()?)
+}
+
+fn bbox_text(g: &Grid) -> String {
+    g.bbox().map(|v| format!("{v:.9}")).join(",")
+}
+
+// ---- elevation: USGS 3DEP -------------------------------------------------
+
+/// Finest sampling asked for: this many samples across a cell (2 m at 10 m cells).
+const OVERSAMPLE: usize = 5;
+/// Samples along the grid's longer side at most; past that, sample coarser.
+const MAX_SAMPLES: usize = 2000;
+
+/// Mean bare-earth height of each cell in metres, NaN where USGS has none.
+pub async fn elevation(s: &Services, g: &Grid) -> anyhow::Result<Vec<f32>> {
+    let f = (MAX_SAMPLES / g.nx.max(g.ny)).clamp(1, OVERSAMPLE);
+    let (w, h) = (g.nx * f, g.ny * f);
+    let req = client()?.get(&s.elevation).query(&[
+        ("bbox", bbox_text(g)),
+        ("bboxSR", "4326".into()),
+        ("imageSR", "4326".into()),
+        ("size", format!("{w},{h}")),
+        // Without this the service answers for a taller or wider box, to make its pixels square in degrees.
+        ("adjustAspectRatio", "false".into()),
+        ("format", "tiff".into()),
+        ("pixelType", "F32".into()),
+        ("interpolation", "RSP_BilinearInterpolation".into()),
+        ("f", "image".into()),
+    ]);
+    let image = fetch(s, req).await?;
+    let fine = tiff_f32(&image, w, h).and_then(|v| in_place(&image, g, w, h).map(|()| v)).context("reading the elevation image")?;
+    Ok(block_mean(&fine, g.nx, g.ny, f))
+}
+
+/// Mean of each `f` by `f` block; NaN when under half of it is known.
+fn block_mean(fine: &[f32], nx: usize, ny: usize, f: usize) -> Vec<f32> {
+    (0..nx * ny)
+        .map(|i| {
+            let (x, y) = (i % nx * f, i / nx * f);
+            let (mut sum, mut n) = (0.0f64, 0usize);
+            for v in (y..y + f).flat_map(|r| &fine[r * nx * f + x..r * nx * f + x + f]).filter(|v| !v.is_nan()) {
+                sum += f64::from(*v);
+                n += 1;
+            }
+            if 2 * n >= f * f { (sum / n as f64) as f32 } else { f32::NAN }
+        })
+        .collect()
+}
+
+fn le<const N: usize>(b: &[u8], at: usize) -> anyhow::Result<[u8; N]> {
+    b.get(at..at + N).and_then(|s| s.try_into().ok()).context("the file is cut short")
+}
+
+/// The TIFF's first directory: each tag's value type, count, and where its values are.
+fn tiff_tags(b: &[u8]) -> anyhow::Result<BTreeMap<u16, (u16, usize, usize)>> {
+    ensure!(b.starts_with(b"II*\0"), "not a little-endian TIFF");
+    let dir = u32::from_le_bytes(le(b, 4)?) as usize;
+    let mut tags = BTreeMap::new();
+    for i in 0..u16::from_le_bytes(le(b, dir)?) as usize {
+        let e = dir + 2 + 12 * i;
+        let (tag, kind, count) = (u16::from_le_bytes(le(b, e)?), u16::from_le_bytes(le(b, e + 2)?), u32::from_le_bytes(le(b, e + 4)?) as usize);
+        let size = match kind {
+            3 => 2,
+            4 => 4,
+            12 => 8,
+            _ => continue,
+        };
+        ensure!(count <= b.len(), "a tag is longer than the file");
+        tags.insert(tag, (kind, count, if count * size <= 4 { e + 8 } else { u32::from_le_bytes(le(b, e + 8)?) as usize }));
+    }
+    Ok(tags)
+}
+
+/// Whether the image lies where it was asked to, by the place written in it
+/// (GeoTIFF pixel size and tie point): heights of the ground next door look
+/// just as good as the farm's.
+fn in_place(b: &[u8], g: &Grid, width: usize, height: usize) -> anyhow::Result<()> {
+    let tags = tiff_tags(b)?;
+    let doubles = |tag: u16, n: usize| -> anyhow::Result<Vec<f64>> {
+        let (kind, count, at) = *tags.get(&tag).context("the image doesn't say where it is")?;
+        ensure!(kind == 12 && count >= n, "the image doesn't say where it is");
+        (0..n).map(|k| Ok(f64::from_le_bytes(le(b, at + 8 * k)?))).collect()
+    };
+    let (scale, tie) = (doubles(33550, 2)?, doubles(33922, 5)?);
+    let (west, north) = (tie[3] - tie[0] * scale[0], tie[4] + tie[1] * scale[1]);
+    let got = [west, north - scale[1] * height as f64, west + scale[0] * width as f64, north];
+    let off = got.iter().zip(g.bbox()).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+    ensure!(off < g.dlat.min(g.dlon) / 4.0, "the image covers {got:?}, not the ground asked for");
+    Ok(())
+}
+
+/// The one TIFF shape the 3DEP service writes: little-endian, uncompressed,
+/// one band of f32, in strips or tiles. A tile of no data has no bytes. Heights
+/// no ground on Earth has are its "no data" value.
+fn tiff_f32(b: &[u8], width: usize, height: usize) -> anyhow::Result<Vec<f32>> {
+    let mut tags: BTreeMap<u16, Vec<usize>> = BTreeMap::new();
+    for (tag, (kind, count, at)) in tiff_tags(b)? {
+        let value =
+            |k: usize| anyhow::Ok(if kind == 3 { u16::from_le_bytes(le(b, at + 2 * k)?) as usize } else { u32::from_le_bytes(le(b, at + 4 * k)?) as usize });
+        if kind != 12 {
+            tags.insert(tag, (0..count).map(value).collect::<anyhow::Result<_>>()?);
+        }
+    }
+    let one = |tag: u16, default: usize| tags.get(&tag).and_then(|v| v.first().copied()).unwrap_or(default);
+    ensure!(one(256, 0) == width && one(257, 0) == height, "the image is {}x{}, not {width}x{height}", one(256, 0), one(257, 0));
+    ensure!(one(258, 1) == 32 && one(339, 1) == 3 && one(277, 1) == 1, "not one band of 32-bit floats");
+    ensure!(one(259, 1) == 1, "the image is compressed");
+    // Strips are tiles as wide as the image.
+    let (tw, th, offsets, counts) =
+        if tags.contains_key(&322) { (one(322, 0), one(323, 0), 324, 325) } else { (width, one(278, height).min(height), 273, 279) };
+    let (offsets, counts) = (tags.get(&offsets).context("no image data")?, tags.get(&counts).context("no image data")?);
+    ensure!(tw > 0 && th > 0, "empty tiles");
+    let across = width.div_ceil(tw);
+    ensure!(offsets.len() >= across * height.div_ceil(th) && counts.len() == offsets.len(), "tiles are missing");
+    let mut out = vec![f32::NAN; width * height];
+    for (y, row) in out.chunks_exact_mut(width).enumerate() {
+        for (x, v) in row.iter_mut().enumerate() {
+            let tile = y / th * across + x / tw;
+            if counts[tile] == 0 {
+                continue;
+            }
+            let h = f32::from_le_bytes(le(b, offsets[tile] + 4 * (y % th * tw + x % tw))?);
+            if (-500.0..9000.0).contains(&h) {
+                *v = h;
+            }
+        }
+    }
+    Ok(out)
+}
+
+// ---- soil: USDA SSURGO ----------------------------------------------------
+
+/// One soil of the survey, as mapped (a "map unit").
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SoilUnit {
+    pub key: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drainage: Option<String>,
+    /// How often it floods.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flooding: Option<String>,
+    /// Water the top metre can hold for plants, cm.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub available_water_cm: Option<f64>,
+    /// USDA's estimate of what rangeland here grows in a normal year, kg of
+    /// dry matter per hectare. The whole year's growth, not standing grass.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub production_kg_ha_yr: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ecological_site: Option<String>,
+}
+
+pub struct Soil {
+    pub units: Vec<SoilUnit>,
+    /// Index into `units` per cell, [`NO_SOIL`] where nothing is mapped.
+    pub cells: Vec<u16>,
+}
+
+pub const NO_SOIL: u16 = u16::MAX;
+const KG_HA_PER_LB_ACRE: f64 = 1.12085;
+
+/// The soil survey on the grid; `None` where there is no survey.
+pub async fn soil(s: &Services, g: &Grid) -> anyhow::Result<Option<Soil>> {
+    let [w, so, e, n] = g.bbox();
+    let area = format!("POLYGON(({w:.7} {so:.7},{e:.7} {so:.7},{e:.7} {n:.7},{w:.7} {n:.7},{w:.7} {so:.7}))");
+    let shapes = soil_query(
+        s,
+        &format!(
+            "~DeclareGeometry(@aoi)~ select @aoi = geometry::STPolyFromText('{area}', 4326) \
+             ~DeclareIdGeomTable(@g)~ ~GetClippedMapunits(@aoi,polygon,geo,@g)~ select id, geom.STAsText() as wkt from @g"
+        ),
+    )
+    .await?;
+    let mut by_key: BTreeMap<String, Vec<Vec<Vec<LonLat>>>> = BTreeMap::new();
+    for row in &shapes {
+        let (Some(key), Some(wkt)) = (row.get("id").and_then(Value::as_str), row.get("wkt").and_then(Value::as_str)) else { continue };
+        // Keys go into the next query: digits only.
+        ensure!(!key.is_empty() && key.bytes().all(|b| b.is_ascii_digit()), "odd map unit key");
+        by_key.entry(key.to_owned()).or_default().push(wkt_rings(wkt));
+    }
+    if by_key.is_empty() {
+        return Ok(None);
+    }
+    let keys = by_key.keys().map(String::as_str).collect::<Vec<_>>().join(",");
+    let rows = soil_query(
+        s,
+        &format!(
+            "SELECT mu.mukey, mu.muname, ma.drclassdcd, ma.flodfreqdcd, ma.aws0100wta, \
+             (SELECT SUM(c.comppct_r*c.rsprod_r)/NULLIF(SUM(CASE WHEN c.rsprod_r IS NOT NULL THEN c.comppct_r END),0) \
+              FROM component c WHERE c.mukey=mu.mukey) AS rsprod, \
+             (SELECT TOP 1 e.ecoclassname FROM component c JOIN coecoclass e ON e.cokey=c.cokey \
+              WHERE c.mukey=mu.mukey AND e.ecoclasstypename LIKE 'NRCS Rangeland%' ORDER BY c.comppct_r DESC) AS ecosite \
+             FROM mapunit mu JOIN muaggatt ma ON ma.mukey=mu.mukey WHERE mu.mukey IN ({keys}) ORDER BY mu.mukey"
+        ),
+    )
+    .await?;
+    let mut units = Vec::new();
+    let mut cells = vec![NO_SOIL; g.len()];
+    for row in &rows {
+        let text = |k: &str| row.get(k).and_then(Value::as_str).map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned);
+        let num = |k: &str| text(k).and_then(|t| t.parse::<f64>().ok());
+        let (Some(key), Some(name)) = (text("mukey"), text("muname")) else { continue };
+        for rings in by_key.get(&key).into_iter().flatten() {
+            for c in g.cells_in(rings) {
+                cells[c] = units.len() as u16;
+            }
+        }
+        units.push(SoilUnit {
+            key,
+            name,
+            drainage: text("drclassdcd"),
+            flooding: text("flodfreqdcd"),
+            available_water_cm: num("aws0100wta"),
+            production_kg_ha_yr: num("rsprod").map(|v| (v * KG_HA_PER_LB_ACRE).round()),
+            ecological_site: text("ecosite"),
+        });
+    }
+    ensure!(units.len() < NO_SOIL as usize, "too many soils");
+    ensure!(!units.is_empty(), "the soil survey named no soils");
+    Ok(Some(Soil { units, cells }))
+}
+
+/// Soil Data Access answers `{ "Table": [[column, …], [value, …], …] }`, or `{}` for no rows.
+async fn soil_query(s: &Services, sql: &str) -> anyhow::Result<Vec<serde_json::Map<String, Value>>> {
+    let req = client()?.post(&s.soil).form(&[("format", "JSON+COLUMNNAME"), ("query", sql)]);
+    let v: Value = serde_json::from_slice(&fetch(s, req).await?).context("reading the soil survey")?;
+    let mut rows = v["Table"].as_array().cloned().unwrap_or_default().into_iter().filter_map(|r| r.as_array().cloned());
+    let Some(names) = rows.next() else { return Ok(vec![]) };
+    Ok(rows.map(|r| names.iter().filter_map(Value::as_str).map(str::to_owned).zip(r).collect()).collect())
+}
+
+/// Every ring of a WKT polygon, multipolygon or collection. Lines and points in a
+/// collection (a survey edge that only touches the area) enclose nothing.
+fn wkt_rings(wkt: &str) -> Vec<Vec<LonLat>> {
+    wkt.split(['(', ')'])
+        .map(|part| {
+            part.split(',')
+                .filter_map(|p| {
+                    let mut n = p.split_whitespace().map(str::parse::<f64>);
+                    Some([n.next()?.ok()?, n.next()?.ok()?])
+                })
+                .collect::<Vec<LonLat>>()
+        })
+        .filter(|ring| ring.len() >= 4 && ring.first() == ring.last())
+        .collect()
+}
+
+// ---- satellite: Sentinel-2 ------------------------------------------------
+
+/// Passes cloudier than this over the whole image aren't fetched.
+const MAX_CLOUD_PCT: f64 = 60.0;
+
+/// One Sentinel-2 image that touches the grid.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pass {
+    pub id: String,
+    /// `YYYY-MM-DD`, UTC.
+    pub date: String,
+    /// Added to every reflectance since processing baseline 04.00.
+    offset: f32,
+}
+
+/// Images between two UTC days, newest first.
+pub async fn passes(s: &Services, g: &Grid, from: chrono::NaiveDate, to: chrono::NaiveDate) -> anyhow::Result<Vec<Pass>> {
+    const PAGE: usize = 1000;
+    let req = client()?.post(&s.passes).json(&json!({
+        "collections": ["sentinel-2-l2a"],
+        "bbox": g.bbox(),
+        "datetime": format!("{from}T00:00:00Z/{to}T23:59:59Z"),
+        "query": { "eo:cloud_cover": { "lt": MAX_CLOUD_PCT } },
+        "sortby": [{ "field": "datetime", "direction": "desc" }],
+        "limit": PAGE,
+        "fields": { "include": ["id", "properties.datetime", "properties.s2:processing_baseline"], "exclude": ["assets", "links", "geometry"] },
+    }));
+    let v: Value = serde_json::from_slice(&fetch(s, req).await?).context("reading the list of satellite passes")?;
+    let found = v["features"].as_array().context("the list of satellite passes has no features")?;
+    if found.len() == PAGE {
+        tracing::warn!("more satellite images than one page between {from} and {to}; the oldest are left out");
+    }
+    Ok(found
+        .iter()
+        .filter_map(|f| {
+            let baseline: f64 = f["properties"]["s2:processing_baseline"].as_str()?.parse().ok()?;
+            Some(Pass {
+                id: f["id"].as_str()?.to_owned(),
+                date: f["properties"]["datetime"].as_str()?.get(..10)?.to_owned(),
+                offset: if baseline >= 4.0 { 1000.0 } else { 0.0 },
+            })
+        })
+        .collect())
+}
+
+/// NDVI per cell in one image; NaN under cloud, shadow, snow or water, and past the image's edge.
+pub async fn ndvi(s: &Services, g: &Grid, pass: &Pass) -> anyhow::Result<Vec<f32>> {
+    let req = client()?.get(format!("{}/{}/{}x{}.npy", s.crop, bbox_text(g), g.nx, g.ny)).query(&[
+        ("collection", "sentinel-2-l2a"),
+        ("item", pass.id.as_str()),
+        ("assets", "B04"),
+        ("assets", "B08"),
+        ("assets", "SCL"),
+        ("asset_as_band", "true"),
+        ("nodata", "0"),
+        ("resampling", "nearest"),
+    ]);
+    let bands = npy_u16(&fetch(s, req).await?, g.nx, g.ny).context("reading a satellite image")?;
+    let n = g.len();
+    Ok((0..n).map(|i| cell_ndvi(bands[i], bands[n + i], bands[2 * n + i], pass.offset)).collect())
+}
+
+/// `class` is Sentinel-2's own scene classification: only 4 (plants) and 5 (bare ground) count.
+fn cell_ndvi(red: u16, nir: u16, class: u16, offset: f32) -> f32 {
+    if red == 0 || nir == 0 || !matches!(class, 4 | 5) {
+        return f32::NAN;
+    }
+    let (r, n) = ((f32::from(red) - offset).max(0.0), (f32::from(nir) - offset).max(0.0));
+    if r + n > 0.0 { (n - r) / (n + r) } else { f32::NAN }
+}
+
+/// A NumPy file of little-endian u16, bands first: red, near infrared, scene class, and maybe a mask.
+fn npy_u16(b: &[u8], nx: usize, ny: usize) -> anyhow::Result<Vec<u16>> {
+    ensure!(b.starts_with(b"\x93NUMPY\x01"), "not a NumPy file");
+    let head = 10 + u16::from_le_bytes(le(b, 8)?) as usize;
+    let header = std::str::from_utf8(b.get(10..head).context("the file is cut short")?)?;
+    ensure!(header.contains("'<u2'") && header.contains("'fortran_order': False"), "unexpected number format: {header}");
+    let shaped = [3, 4].iter().any(|k| header.contains(&format!("({k}, {ny}, {nx})")));
+    ensure!(shaped, "unexpected shape: {header}");
+    let data = b.get(head..head + 3 * nx * ny * 2).context("the file is cut short")?;
+    Ok(data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reflectance_offset_comes_off_before_ndvi() {
+        // Bare ratio would say 0.17; the ground is at 0.28.
+        assert!((cell_ndvi(2000, 2782, 4, 1000.0) - 0.281).abs() < 0.001);
+        assert!((cell_ndvi(1000, 1782, 4, 0.0) - 0.281).abs() < 0.001);
+        for class in [0, 1, 2, 3, 6, 7, 8, 9, 10, 11] {
+            assert!(cell_ndvi(2000, 3000, class, 1000.0).is_nan(), "class {class}");
+        }
+        assert!(cell_ndvi(0, 0, 4, 1000.0).is_nan());
+    }
+
+    #[test]
+    fn rings_of_every_polygon_and_none_of_lines() {
+        assert_eq!(wkt_rings("POLYGON ((0 0, 1 0, 1 1, 0 0), (0.2 0.1, 0.3 0.1, 0.3 0.2, 0.2 0.1))").len(), 2);
+        assert_eq!(wkt_rings("MULTIPOLYGON (((0 0, 1 0, 1 1, 0 0)), ((5 5, 6 5, 6 6, 5 5)))").len(), 2);
+        assert_eq!(wkt_rings("GEOMETRYCOLLECTION (LINESTRING (0 0, 1 1), POLYGON ((0 0, 1 0, 1 1, 0 0)))").len(), 1);
+    }
+
+    #[test]
+    fn block_means_skip_unknown_samples() {
+        let n = f32::NAN;
+        let m = block_mean(&[1.0, 3.0, n, n, 1.0, 3.0, n, 4.0], 2, 1, 2);
+        assert_eq!(m[0], 2.0);
+        assert!(m[1].is_nan());
+    }
+
+    #[test]
+    fn broken_files_are_errors_not_panics() {
+        assert!(tiff_f32(b"<html>502</html>", 1, 1).is_err());
+        assert!(tiff_f32(b"II*\0\x08\0\0\0\xff\xff", 1, 1).is_err());
+        assert!(npy_u16(b"\x93NUMPY\x01\0\xff\xff", 1, 1).is_err());
+    }
+}
