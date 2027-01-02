@@ -11,7 +11,7 @@ use op_core::tools::{ToolCall, ToolSpec};
 use op_core::{ApiError, ApiResult, Ctx, Polygon, Role, time};
 use serde_json::{Value, json};
 
-use super::{area, boundary, describe, grass, layer, load_grid, refresh, scene, states};
+use super::{area, boundary, describe, grass, layer, load_grid, refresh, scene, states, trees};
 
 pub fn router() -> Router<Ctx> {
     Router::new()
@@ -21,6 +21,7 @@ pub fn router() -> Router<Ctx> {
         .route("/api/land-data/layers/{name}", get(layer_route))
         .route("/api/land-data/passes", get(passes_route))
         .route("/api/land-data/grass", get(grass_route))
+        .route("/api/land-data/trees", get(trees_route))
 }
 
 async fn status_route(State(ctx): State<Ctx>) -> ApiResult<Json<Value>> {
@@ -82,16 +83,25 @@ async fn grass_route(State(ctx): State<Ctx>) -> ApiResult<Json<Value>> {
     Ok(Json(v))
 }
 
+/// Every tree that stands on the grid's ground.
+async fn trees_route(State(ctx): State<Ctx>) -> ApiResult<Json<Value>> {
+    let missing = || ApiError::not_found("No trees imported yet.");
+    let g = load_grid(&ctx).await?.ok_or_else(missing)?;
+    Ok(Json(trees::standing(&ctx, &g).await?.ok_or_else(missing)?))
+}
+
 /// The satellite days `layers/ndvi?date=` can show, oldest first.
 async fn passes_route(State(ctx): State<Ctx>) -> ApiResult<Json<Value>> {
     let days: Vec<(String, f64)> = sqlx::query_as("SELECT date, clear FROM land_scenes WHERE clear > 0 ORDER BY date").fetch_all(ctx.db()).await?;
     Ok(Json(days.into_iter().map(|(date, clear)| json!({ "date": date, "clear": crate::calc::round(clear, 2) })).collect()))
 }
 
-/// `elevation`, `slope`, `aspect`, `wetness`, `soil`, `flood`, `ndvi` (`?date=`, the latest without it) or `grass` (`?date=`, today without it).
+const LAYERS: [&str; 10] = ["elevation", "slope", "aspect", "wetness", "soil", "flood", "ndvi", "grass", "grass_green", "leaves"];
+
+/// One of [`LAYERS`]. `ndvi` (`?date=`, the latest without it), `grass`, `grass_green` and `leaves` (`?date=`, today without it) are of a day.
 async fn layer_route(State(ctx): State<Ctx>, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
-    if !["elevation", "slope", "aspect", "wetness", "soil", "flood", "ndvi", "grass"].contains(&name.as_str()) {
-        return Err(ApiError::not_found("No such layer. Use elevation, slope, aspect, wetness, soil, flood, ndvi or grass."));
+    if !LAYERS.contains(&name.as_str()) {
+        return Err(ApiError::not_found(format!("No such layer. Use one of {}.", LAYERS.join(", "))));
     }
     let missing = || ApiError::not_found(format!("No {name} imported yet."));
     let g = load_grid(&ctx).await?.ok_or_else(missing)?;
@@ -104,8 +114,14 @@ async fn layer_route(State(ctx): State<Ctx>, Path(name): Path<String>, Query(q):
                 .ok_or_else(missing)?,
         };
         (scene(&ctx, &g, &date).await?.ok_or_else(|| ApiError::not_found(format!("No clear satellite pass on {date}.")))?, json!({ "date": date }))
-    } else if let (true, Some(date)) = (name == "grass", q.get("date")) {
-        (grass::frame(&ctx, &g, date).await?.ok_or_else(|| ApiError::not_found(format!("No grass estimate for {date}.")))?, json!({ "date": date }))
+    } else if name == "leaves" {
+        let date = match q.get("date") {
+            Some(d) => d.parse().map_err(|_| ApiError::bad_request("date must be YYYY-MM-DD."))?,
+            None => time::now().date_naive(),
+        };
+        (trees::leaves(&ctx, &g, date).await?, json!({ "date": date }))
+    } else if let (true, Some(date)) = (name.starts_with("grass"), q.get("date")) {
+        (grass::frame(&ctx, &g, &name, date).await?.ok_or_else(|| ApiError::not_found(format!("No grass estimate for {date}.")))?, json!({ "date": date }))
     } else if name == "grass" {
         let (v, _) = layer(&ctx, &g, &name).await?.ok_or_else(missing)?;
         (v, grass::about(&ctx).await?.unwrap_or_default())

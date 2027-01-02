@@ -4826,6 +4826,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "chrono-tz",
+ "flate2",
  "futures",
  "geo",
  "http-body-util",

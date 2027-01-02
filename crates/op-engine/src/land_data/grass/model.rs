@@ -362,9 +362,15 @@ fn doubt(seen: Option<usize>, measured: Option<usize>) -> f64 {
     measured.map_or(fresh, |d| MEASURED_DOUBT + (fresh - MEASURED_DOUBT) * (d as f64 / MEASURED_DAYS).min(1.0))
 }
 
+/// A kept day of the run: what stands on each cell, kg/ha, and how much of it is green, 0 to 1.
+pub struct Frame {
+    pub day: usize,
+    pub standing: Vec<f32>,
+    pub green: Vec<f32>,
+}
+
 pub struct Out {
-    /// Standing kg/ha by day index.
-    pub frames: Vec<(usize, Vec<f32>)>,
+    pub frames: Vec<Frame>,
     pub now: Now,
     pub misses: Vec<Miss>,
 }
@@ -406,7 +412,8 @@ pub fn run(i: &Inputs) -> Out {
             }
         }
         if d >= i.keep_from && (d == i.today || d.abs_diff(i.today).is_multiple_of(i.keep_every)) {
-            out.frames.push((d, cells.iter().map(|c| c.standing() as f32).collect()));
+            let green = cells.iter().map(|c| (c.green / c.standing()) as f32).collect();
+            out.frames.push(Frame { day: d, standing: cells.iter().map(|c| c.standing() as f32).collect(), green });
         }
         if d == i.today {
             out.now = Now {
@@ -709,9 +716,9 @@ mod tests {
             i.bites.insert(d, vec![Bite { kg: 1.0, at: vec![(0, 1.0)] }]);
         }
         let out = run(&i);
-        assert_eq!(out.frames.iter().map(|f| f.0).collect::<Vec<_>>(), (88..97).collect::<Vec<_>>());
-        assert!(out.frames.windows(2).skip(1).all(|w| w[1].1[0] > w[0].1[0]), "{:?}", out.frames);
-        assert_eq!(out.now.standing, out.frames[1].1);
+        assert_eq!(out.frames.iter().map(|f| f.day).collect::<Vec<_>>(), (88..97).collect::<Vec<_>>());
+        assert!(out.frames.windows(2).skip(1).all(|w| w[1].standing[0] > w[0].standing[0]));
+        assert_eq!((&out.now.standing, &out.now.green), (&out.frames[1].standing, &out.frames[1].green));
     }
 
     #[test]

@@ -313,7 +313,7 @@ async fn area_grass(ctx: &Ctx, g: &Grid, cells: &[(&str, Vec<usize>, f64)], list
     let dates = grass::frame_dates(ctx).await?;
     let ahead = dates.last().filter(|d| **d > date).cloned();
     for day in if list { dates } else { ahead.iter().cloned().collect() } {
-        let Some(v) = grass::frame(ctx, g, &day).await? else { continue };
+        let Some(v) = grass::frame(ctx, g, "grass", &day).await? else { continue };
         for (id, c, _) in cells {
             let Some(a) = out.get_mut(*id) else { continue };
             let kg = round(mean(&known(&v, c)), 0);
@@ -445,7 +445,7 @@ pub async fn on_day(ctx: &Ctx, area: &Polygon, day: NaiveDate) -> anyhow::Result
             break;
         }
     }
-    if let Some(v) = grass::frame(ctx, &g, &day.to_string()).await? {
+    if let Some(v) = grass::frame(ctx, &g, "grass", &day.to_string()).await? {
         let kg = known(&v, &cells);
         out.standing_kg_ha = (!kg.is_empty()).then(|| round(mean(&kg), 0));
     }

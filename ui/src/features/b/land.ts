@@ -7,6 +7,7 @@ export const LAND_NAMES: Record<LandSource["source"], string> = {
   soil: "Soil",
   flood: "Flood zones",
   weather: "Weather and forecast",
+  trees: "Trees",
   satellite: "Satellite greenness",
 };
 
