@@ -429,7 +429,7 @@ async fn mcp_lists_all_tools_and_calls_them() {
     // The brain's scope has only the read tools.
     let v = mcp_call(&t, "/mcp?scope=brain", 3, "tools/list", json!({})).await;
     let names: Vec<&str> = v["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names.len(), 11);
+    assert_eq!(names.len(), mcp::READ_TOOLS.len() + mcp::LAND_TOOLS.len());
     assert!(!names.contains(&"propose_boundary"));
 
     let v = mcp_call(&t, "/mcp", 4, "tools/call", json!({ "name": "get_farm", "arguments": {} })).await;

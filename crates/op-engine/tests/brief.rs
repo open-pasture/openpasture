@@ -528,6 +528,7 @@ async fn a_question_reads_the_brief_through_the_real_tools() {
         context: json!({ "farm": "Test farm" }),
         tools: t.ctx.tool_runner(Identity { role: op_core::Role::Hand, user_id: None, name: Some("Luis".into()), via: Via::Text }, &["run_sql"]),
         max_chars: 320,
+        depth: op_brain::Depth::TEXT,
         log: None,
     };
     use op_brain::Brain;
@@ -538,6 +539,8 @@ async fn a_question_reads_the_brief_through_the_real_tools() {
     let mut expected: Vec<&str> = op_engine::mcp::READ_TOOLS.iter().copied().filter(|n| *n != "run_sql").collect();
     expected.push("get_morning_brief");
     expected.push("describe_land");
+    // Not fetch_land or query_data_source: they spend the owner's credits, a manager's call.
+    expected.extend(["look_up_land", "find_data_sources"]);
     // @F: the pre-send check is a read tool too.
     expected.push("check_boundary");
     // The farm's rules are read too.

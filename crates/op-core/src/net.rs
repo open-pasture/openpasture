@@ -148,6 +148,9 @@ pub fn client_builder() -> reqwest::ClientBuilder {
     if hosted() { b.redirect(reqwest::redirect::Policy::none()).dns_resolver(std::sync::Arc::new(PublicOnly)) } else { b }
 }
 
+/// What [`client_builder`] builds and gets back, for crates without an HTTP client of their own.
+pub use reqwest::{Client as HttpClient, Response as HttpResponse};
+
 /// Resolves names to their public addresses only ([`is_public`]); none is an error.
 pub struct PublicOnly;
 

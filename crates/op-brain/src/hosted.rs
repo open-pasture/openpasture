@@ -12,7 +12,7 @@ use serde_json::Value;
 use sqlx::Row;
 
 use crate::ask::NoTools;
-use crate::{AskError, AskRequest, DecisionOutput, DecisionRequest};
+use crate::{AskError, AskRequest, DecisionOutput, DecisionRequest, Depth};
 
 pub const KEY_PREFIX: &str = "oph_";
 
@@ -194,7 +194,14 @@ pub async fn ask(State(ctx): State<Ctx>, headers: HeaderMap, ApiJson(body): ApiJ
     let brain = crate::brain_for(&ctx, settings.brain.id, settings.brain.model.clone())
         .map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, format!("{e:#}")))?;
     tracing::info!(key = %key_id, brain = ?settings.brain.id, "answering a hosted question");
-    let req = AskRequest { question, context: body.context, tools: std::sync::Arc::new(NoTools), max_chars: body.max_chars.clamp(1, ASK_MAX_CHARS), log: None };
+    let req = AskRequest {
+        question,
+        context: body.context,
+        tools: std::sync::Arc::new(NoTools),
+        max_chars: body.max_chars.clamp(1, ASK_MAX_CHARS),
+        depth: Depth::TEXT,
+        log: None,
+    };
     match brain.ask(req).await {
         Ok(answer) => Ok(Json(AskAnswer { answer })),
         Err(AskError::Unsupported) => Err(ApiError::new(StatusCode::NOT_IMPLEMENTED, "This server's brain doesn't answer questions.")),

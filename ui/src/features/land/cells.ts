@@ -1,10 +1,10 @@
 // How each land layer is coloured, cell by cell, and what its key and the cell under the pointer say.
 
-import type { LandLayer, SoilUnit } from "../../api/land";
+import type { FloodZone, LandLayer, SoilUnit } from "../../api/land";
 import { num, type Units } from "../../units";
 
-export type LandKind = "slope" | "low" | "soil" | "green" | "grass";
-export const LAYER_OF = { slope: "slope", low: "wetness", soil: "soil", green: "ndvi", grass: "grass" } as const;
+export type LandKind = "slope" | "low" | "soil" | "flood" | "green" | "grass";
+export const LAYER_OF = { slope: "slope", low: "wetness", soil: "soil", flood: "flood", green: "ndvi", grass: "grass" } as const;
 
 export interface Step { color: string; opacity: number; label: string }
 type Rule = { steps: Step[]; step(v: number): number | undefined; say(v: number): string };
@@ -42,6 +42,15 @@ function greenAt(t: number): string {
 const SOILS = ["#338CED", "#E76624", "#00A888", "#D28E05", "#E24D8B", "#0AAC23", "#9887EF", "#EB6263"];
 const OTHER = "#8A8980";
 
+// Least to worst, as `rule` steps them.
+const FLOOD: { kind: FloodZone["kind"]; label: string; step: Pick<Step, "color" | "opacity"> }[] = [
+  { kind: "undetermined", label: "Flooding not worked out", step: { color: "#8A8980", opacity: 0.5 } },
+  { kind: "moderate", label: "Under water in rarer floods, or behind a levee", step: { color: "#338CED", opacity: 0.3 } },
+  { kind: "high", label: "Under water in the 100-year flood", step: { color: "#338CED", opacity: 0.6 } },
+  { kind: "floodway", label: "In the path of the 100-year flood", step: { color: "#338CED", opacity: 0.9 } },
+];
+export const floodLabel = (k: FloodZone["kind"]) => FLOOD.find((f) => f.kind === k)?.label ?? k;
+
 // "Florence-Labette complex" of "Florence-Labette complex, 2 to 12 percent slopes".
 export const soilName = (name: string) => name.split(",")[0];
 export const soilText = (u: SoilUnit) => [u.name, u.drainage?.toLowerCase()].filter(Boolean).join(", ");
@@ -77,6 +86,18 @@ export function rule(kind: LandKind, l: LandLayer, units: Units = "imperial"): R
       if (order.length > SOILS.length) steps.push({ color: OTHER, opacity: 0.6, label: "Other soils" });
       const slot = new Map(order.map((u, i) => [u, Math.min(i, SOILS.length)]));
       return { steps, step: (v) => slot.get(v), say: (v) => (units[v] ? soilText(units[v]) : "Unnamed soil") };
+    }
+    case "flood": {
+      const zones = l.meta.zones ?? [];
+      const has = FLOOD.filter((f) => zones.some((z) => z.kind === f.kind));
+      return {
+        steps: has.map((f) => ({ ...f.step, label: f.label })),
+        step: (v) => {
+          const i = has.findIndex((f) => f.kind === zones[v]?.kind);
+          return i < 0 ? undefined : i;
+        },
+        say: (v) => (zones[v] ? `${floodLabel(zones[v].kind)} (zone ${zones[v].zone})` : "Unknown here"),
+      };
     }
     case "green": return {
       steps: GREEN.map((from, i) => ({ color: greenAt(i / (GREEN.length - 1)), opacity: 0.85, label: from > 0 ? from.toFixed(2) : "0" })),

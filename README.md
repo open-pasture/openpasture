@@ -15,6 +15,9 @@ One Rust server with the web UI built in. The desktop app runs that server for y
   sign-in.
 - Grazing records, NRCS 528, organic season, lease head-days and a welfare record, in acres or
   hectares.
+- Everything on record about your ground, now or on any past day: slope, soil, flood zones, greenness
+  and standing grass, and with a Firecrawl key drought, rain since 1895, satellite photos and
+  records. Your agent reads the same.
 - An MCP server, so Claude, ChatGPT or any agent can run the farm with the same tools.
 
 ## Download
