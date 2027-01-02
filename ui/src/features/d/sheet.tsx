@@ -9,6 +9,7 @@ import { dropFeature, features, putFeature } from "../../store/d";
 import { Button, Input, Segmented } from "../../ui";
 import { NumberField } from "../../ui/NumberField";
 import { useUnits } from "../../units";
+import { hashAt } from "../library/words";
 import { endOfDay, facts, isActive, lastDay, localDate, radiusOf, scopePaddock, spec } from "./model";
 
 export function FeatureSheet({ id, select, close, reshape }: { id: string; select: (id: string | null) => void; close: () => void; reshape?: (f: MapFeature) => void }) {
@@ -84,6 +85,7 @@ function Body({ f, close, reshape }: { f: MapFeature; close: () => void; reshape
           onBlur={() => { if (edit && name.trim() !== (f.name ?? "")) void change({ name: name.trim() || null }); }} />
       </form>
       <p className="facts mono">{facts(f, u, paddocks, tz, edit ? { radius: false, until: !dated } : undefined)}</p>
+      {f.kind === "farm_boundary" && <a className="btn quiet sm llib" href={hashAt({})}>Weather, photos and records</a>}
       {edit && f.kind === "exclusion" && home && (
         <Segmented label="Scope" value={f.paddock_id ? "paddock" : "farm"}
           options={[{ value: "paddock", label: "This paddock", title: home.name }, { value: "farm", label: "Whole farm" }]}

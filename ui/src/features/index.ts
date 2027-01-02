@@ -23,6 +23,10 @@ import "./k-files";
 import "./i";
 // @B
 import "./b";
+// Land data: the 3D map, its layers, the paddock's lie of the land.
+import "./land";
+// The Land view: everything on record about the ground, on any day.
+import "./library";
 // @G
 import "./g";
 // @P

@@ -24,7 +24,7 @@ use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, Stream
 use rmcp::{ErrorData, RoleServer, ServerHandler};
 use serde_json::Value;
 
-pub use crate::tools::{READ_TOOLS, WRITE_TOOLS};
+pub use crate::tools::{LAND_TOOLS, READ_TOOLS, WRITE_TOOLS};
 
 /// Who is calling over MCP, resolved by [`handler`] and read back from the
 /// request parts rmcp hands each call.
@@ -39,7 +39,9 @@ pub fn to_mcp(ctx: &Ctx, t: &ToolSpec) -> Tool {
     let schema = Arc::new(t.input_schema.as_object().cloned().unwrap_or_default());
     let description = if t.read { t.description.to_owned() } else { format!("{}{}", t.description, crate::rules::description_tail(ctx)) };
     let mut tool = Tool::new(t.name, description, schema);
-    tool.annotations = Some(if t.read { ToolAnnotations::new().read_only(true) } else { ToolAnnotations::new().read_only(false).destructive(false) });
+    let hints = if t.read { ToolAnnotations::new().read_only(true) } else { ToolAnnotations::new().read_only(false).destructive(false) };
+    // These may ask sources outside the farm.
+    tool.annotations = Some(if LAND_TOOLS.contains(&t.name) { hints.open_world(true) } else { hints });
     tool
 }
 

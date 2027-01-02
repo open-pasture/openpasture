@@ -28,7 +28,7 @@
 //! resolved by hand, while the decision waits.
 
 use chrono::{DateTime, Duration, Utc};
-use op_brain::{AskError, AskRequest};
+use op_brain::{AskError, AskRequest, Depth};
 use op_core::alert::{AlertStatus, MessageLog};
 use op_core::store::decision_from_row;
 use op_core::time::{now, opt_from_db, to_db};
@@ -1048,7 +1048,14 @@ pub async fn ask(ctx: &Ctx, cfg: &TextingConfig, msg: &MessageLog, user: &User, 
             Value::Null
         }
     };
-    let req = AskRequest { question: question.to_owned(), context, tools: ctx.tool_runner(identity(user), &["run_sql"]), max_chars: max, log: None };
+    let req = AskRequest {
+        question: question.to_owned(),
+        context,
+        tools: ctx.tool_runner(identity(user), &["run_sql"]),
+        max_chars: max,
+        depth: Depth::TEXT,
+        log: None,
+    };
     match brain.ask(req).await {
         Ok(answer) if msg.channel == "whatsapp" => answer.chars().take(max).collect(),
         Ok(answer) => fit(&gsm7(&answer), max),

@@ -928,7 +928,8 @@ numbered as there. PASS only when the decision follows the rule as things stand 
 the context doesn't show, or that depends on something not yet done, is UNSURE: a person will look."
         .to_owned();
     // No tools: it judges from what it is given (anonymous lists none).
-    let req = op_brain::AskRequest { question, context, tools: ctx.tool_runner(Identity::anonymous(), &[]), max_chars: 400, log: None };
+    let req =
+        op_brain::AskRequest { question, context, tools: ctx.tool_runner(Identity::anonymous(), &[]), max_chars: 400, depth: op_brain::Depth::TEXT, log: None };
     let answer = match tokio::time::timeout(std::time::Duration::from_secs(60), brain.ask(req)).await {
         Ok(Ok(a)) => a,
         Ok(Err(e)) => return unsure(&format!("the reviewer couldn't answer ({e})")),

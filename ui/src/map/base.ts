@@ -54,7 +54,8 @@ export function createMap(container: HTMLElement, o: { center?: LonLat; zoom?: n
     attributionControl: { compact: false },
     interactive: o.interactive ?? true,
     dragRotate: false,
-    pitchWithRotate: false,
+    // Off until the map goes 3D (features/land/terrain.ts), when a rotating drag tilts it too.
+    pitchWithRotate: true,
     fadeDuration: 150,
   });
   map.touchZoomRotate.disableRotation();

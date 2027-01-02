@@ -12,6 +12,36 @@ cut a release (see `docs/RELEASING.md`).
 
 - After the server is updated, a page that was already open says "Openpasture was updated." with a
   Reload button. Before, parts of it failed to load with a technical error. It never reloads by itself.
+- Land data: draw the farm boundary and the server imports elevation, soil (United States) and three
+  years of satellite greenness (anywhere) for that ground, then keeps the satellite up to date. The
+  daily decision reads each paddock's slope, soils, low ground and greenness, and now the water,
+  shade and other features drawn on the map. Agents ask about any shape with `describe_land`.
+  Settings > Farm shows where it stands. `OPENPASTURE_LAND_DATA=off` turns it off.
+- See the farm in 3D: the 3D button on the map lays the satellite photo over the farm's own
+  heights, true to scale, to turn and tilt (right-drag, or two fingers). Drawing goes back to the
+  flat map meanwhile. Layers adds slope, low ground, soil and greenness on any clear satellite day
+  of the last three years, with a key and the value under the pointer. The paddock sheet shows the
+  same land data the agent reads.
+- Living grass: an estimate of the grass standing on every 10 m of the farm, every day. It grows with
+  the weather and soil, is eaten where the collars were (or in the paddock on record), and follows
+  each clear satellite pass and every height you measure. The satellite's infrared shows dead grass
+  too, so grazing and mowing nobody wrote down still count, and woods and buildings don't. It comes with the range what really stands
+  is likely in, which a measured height narrows. Layers > Grass by day plays the last 90
+  days and a week ahead; the paddock sheet and the agent's daily decision read it per paddock. Feed
+  budgets, strip sizes and forage figures don't use it yet. Weather comes from Open-Meteo.
+- Land: a page with everything on record about the farm or a paddock, now or on any past day: weather
+  alerts, drought since 2000, rain and temperature since 1895, satellite photos and greenness, and
+  records of the place (grass grown by year, deeds, crops, fires, old maps and more) once their source
+  has them. New kinds of record and new sources are noticed within a day, marked New, and reach the
+  agent's daily decision. Search extension guides, papers and thousands of data tools there, or ask a question and
+  your decision engine looks it up. It uses Firecrawl Alexandria with your own Firecrawl key, at most 200 credits a day unless you
+  change it in Settings > Land lookups. **If a Firecrawl key is already saved, lookups start by themselves
+  after this update**; turn them off there.
+- Agents get the same: `look_up_land`, `fetch_land`, `find_data_sources` and `query_data_source` over
+  MCP and in the daily decision, and `openpasture land`, `research` and `alexandria` at a prompt.
+- FEMA flood zones come with the farm's ground (United States): a map layer, a line in the paddock
+  sheet, and part of what the agent reads.
+- Drawing a paddock or the farm boundary now opens its sheet, with what is known about that ground.
 - Security: dependency updates for RustSec advisories in lettre (SMTP alert email), cookie,
   rmcp, url, parquet, zip (file imports), serde_json and curve25519-dalek (command signing).
 - The herd panel says a herd is held only when its collars apply a boundary, and otherwise says

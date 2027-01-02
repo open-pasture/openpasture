@@ -21,6 +21,8 @@ import { interleave, PADDOCK_SHEET, paddockSheet, sectionNodes, useSections, vie
 import { Button, Input, Menu, Sheet } from "../ui";
 import { useUnits } from "../units";
 import { attempt, typing, useKey, useNow } from "../util";
+import { LandKeyCard } from "../features/land/Key";
+import { View3D } from "../features/land/View3D";
 import { MoveHere } from "../features/b/MoveHere";
 import { PaddockCopy } from "../features/c/PaddockSections";
 import { pageHash, pageKeys } from "../features/k-animals/herd";
@@ -388,7 +390,7 @@ export function MapView() {
       const p = store.get().state?.paddocks.find((x) => x.id === a.id);
       if (!p || modeRef.current.k !== "idle") return;
       setSheet({ k: "paddock", id: p.id, act: a.act });
-      fitPolys(map, [p.geometry], isPhone() ? { top: 72, bottom: 220, left: 40, right: 40 } : { ...roomFor(map.getContainer()), right: 340 }, true);
+      if (!a.still) fitPolys(map, [p.geometry], isPhone() ? { top: 72, bottom: 220, left: 40, right: 40 } : { ...roomFor(map.getContainer()), right: 340 }, true);
     } else if (a.k === "collar") focusCollar(a.id);
     else if (a.k === "collars") focusCollars(a.ids);
     else if (a.k === "hover") hover(a.id);
@@ -428,7 +430,11 @@ export function MapView() {
 
   const layersMenu = map && host.current && (
     <LayersMenu host={host.current} herdId={herdId} top={!phone}
-      note={simWord && <p className="mapsim mono" title="Collars run by the simulator, not on animals">{simWord}</p>} />
+      note={<>
+        <View3D map={map} flat={mode.k !== "idle"} openSheet={host.current.openSheet} />
+        {simWord && <p className="mapsim mono" title="Collars run by the simulator, not on animals">{simWord}</p>}
+        <LandKeyCard />
+      </>} />
   );
 
   return (
